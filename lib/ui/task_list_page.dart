@@ -24,6 +24,7 @@ import 'new_task_defaults_page.dart';
 import 'off_peak_page.dart';
 import 'phase_pill.dart';
 import 'remote_page.dart';
+import 'task_ordering.dart';
 import 'task_search_page.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
@@ -31,103 +32,6 @@ import 'widgets/device_name.dart';
 import 'widgets/sheet_scaffold.dart';
 import 'widgets/swipe_actions.dart';
 import 'widgets/task_branch_chip.dart';
-
-/// Activity window of the dual-tier task order (2026-10-31): a card or row
-/// counts as ACTIVE while its most recent activity lies closer to `now` than
-/// this window; everything else is IDLE.
-///
-/// 60 s carries two reasons:
-/// - It covers the agent's thinking gaps: a turn that is still in flight must
-///   not drop out of the active tier between two output frames.
-/// - It matches the 「刚刚」 window of [relativeTimeShort] (the label switches
-///   to `N分` at `diff.inMinutes >= 1`), so the order flip and the visible
-///   label flip happen at the same moment.
-///
-/// Crossing the window demotes on the NEXT rebuild — the page runs no 60 s
-/// ticker (its own cadence is the ~30 s overview timer), so the demotion
-/// rides the next build; no timer is added.
-@visibleForTesting
-const Duration activeOrderWindow = Duration(seconds: 60);
-
-/// Whether an epoch-millisecond activity stamp is inside [activeOrderWindow]
-/// at the [now] snapshot. A null key (workspace without a directory) is never
-/// active.
-@visibleForTesting
-bool isActiveForOrder(int? lastActivityAt, DateTime now) =>
-    lastActivityAt != null &&
-    now.millisecondsSinceEpoch - lastActivityAt <
-        activeOrderWindow.inMilliseconds;
-
-/// Card comparator of the activity card order: the active tier (see
-/// [activeOrderWindow]) first, by [workspaceTitle] codepoint order with the
-/// workspace key as tiebreak — the millisecond activity key does NOT order
-/// the front tier, so concurrent streaming cards cannot swap places frame by
-/// frame. Idle cards follow by key descending (the pre-10-31 recency order;
-/// their key no longer changes), null keys last. Idle and null ties break on
-/// the title then the key, exactly as before, so the order is total.
-///
-/// [fallbackActivityA]/[fallbackActivityB] are the PERSISTED activity keys
-/// (design 11-01 §4), used for the idle order while a card has no live rows
-/// yet (cold start: its sidecar sessions-index has not delivered). They never
-/// join the active tier — the 60 s window only accepts live keys, so a
-/// restored key can only stabilize the idle layer.
-@visibleForTesting
-int compareWorkspaceCardsByActivity(
-  Map<String, dynamic> a,
-  int? activityA,
-  Map<String, dynamic> b,
-  int? activityB,
-  DateTime now, {
-  int? fallbackActivityA,
-  int? fallbackActivityB,
-}) {
-  final activeA = isActiveForOrder(activityA, now);
-  final activeB = isActiveForOrder(activityB, now);
-  if (activeA != activeB) return activeA ? -1 : 1;
-  if (!activeA) {
-    final keyA = activityA ?? fallbackActivityA;
-    final keyB = activityB ?? fallbackActivityB;
-    if (keyA != keyB) {
-      if (keyA == null) return 1;
-      if (keyB == null) return -1;
-      return keyB.compareTo(keyA);
-    }
-  }
-  final byTitle = workspaceTitle(a).compareTo(workspaceTitle(b));
-  if (byTitle != 0) return byTitle;
-  return (workspaceKeyOf(a) ?? '').compareTo(workspaceKeyOf(b) ?? '');
-}
-
-/// Row comparator of the 更新时间 order. With [stabilizeActive] the rows are
-/// two-tiered like the cards: rows active within [activeOrderWindow] sort
-/// first by [SessionEntry.title] codepoint order with
-/// [SessionEntry.sessionId] as tiebreak (empty/equal titles still get a total
-/// order — Dart's sort is not stable, a missing tiebreak would be a fresh
-/// swap source); idle rows follow by `lastActivityAt` descending, then title,
-/// then session id. Without [stabilizeActive] this is the plain recency
-/// comparator, so timeline buckets and archive rows keep their pre-10-31
-/// order.
-@visibleForTesting
-int compareSessionEntriesByUpdated(
-  SessionEntry a,
-  SessionEntry b, {
-  required DateTime now,
-  bool stabilizeActive = false,
-}) {
-  final byActivity = b.lastActivityAt.compareTo(a.lastActivityAt);
-  if (!stabilizeActive) return byActivity;
-  final activeA = isActiveForOrder(a.lastActivityAt, now);
-  final activeB = isActiveForOrder(b.lastActivityAt, now);
-  if (activeA != activeB) return activeA ? -1 : 1;
-  final byTitle = a.title.compareTo(b.title);
-  if (activeA) {
-    if (byTitle != 0) return byTitle;
-    return a.sessionId.compareTo(b.sessionId);
-  }
-  if (byActivity != 0) return byActivity;
-  if (byTitle != 0) return byTitle;
-  return a.sessionId.compareTo(b.sessionId);
-}
 
 /// Native task list of one device (mobile layout): a connection
 /// banner, the "workspaces and tasks" header with stats, and one card per
@@ -554,18 +458,24 @@ class _TaskListPageState extends State<TaskListPage>
   /// 创建时间 = createdAt.
   ///
   /// [stabilizeActive] opts the container into the dual-tier activity order
-  /// (10-31): rows active within [activeOrderWindow] sort by title (codepoint
-  /// order, session id tiebreak) so several streaming rows cannot trade
-  /// places on every output frame; idle rows keep the recency order. Off by
-  /// default — the timeline buckets and the archive rows keep their pre-10-31
-  /// order, only the card containers (mobile card, desktop sidebar folder)
-  /// opt in.
+  /// (10-31, extended 11-21 to the timeline and the pinned groups): rows
+  /// active within [activeOrderWindow] sort by relay title (codepoint order,
+  /// session id tiebreak) so several streaming rows cannot trade places on
+  /// every output frame; idle rows keep the recency order. Off by default —
+  /// the archive rows keep their pre-10-31 order.
   List<SessionEntry> _sortedEntries(
     List<SessionEntry> entries, {
     bool stabilizeActive = false,
   }) {
     if (_sortBy == 'created') {
-      return [...entries]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      // 创建时间: newest first, session id breaking equal/missing stamps so
+      // the order is total (Dart's sort is not stable). Deliberately no
+      // title leg — the title is not a stable key here (11-21).
+      return [...entries]..sort((a, b) {
+        final byCreated = b.createdAt.compareTo(a.createdAt);
+        if (byCreated != 0) return byCreated;
+        return a.sessionId.compareTo(b.sessionId);
+      });
     }
     // 更新时间 (device default): recency by last activity. The merged
     // directory's source order is the relay overview's and appends
@@ -973,12 +883,30 @@ class _TaskListPageState extends State<TaskListPage>
     );
   }
 
+  /// Pinned rows in the same dual-tier order as the card/sidebar rows
+  /// (11-21). [TaskDirectory.pinnedEntries] keeps insertion order only —
+  /// ordering is a UI concern (the state layer must not depend on the UI
+  /// comparator); without this, concurrent streaming pinned rows would trade
+  /// places on every output frame. One clock snapshot per sort.
+  List<(SessionEntry, String?)> _orderedPinnedEntries(
+    List<(SessionEntry, String?)> rows,
+  ) {
+    final now = clock.now();
+    return [...rows]
+      ..sort((a, b) => compareSessionEntriesByUpdated(
+            a.$1,
+            b.$1,
+            now: now,
+            stabilizeActive: true,
+          ));
+  }
+
   List<Widget> _desktopPinned(
     BuildContext context,
     DeviceSession session,
     TaskDirectory directory,
   ) {
-    final pinned = directory.pinnedEntries();
+    final pinned = _orderedPinnedEntries(directory.pinnedEntries());
     if (pinned.isEmpty) return const [];
     return [
       Padding(
@@ -1750,7 +1678,7 @@ class _TaskListPageState extends State<TaskListPage>
     DeviceSession session,
     TaskDirectory directory,
   ) {
-    final pinned = directory.pinnedEntries();
+    final pinned = _orderedPinnedEntries(directory.pinnedEntries());
     if (pinned.isEmpty) return const [];
     return [
       Padding(
@@ -1864,6 +1792,10 @@ class _TaskListPageState extends State<TaskListPage>
     TaskDirectory directory,
   ) {
     final pairs = directory.allEntries();
+    // Bucket membership/order stays time-driven: enumerate in plain recency
+    // order so the day buckets keep their newest-first sequence. Each bucket
+    // is ordered on its own below (11-21: active rows inside a bucket sort by
+    // the stable relay-title key; idle rows keep the recency order).
     final entries = _sortedEntries([for (final (e, _) in pairs) e]);
     final wsKeyOf = {for (final (e, key) in pairs) e.sessionId: key};
     if (entries.isEmpty) {
@@ -1925,7 +1857,7 @@ class _TaskListPageState extends State<TaskListPage>
             ),
           ),
         ),
-        for (final e in bucket.value)
+        for (final e in _sortedEntries(bucket.value, stabilizeActive: true))
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: _directoryTaskRow(

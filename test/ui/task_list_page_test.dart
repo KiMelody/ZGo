@@ -18,6 +18,7 @@ import 'package:zgo/state/device_store.dart';
 import 'package:zgo/state/task_directory.dart';
 import 'package:zgo/ui/chat/chat_page.dart';
 import 'package:zgo/ui/task_list_page.dart';
+import 'package:zgo/ui/task_ordering.dart';
 import 'package:zgo/ui/task_search_page.dart';
 import 'package:zgo/ui/theme.dart';
 import 'package:zgo/ui/ui_settings.dart';
@@ -4393,7 +4394,7 @@ void main() {
   // Three workspace cards whose idle-tier activity order
   // (alpha > 工作区 > zeta) is deliberately different from the codepoint order
   // (alpha < zeta < 工作区, CJK codepoints sort after ASCII). Every stamp sits
-  // outside the 60 s active window, so this group pins the idle-tier baseline
+  // outside the 120 s active window, so this group pins the idle-tier baseline
   // (the dual-tier active front is covered by its own tests). The active first
   // workspace (zeta) keeps two live rows so the card-internal order stays
   // observable.
@@ -4418,7 +4419,7 @@ void main() {
         params: device.params!,
         // zeta is the active (first) workspace: its rows come from the live
         // sessions-index, and it is expanded by default. The four stamps sit
-        // ~2 minutes back — outside the 60 s active window — so the card and
+        // ~2 minutes back — outside the 120 s active window — so the card and
         // row orders stay on the idle-tier recency baseline this group pins.
         entries: [
           {
@@ -4493,7 +4494,7 @@ void main() {
         'panel shows the three-way card order group', (tester) async {
       await pumpCardSort(tester);
 
-      // No card is inside the 60 s window, so the idle tier orders by
+      // No card is inside the 120 s window, so the idle tier orders by
       // descending max(lastActivityAt): alpha > 工作区 > zeta.
       expect(cardOrder(tester), ['alpha', '工作区', 'zeta']);
 
@@ -4529,7 +4530,7 @@ void main() {
       // 'alpha' < 'zeta' < '工作区' (U+5DE5 sorts after ASCII).
       expect(cardOrder(tester), ['alpha', 'zeta', '工作区']);
       // The card-internal order keeps the idle-tier recency rule: both rows
-      // sit outside the 60 s window, so updated mode sorts newest first.
+      // sit outside the 120 s window, so updated mode sorts newest first.
       expect(
         tester.getTopLeft(find.text('新任务')).dy,
         lessThan(tester.getTopLeft(find.text('旧任务')).dy),
@@ -4596,7 +4597,7 @@ void main() {
   // ---- 10-31: dual-tier active order (multi-card jitter fix) ----
   //
   // The activity order is two-tiered: cards/rows active inside
-  // [activeOrderWindow] (60 s) sort by name/title in codepoint order with a
+  // [activeOrderWindow] (120 s) sort by name/title in codepoint order with a
   // total-order tiebreak, everything else keeps the recency order. The pure
   // comparators are the unit-test seam: "several rebuilds at the same now" is
   // exactly "one comparator evaluated repeatedly against one clock snapshot".
@@ -4629,10 +4630,22 @@ void main() {
       return [for (final (ws, _) in sorted) workspaceKeyOf(ws) ?? ''];
     }
 
-    SessionEntry row(String id, String title, int atMs) => SessionEntry({
+    /// A merged row. The order keys on the RELAY title (`relayTitle`), so by
+    /// default it mirrors [title] (relay source); pass [relayTitle] to model
+    /// a live/relay title divergence, or `relay: false` for a row that has
+    /// not reached the overview yet (no relay title → session-id key).
+    SessionEntry row(
+      String id,
+      String title,
+      int atMs, {
+      String? relayTitle,
+      bool relay = true,
+    }) =>
+        SessionEntry({
           'sessionId': id,
           'title': title,
           'lastActivityAt': atMs,
+          if (relay) 'relayTitle': relayTitle ?? title,
         });
 
     /// Rows in comparator order, as session ids.
@@ -4782,34 +4795,57 @@ void main() {
         cardKeys([(zulu, ago(now, 300)), (alpha, ago(now, 200))], now),
         ['alpha', 'zulu'],
       );
-      // The event lands ≈0 ms from now — inside the window, no 60 s wait.
+      // The event lands ≈0 ms from now — inside the window, no wait.
       expect(
         cardKeys([(zulu, ago(now, 0)), (alpha, ago(now, 200))], now),
         ['zulu', 'alpha'],
       );
     });
 
-    test('AC3: the 60 s boundary is exact and demotion lands in the idle tier',
-        () {
+    test('AC3: the 120 s boundary is exact and demotion lands in the idle '
+        'tier', () {
       final now = t0();
       final alpha = card('alpha');
       final zulu = card('zulu');
       // The classification itself is exact.
-      expect(isActiveForOrder(ago(now, 59) - 1, now), isTrue);
-      expect(isActiveForOrder(ago(now, 60), now), isFalse);
+      expect(isActiveForOrder(ago(now, 119) - 1, now), isTrue);
+      expect(isActiveForOrder(ago(now, 120), now), isFalse);
 
       // Both cards active: the front tier sorts by name, alpha first.
       expect(
-        cardKeys([(zulu, ago(now, 1)), (alpha, ago(now, 59) - 1)], now),
+        cardKeys([(zulu, ago(now, 1)), (alpha, ago(now, 119) - 1)], now),
         ['alpha', 'zulu'],
       );
-      // alpha hits exactly 60_000 ms: it demotes behind the still-active
+      // alpha hits exactly 120_000 ms: it demotes behind the still-active
       // zulu on the next evaluation.
-      final demoted = [(zulu, ago(now, 1)), (alpha, ago(now, 60))];
+      final demoted = [(zulu, ago(now, 1)), (alpha, ago(now, 120))];
       expect(cardKeys(demoted, now), ['zulu', 'alpha']);
       // Same snapshot, repeated rebuilds (any source order): no movement.
       expect(cardKeys(demoted.reversed.toList(), now), ['zulu', 'alpha']);
       expect(cardKeys(demoted, now), ['zulu', 'alpha']);
+    });
+
+    test('window widening: 90 s is active, 150 s is idle', () {
+      final now = t0();
+      expect(isActiveForOrder(ago(now, 90), now), isTrue);
+      expect(isActiveForOrder(ago(now, 150), now), isFalse);
+    });
+
+    test('alternating live frames cannot trade two active rows', () {
+      // Each output frame bumps the OTHER row's lastActivityAt; the active
+      // tier deliberately ignores that key, so the pair never swaps.
+      final now = t0();
+      List<SessionEntry> frame({required bool aIsNewer}) => [
+            row('s-a', 'a task', ago(now, aIsNewer ? 1 : 3)),
+            row('s-b', 'b task', ago(now, aIsNewer ? 3 : 1)),
+          ];
+      expect(rowIds(frame(aIsNewer: true), now), ['s-a', 's-b']);
+      expect(rowIds(frame(aIsNewer: false), now), ['s-a', 's-b']);
+      // Worst case: the incoming list order follows the freshly bumped row.
+      expect(
+        rowIds(frame(aIsNewer: false).reversed.toList(), now),
+        ['s-a', 's-b'],
+      );
     });
 
     test('AC4: same-title cards break on the key; active rows on the session '
@@ -4867,7 +4903,7 @@ void main() {
         () {
       final now = t0();
       final rows = [
-        row('idle-new', 'aaa', ago(now, 61)),
+        row('idle-new', 'aaa', ago(now, 121)),
         row('active-b', 'b task', ago(now, 1)),
         row('active-a', 'a task', ago(now, 2)),
         row('idle-old', 'zzz', ago(now, 500)),
@@ -4876,34 +4912,105 @@ void main() {
         rowIds(rows, now),
         ['active-a', 'active-b', 'idle-new', 'idle-old'],
       );
-      // Opting out (timeline buckets / archive rows) keeps the plain recency
-      // comparator — the fresh row wins regardless of its title.
+      // Opting out (archive rows only) keeps the plain recency comparator —
+      // the fresh row wins regardless of its title.
       expect(
         rowIds(rows, now, stabilizeActive: false),
         ['active-b', 'active-a', 'idle-new', 'idle-old'],
       );
     });
 
-    test('row AC3: 59_999 ms is active, 60_000 ms is idle', () {
+    test('row AC3: 119_999 ms is active, 120_000 ms is idle', () {
       final now = t0();
-      final a = row('a', 'a task', ago(now, 60));
-      final b = row('b', 'b task', ago(now, 59) - 1);
+      final a = row('a', 'a task', ago(now, 120));
+      final b = row('b', 'b task', ago(now, 119) - 1);
       // The tier beats the title: b is still active.
       expect(rowIds([a, b], now), ['b', 'a']);
-      // At 60_000 ms both are idle at the same instant → title order.
-      final bIdle = row('b', 'b task', ago(now, 60));
+      // At 120_000 ms both are idle at the same instant → title order.
+      final bIdle = row('b', 'b task', ago(now, 120));
       expect(rowIds([a, bIdle], now), ['a', 'b']);
     });
 
     test('row order: idle ties fall to title then session id', () {
       final now = t0();
-      final same = ago(now, 120);
+      final same = ago(now, 121);
       final rows = [
         row('s2', 'same', same),
         row('s1', 'same', same),
         row('s0', '', same),
       ];
       expect(rowIds(rows, now), ['s0', 's1', 's2']);
+    });
+
+    // ---- 11-21: active-order key stabilization (relay title) ----
+
+    test('matching live/relay titles keep the codepoint name order', () {
+      final now = t0();
+      final rows = [
+        row('s-3', 'C', ago(now, 1)),
+        row('s-1', 'A', ago(now, 2)),
+        row('s-2', 'B', ago(now, 3)),
+      ];
+      expect(rowIds(rows, now), ['s-1', 's-2', 's-3']);
+    });
+
+    test('live-title churn and the live/relay source switch never move an '
+        'active row: the key reads the relay title', () {
+      final now = t0();
+      // The relay titles say alpha before zulu (s-a first); the live titles
+      // say the opposite (s-b first) — the relay key must win, and no live
+      // frame may reorder the pair.
+      final churned = [
+        row('s-b', 'aaa', ago(now, 1), relayTitle: 'zulu'),
+        row('s-a', 'zzz', ago(now, 2), relayTitle: 'alpha'),
+      ];
+      expect(rowIds(churned, now), ['s-a', 's-b']);
+      // Auto-naming keeps rewriting the live titles; order unchanged.
+      final renamed = [
+        row('s-b', 'bbb 新', ago(now, 1), relayTitle: 'zulu'),
+        row('s-a', 'yyy 新', ago(now, 2), relayTitle: 'alpha'),
+      ];
+      expect(rowIds(renamed, now), ['s-a', 's-b']);
+      // Source switch: the live frame now spells exactly the relay title (or
+      // lags it) — still the same key, still the same order.
+      final switched = [
+        row('s-b', 'zulu', ago(now, 1)),
+        row('s-a', 'alpha', ago(now, 2)),
+      ];
+      expect(rowIds(switched, now), ['s-a', 's-b']);
+      expect(rowIds(switched.reversed.toList(), now), ['s-a', 's-b']);
+    });
+
+    test('idle ties break on the relay title, not the live title', () {
+      final now = t0();
+      final same = ago(now, 500);
+      final rows = [
+        row('s-1', 'aaa', same, relayTitle: 'zzz'),
+        row('s-2', 'zzz', same, relayTitle: 'aaa'),
+      ];
+      expect(rowIds(rows, now), ['s-2', 's-1']);
+    });
+
+    test('a row without a relay title sorts by session id until the relay '
+        'title arrives, then jumps exactly once', () {
+      final now = t0();
+      // Both rows predate the overview (live-only): the key is ('', session
+      // id), the live titles are irrelevant.
+      final before = [
+        row('s-2', 'b title', ago(now, 1), relay: false),
+        row('s-1', 'a title', ago(now, 2), relay: false),
+      ];
+      expect(rowIds(before, now), ['s-1', 's-2']);
+      expect(rowIds(before.reversed.toList(), now), ['s-1', 's-2']);
+      // The overview lands with titles that reverse the pair: one allowed
+      // jump, then stable for every rebuild/input order.
+      final after = [
+        row('s-2', 'b title', ago(now, 1), relayTitle: 'aaa'),
+        row('s-1', 'a title', ago(now, 2), relayTitle: 'zzz'),
+      ];
+      expect(rowIds(after, now), ['s-2', 's-1']);
+      expect(rowIds(after.reversed.toList(), now), ['s-2', 's-1']);
+      expect(rowIds(after, now), ['s-2', 's-1']);
     });
 
     testWidgets('AC6: archive view card groups follow the dual-tier order',
@@ -4920,7 +5027,7 @@ void main() {
           {'workspacePath': '/repo/alpha', 'workspaceIdentity': 'alpha'},
         ],
         relayTasks: [
-          // Both workspaces carry a live row inside the 60 s window plus one
+          // Both workspaces carry a live row inside the 120 s window plus one
           // archived row, so both reach the archive view with an ACTIVE card
           // key. Recency would put zulu first; the front tier sorts by name.
           {
@@ -5046,10 +5153,10 @@ void main() {
       await pumpCards(start, zuluSecondsAgo: 0, alphaSecondsAgo: 30);
       expect(cardOrder(tester, ['alpha', 'zulu']), ['alpha', 'zulu']);
       final later = start.add(const Duration(seconds: 31));
-      await pumpCards(later, zuluSecondsAgo: 31, alphaSecondsAgo: 61);
+      await pumpCards(later, zuluSecondsAgo: 31, alphaSecondsAgo: 121);
       expect(cardOrder(tester, ['alpha', 'zulu']), ['zulu', 'alpha']);
       // Same clock snapshot again: the order is stable.
-      await pumpCards(later, zuluSecondsAgo: 31, alphaSecondsAgo: 61);
+      await pumpCards(later, zuluSecondsAgo: 31, alphaSecondsAgo: 121);
       expect(cardOrder(tester, ['alpha', 'zulu']), ['zulu', 'alpha']);
     });
 
@@ -5095,7 +5202,7 @@ void main() {
       );
     });
 
-    testWidgets('the timeline keeps the recency row order (no stabilization)',
+    testWidgets('the timeline stabilizes active rows (11-21: buckets opt in)',
         (tester) async {
       usePhone(tester);
       final (store, device) = await setupDevice();
@@ -5137,10 +5244,11 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      // R2: the day buckets keep the pre-10-31 updated order (newest first).
+      // 11-21: the day buckets opt into the dual-tier order — both rows are
+      // active, so the relay-title/session-id key decides over recency.
       expect(
-        tester.getTopLeft(find.text('b 任务')).dy,
-        lessThan(tester.getTopLeft(find.text('a 任务')).dy),
+        tester.getTopLeft(find.text('a 任务')).dy,
+        lessThan(tester.getTopLeft(find.text('b 任务')).dy),
       );
     });
 
@@ -5184,6 +5292,165 @@ void main() {
         lessThan(tester.getTopLeft(find.text('b 任务')).dy),
       );
     });
+
+    // ---- 11-21: pinned groups and created mode join the stable order ----
+
+    Map<String, dynamic> pinnedTask(
+      String id,
+      String title,
+      int updatedAt, {
+      String workspace = '/repo/other',
+    }) =>
+        {
+          'taskId': id,
+          'title': title,
+          'workspacePath': workspace,
+          'workspaceIdentity': 'other-id',
+          'displayStatus': 'idle',
+          'pinned': true,
+          'updatedAt': updatedAt,
+        };
+
+    /// Both pinned rows are inside the active window, so the relay-title key
+    /// decides — b is newer but must sit behind a. The tasks belong to an
+    /// UNLISTED workspace so the pinned card is their only rendering (no
+    /// duplicate titles to disambiguate).
+    Future<FakeDeviceSession> pumpPinnedPair(WidgetTester tester) async {
+      final (store, device) = await setupDevice();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final session = FakeDeviceSession(
+        deviceId: device.id,
+        params: device.params!,
+        workspaces: [
+          {'workspacePath': '/repo/beta', 'workspaceIdentity': 'beta'},
+        ],
+        relayTasks: [
+          pinnedTask('p-b', 'b 置顶', now - 1000),
+          pinnedTask('p-a', 'a 置顶', now - 2000),
+        ],
+      );
+      await tester.pumpWidget(wrap(TaskListPage(
+        store: store,
+        hub: DeviceSessionHub(nativeListEnabled: () => false),
+        device: device,
+        sessionOverride: session,
+      )));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      return session;
+    }
+
+    testWidgets('the mobile pinned group orders active rows by the relay title',
+        (tester) async {
+      usePhone(tester);
+      final session = await pumpPinnedPair(tester);
+
+      expect(find.text('已置顶'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.byKey(const ValueKey('pinned-card:p-a'))).dy,
+        lessThan(
+            tester.getTopLeft(find.byKey(const ValueKey('pinned-card:p-b'))).dy),
+      );
+
+      // Concurrent active frames: the live rows bump the OTHER row's stamp
+      // and even spell the titles in the opposite order — the pinned order
+      // keys on the relay title and must not move.
+      final now = DateTime.now().millisecondsSinceEpoch;
+      session.deliver({
+        'toSeq': 2,
+        'payload': {
+          'kind': 'snapshot',
+          'snapshot': {
+            'workspaceId': 'ws-1',
+            'sessions': [
+              {
+                'sessionId': 'p-b',
+                'title': 'aaa 改名',
+                'phase': 'running',
+                'lastActivityAt': now,
+              },
+              {
+                'sessionId': 'p-a',
+                'title': 'zzz 改名',
+                'phase': 'running',
+                'lastActivityAt': now - 1,
+              },
+            ],
+          },
+        },
+      });
+      await tester.pump();
+      expect(
+        tester.getTopLeft(find.byKey(const ValueKey('pinned-card:p-a'))).dy,
+        lessThan(
+            tester.getTopLeft(find.byKey(const ValueKey('pinned-card:p-b'))).dy),
+      );
+    });
+
+    testWidgets('the desktop pinned section uses the same stable order',
+        (tester) async {
+      useDesktop(tester);
+      await pumpPinnedPair(tester);
+
+      expect(find.text('已置顶'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('a 置顶')).dy,
+        lessThan(tester.getTopLeft(find.text('b 置顶')).dy),
+      );
+    });
+
+    testWidgets('created mode breaks equal stamps on the session id, not the '
+        'title', (tester) async {
+      usePhone(tester);
+      final (store, device) = await setupDevice();
+      SharedPreferences.setMockInitialValues({
+        organizePrefsKey: jsonEncode({
+          'groupBy': 'workspace',
+          'sortBy': 'created',
+          'cardSort': 'activity',
+        }),
+      });
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final session = FakeDeviceSession(
+        deviceId: device.id,
+        params: device.params!,
+        entries: [
+          // Equal createdAt: the id order (s-1 first) must beat the title
+          // order (a 任务 first) — the tiebreak deliberately has no title leg.
+          {
+            'sessionId': 's-2',
+            'title': 'a 任务',
+            'phase': 'completedSuccess',
+            'createdAt': now - 5000,
+            'lastActivityAt': now - 1000,
+          },
+          {
+            'sessionId': 's-1',
+            'title': 'z 任务',
+            'phase': 'completedSuccess',
+            'createdAt': now - 5000,
+            'lastActivityAt': now - 2000,
+          },
+        ],
+        workspaces: [
+          {'workspacePath': '/repo/alpha', 'workspaceIdentity': 'alpha'},
+        ],
+      );
+      await tester.pumpWidget(wrap(TaskListPage(
+        store: store,
+        hub: DeviceSessionHub(nativeListEnabled: () => false),
+        device: device,
+        sessionOverride: session,
+      )));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(
+        tester.getTopLeft(find.text('z 任务')).dy,
+        lessThan(tester.getTopLeft(find.text('a 任务')).dy),
+      );
+    });
+
   });
 
   group('worktree branch chip', () {

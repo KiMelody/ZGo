@@ -173,6 +173,73 @@ void main() {
     });
   });
 
+  group('slash restore (task 11-21-preview-slash-restore)', () {
+    test('AC: the separator eaten by the markdown escape is restored', () {
+      expect(
+        slashRestoreCandidates('F:/ZLinker.local-archive/mocks/x.html'),
+        [
+          'F:/ZLinker/.local-archive/mocks/x.html',
+          'F:/ZLinker.local/-archive/mocks/x.html',
+        ],
+        reason: 'left to right within the segment: the `.` after `ZLinker` '
+            'is the lost separator, the `-` inside `local-archive` follows '
+            'a letter too and stays a (cheaper to probe) candidate',
+      );
+    });
+
+    test('a segment-leading punctuation is never split (no //)', () {
+      expect(slashRestoreCandidates('F:/ws/.hidden/x.md'), isEmpty,
+          reason: 'nothing precedes the `.` in its segment; inserting there '
+              'would build an empty segment');
+      for (final candidate
+          in slashRestoreCandidates('F:/ws/.local-archive/x.md')) {
+        expect(candidate, isNot(contains('//')),
+            reason: 'the leading `.` never turns into a separator; only the '
+                '`-` after `l` is a candidate');
+      }
+    });
+
+    test('the leading empty segment and the drive segment are skipped', () {
+      expect(slashRestoreCandidates('F:/A.B/x.md'), ['F:/A/.B/x.md'],
+          reason: 'the drive `:` is not a lost separator');
+      expect(slashRestoreCandidates('/repo/a.b/x.md'), ['/repo/a/.b/x.md'],
+          reason: 'the posix leading empty segment survives the rebuild');
+      expect(slashRestoreCandidates('//server/my.share/x.md'),
+          ['//server/my/.share/x.md'],
+          reason: 'UNC leading empties survive the rebuild too');
+    });
+
+    test('the last segment is the file name and is never split', () {
+      expect(slashRestoreCandidates('F:/ws/a/x.y.md'), isEmpty);
+      expect(slashRestoreCandidates('F:/ws/a/x-y.md'), isEmpty);
+      expect(slashRestoreCandidates('F:/ws/a/x_y.md'), isEmpty);
+    });
+
+    test('a punctuation after punctuation does not generate a candidate', () {
+      expect(
+        slashRestoreCandidates('F:/ws/chat--preview/x.md'),
+        ['F:/ws/chat/--preview/x.md'],
+        reason: 'only the first `-` follows a letter, so the candidate lands '
+            'right before it (`chat/--preview`); the second `-` follows a '
+            'punctuation and generates nothing',
+      );
+    });
+
+    test('the punctuation set covers _ and +', () {
+      expect(slashRestoreCandidates('F:/ws/a_b/x.md'), ['F:/ws/a/_b/x.md']);
+      expect(slashRestoreCandidates('F:/ws/a+b/x.md'), ['F:/ws/a/+b/x.md']);
+    });
+
+    test('the candidate cap bounds a many-punctuation path', () {
+      final candidates =
+          slashRestoreCandidates('F:/ws/a.b.c.d.e.f.g.h/x.md');
+      expect(candidates.length, maxSlashRestoreCandidates);
+      expect(candidates.first, 'F:/ws/a/.b.c.d.e.f.g.h/x.md');
+      expect(candidates.last, 'F:/ws/a.b.c.d.e.f/.g.h/x.md',
+          reason: 'generation stops at the cap, still left to right');
+    });
+  });
+
   group('L3 search: correctness', () {
     test('finds a file several levels down, reporting a relative path', () async {
       final listing = _Listing({

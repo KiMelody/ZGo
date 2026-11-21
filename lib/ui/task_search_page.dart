@@ -9,6 +9,7 @@ import '../state/device_session.dart';
 import '../state/task_directory.dart';
 import 'chat/chat_preview.dart';
 import 'slash_items.dart';
+import 'task_ordering.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
 
@@ -270,7 +271,7 @@ class _TaskSearchPageState extends State<TaskSearchPage>
   // ------------------------------------------------------------ sources
 
   /// Task-directory filter (design D6): contains on the title, most
-  /// recently active first.
+  /// recently active first (session id breaking ties, 11-21).
   List<(SessionEntry, String?)> _filteredTasks() {
     final needle = _query.text.trim().toLowerCase();
     final entries = widget.session.taskDirectory.allEntries();
@@ -281,7 +282,7 @@ class _TaskSearchPageState extends State<TaskSearchPage>
               if (e.title.toLowerCase().contains(needle)) (e, key),
           ];
     final sorted = [...hits]
-      ..sort((a, b) => b.$1.lastActivityAt.compareTo(a.$1.lastActivityAt));
+      ..sort((a, b) => compareSessionEntriesByRecency(a.$1, b.$1));
     return sorted.length > _taskCap ? sorted.sublist(0, _taskCap) : sorted;
   }
 

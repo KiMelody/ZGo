@@ -263,9 +263,9 @@ class ChatPreview {
           openLink: (href) => openLink(context, href),
           // Link fallback for a link whose read answered notFound (design
           // 11-09): a relative link tries the L2 context bases then the L3
-          // basename search; an absolute link skips L2 — its own path already
-          // names the location, so only the basename search can recover a
-          // path whose separator the markdown escaping ate.
+          // basename search; an absolute link skips L2 (its own path already
+          // names the location) and first probes the slash-restore
+          // candidates for a separator the markdown escaping ate, then L3.
           resolveLinkFallback: () => _isAbsolutePath(path)
               ? resolveAbsoluteLink(ws, path)
               : resolveRelativeLink(ws, path),
@@ -453,20 +453,43 @@ class ChatPreview {
     return _searchBasename(workspacePath, fileName, excludePath: l1Path);
   }
 
-  /// Fallback for an ABSOLUTE link whose read answered ENOENT (task
-  /// 11-09-preview-abs-basename-fallback): the markdown escaping can eat the
-  /// separator after a backslash (`F:\ZLinker\.local-archive` ships as
-  /// `F:/ZLinker.local-archive`), which the drive-letter shape still lets
-  /// through, so the desktop answers notFound for a path that was never real.
-  /// L2 is skipped on purpose — an absolute path already names its location,
-  /// so a directory guessed from the tool rows is not a meaningful base;
-  /// only the L3 basename search can recover the file.
+  /// Fallback for an ABSOLUTE link whose read answered ENOENT (tasks
+  /// 11-09-preview-abs-basename-fallback, 11-21-preview-slash-restore).
+  /// The markdown escaping can eat the separator after a backslash
+  /// (`F:\ZLinker\.local-archive` ships as `F:/ZLinker.local-archive`),
+  /// which the drive-letter shape still lets through, so the desktop
+  /// answers notFound for a path that was never real. Two recoveries,
+  /// cheapest first:
+  ///
+  /// * **Slash restore** — [slashRestoreCandidates] rebuilds the path by
+  ///   re-inserting one `/` per candidate; [readText] probes them left to
+  ///   right and the first hit is returned with its read (the page seeds
+  ///   its memo with it), so a restored file opens without a second RPC.
+  /// * **L3** — a basename BFS over the workspace, only when no restore
+  ///   candidate hit.
+  ///
+  /// L2 is skipped on purpose — an absolute path already names its
+  /// location, so a directory guessed from the tool rows is not a
+  /// meaningful base.
   Future<PreviewResolution> resolveAbsoluteLink(
     String workspacePath,
     String absolutePath,
   ) async {
     final fileName = baseNameOf(absolutePath);
     if (fileName.isEmpty) return const PreviewResolution();
+    for (final candidate in slashRestoreCandidates(absolutePath)) {
+      final result = await readText(candidate);
+      if (result.failure == null) {
+        return PreviewResolution(candidates: [
+          PreviewCandidate(
+            path: candidate,
+            label: relativeLinkDisplay(workspacePath, candidate) ??
+                baseNameOf(candidate),
+            read: result,
+          ),
+        ]);
+      }
+    }
     return _searchBasename(
       workspacePath,
       fileName,

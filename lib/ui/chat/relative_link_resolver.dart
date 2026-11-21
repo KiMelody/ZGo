@@ -1,5 +1,5 @@
 /// Relative-link resolution for workspace previews (task
-/// 11-09-relative-link-resolve, design §回退链): the two fallback layers that
+/// 11-09-relative-link-resolve, design §回退链): the fallback layers that
 /// run after the L1 workspace-root join answered ENOENT.
 ///
 /// * [relativeLinkContextBases] — **L2**, a pure function over the
@@ -8,13 +8,18 @@
 ///   relative to whatever file it was last reading (`adr/0008-x.md` in a
 ///   message that excerpts `<ws>/docs/adr/0007.md`), so those dirnames are
 ///   the highest-probability bases.
+/// * [slashRestoreCandidates] — the absolute-link recovery pass that runs
+///   before L3 (task 11-21-preview-slash-restore): CommonMark eats the
+///   separator behind a backslash+punctuation escape, so a collapsed path
+///   can be repaired by re-inserting one `/` at each in-segment punctuation
+///   position. Pure generator; `chat_preview.dart` probes the candidates.
 /// * [WorkspaceBasenameSearch] — **L3**, a budget-bounded BFS that finds a
 ///   file by basename anywhere under the workspace. The readdir transport is
 ///   injected as a callback: this file knows nothing about the wire (the
 ///   port lives in `protocol/file_service.dart`), so the budget boundaries
 ///   are unit-testable with a fake listing.
 ///
-/// Both layers are pure/transport-injected, so the fallback chain in
+/// Every layer is pure or transport-injected, so the fallback chain in
 /// `chat_preview.dart` stays a thin orchestrator.
 library;
 
@@ -33,6 +38,21 @@ const int searchMaxDepth = 6;
 /// is nearly always in the 1-2 most recent tool rows; the cap keeps a long
 /// session from stat-storming.
 const int maxRelativeLinkContextBases = 5;
+
+/// The 32 CommonMark-escapable ASCII punctuation characters. A `\` before
+/// any of them is a markdown escape, so the pair collapses and the `/`
+/// separator it carried disappears (task 11-21-preview-slash-restore).
+const Set<String> commonMarkEscapablePunctuation = {
+  '!', '"', '#', r'$', '%', '&', "'", '(', ')', '*', '+', ',', '-', '.',
+  '/', ':', ';', '<', '=', '>', '?', '@', '[', r'\', ']', '^', '_', '`',
+  '{', '|', '}', '~',
+};
+
+/// How many slash-restore candidates one absolute path may probe at most —
+/// the fixed-cost knob of the restore pass, in the spirit of
+/// [maxRelativeLinkContextBases]. Past the cap the path falls through to the
+/// L3 basename search.
+const int maxSlashRestoreCandidates = 6;
 
 /// Directory names the L3 search never descends into (generated/vendored
 /// output). Compared case-insensitively — the target platform is Windows.
@@ -196,6 +216,53 @@ String baseNameOf(String path) {
   final p = path.replaceAll('\\', '/');
   final slash = p.lastIndexOf('/');
   return slash < 0 ? p : p.substring(slash + 1);
+}
+
+/// Slash-restore candidates for an absolute [path] whose read answered
+/// notFound (task 11-21-preview-slash-restore). The desktop-authored
+/// markdown link `F:\ws\.local\a.md` reaches the app as `F:/ws.local/a.md`
+/// (CommonMark ate the `\.` escape), a shape the drive-letter check still
+/// lets through — the path deterministically recovers by re-inserting one
+/// `/` before the punctuation.
+///
+/// One insertion point per candidate, left to right: the path is split on
+/// its `/` separators (separators are never re-split), the leading empty
+/// segment (posix `/…`, UNC `//…`) and the drive segment (`F:`) are skipped
+/// because their punctuation is not a lost separator, and the last segment
+/// (the file name) is never split. A punctuation character qualifies only
+/// when the character before it in the same segment is an ASCII letter or
+/// digit: a segment-leading punctuation (`/.hidden`) and a punctuation after
+/// punctuation (`chat--preview`'s second `-`) would only rebuild an empty
+/// segment or a path that was never real.
+List<String> slashRestoreCandidates(String path) {
+  final segments = path.replaceAll('\\', '/').split('/');
+  var start = 0;
+  while (start < segments.length && segments[start].isEmpty) {
+    start++;
+  }
+  final candidates = <String>[];
+  for (var i = start; i < segments.length - 1; i++) {
+    final segment = segments[i];
+    // A drive segment (`F:`) is never split, wherever it sits: `//?/F:/…`
+    // keeps one behind the UNC long-path prefix.
+    if (RegExp(r'^[A-Za-z]:$').hasMatch(segment)) continue;
+    for (var j = 1; j < segment.length; j++) {
+      if (!commonMarkEscapablePunctuation.contains(segment[j])) continue;
+      if (!_isAsciiLetterOrDigit(segment[j - 1])) continue;
+      final restored = [...segments];
+      restored[i] = '${segment.substring(0, j)}/${segment.substring(j)}';
+      candidates.add(restored.join('/'));
+      if (candidates.length >= maxSlashRestoreCandidates) return candidates;
+    }
+  }
+  return candidates;
+}
+
+bool _isAsciiLetterOrDigit(String ch) {
+  final c = ch.codeUnitAt(0);
+  return (c >= 0x30 && c <= 0x39) ||
+      (c >= 0x41 && c <= 0x5A) ||
+      (c >= 0x61 && c <= 0x7A);
 }
 
 /// The path to show under the preview's title: workspace-relative when

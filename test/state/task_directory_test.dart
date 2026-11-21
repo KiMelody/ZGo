@@ -71,6 +71,59 @@ void main() {
     expect(t2.$2, 'alpha');
   });
 
+  test('relay rows stamp relayTitle; live overlays inherit it', () {
+    // 2026-11-21 active-order key stability: the UI keys the active tier on
+    // the relay title, so the merge must (a) stamp it on relay-projected
+    // rows and (b) keep it across the whole-row live replacement.
+    final dir = TaskDirectory(
+      relayTasks: [_relayTask('t1', 'alpha')],
+      sessions: _liveIndex([
+        {
+          'sessionId': 't1',
+          'title': 'live title',
+          'phase': 'running',
+          'lastActivityAt': 5,
+        },
+      ], subscribedWorkspaceKey: 'alpha'),
+    );
+    final row = dir.allEntries().single.$1;
+    expect(row.title, 'live title');
+    expect(row.raw['relayTitle'], 'relay-t1',
+        reason: 'the live frame must not erase the stable order key');
+  });
+
+  test('relayTitle follows the frame-order independent relay pick', () {
+    // Two copies of one id with different titles: the winning copy is chosen
+    // on stable fields only (pinned → createdAt desc → key lex), so the
+    // stamped title must not depend on the incoming row order.
+    Map<String, dynamic> copy(String title, String key) => {
+          'taskId': 't1',
+          'title': title,
+          'workspaceIdentity': key,
+          'displayStatus': 'idle',
+          'createdAt': 7,
+          'updatedAt': 1,
+        };
+    final alpha = copy('from-alpha', 'alpha');
+    final beta = copy('from-beta', 'beta');
+    String picked(List<Map<String, dynamic>> rows) =>
+        TaskDirectory(relayTasks: rows)
+            .allEntries()
+            .single
+            .$1
+            .raw['relayTitle'] as String;
+    expect(picked([alpha, beta]), 'from-alpha');
+    expect(picked([beta, alpha]), 'from-alpha',
+        reason: 'equal createdAt → lexicographically smaller key wins');
+  });
+
+  test('the pinned projection stamps relayTitle too', () {
+    final dir = TaskDirectory(
+      relayTasks: [_relayTask('t1', 'alpha', pinned: true)],
+    );
+    expect(dir.pinnedEntries().single.$1.raw['relayTitle'], 'relay-t1');
+  });
+
   test('entriesFor: relay rows of other workspaces stay out', () {
     final dir = TaskDirectory(
       relayTasks: [

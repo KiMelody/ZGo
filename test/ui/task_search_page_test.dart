@@ -286,6 +286,55 @@ void main() {
         reason: 'the workspace scope resolves like the task list rows');
   });
 
+  testWidgets('tasks tab: equal activity stamps break on the session id',
+      (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final session = FakeDeviceSession(
+      deviceId: 'd1',
+      params: RemoteConnectionParams.parse(
+              'https://zcode.z.ai/remote/v4?sid=a&hash=b&t=1&mid=m&name=n&app_version=3')!,
+      entries: [
+        // Same stamp, input order opposite to the id order; the titles agree
+        // with the INPUT order, so only the session-id tiebreak can produce
+        // the expected output (11-21: the search page must not flip rows).
+        {
+          'sessionId': 's-2',
+          'title': 'alpha 任务',
+          'phase': 'idle',
+          'lastActivityAt': now,
+        },
+        {
+          'sessionId': 's-1',
+          'title': 'zulu 任务',
+          'phase': 'idle',
+          'lastActivityAt': now,
+        },
+      ],
+      workspaces: [
+        {'workspacePath': '/repo/app', 'workspaceIdentity': 'app-id'},
+      ],
+    );
+    await tester.pumpWidget(wrap(host(
+      (_) => TaskSearchPage(
+        session: session,
+        onOpenTask: (_, __) {},
+        onOpenCommand: (_) {},
+      ),
+    )));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+      of: find.byType(TabBar),
+      matching: find.text('任务'),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.getTopLeft(find.text('zulu 任务', findRichText: true)).dy,
+      lessThan(tester.getTopLeft(find.text('alpha 任务', findRichText: true)).dy),
+    );
+  });
+
   testWidgets('all tab: matched sections render with headers', (tester) async {
     final session = FakeDeviceSession(
       deviceId: 'd1',

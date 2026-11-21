@@ -242,7 +242,7 @@ class TaskDirectory {
       // the dual-read fallback would otherwise resurrect the home copy's
       // 3.16.2 value when the synthesized `displayStatus` is null.
       final synthesized = {...task, 'displayStatus': status}..remove('status');
-      final entry = SessionEntry.fromRelayTask(synthesized);
+      final entry = _withRelayTitle(SessionEntry.fromRelayTask(synthesized));
       // Group key: the anchor pins it even when no copy carries the
       // anchored key anymore (transient — the relay-reconcile self-heal in
       // DeviceSession.reconcileTaskHomes follows the single-copy
@@ -319,11 +319,11 @@ class TaskDirectory {
   /// - the archived bit stays relay-authoritative ([byId]'s third slot)
   ///   and is stamped back into the row's raw;
   /// - relay-side fields the sessions-index schema does not carry
-  ///   (`pinned` / `unreadAt` / `lastError` / `worktreeRoot` / `cwd`) are
-  ///   inherited from the relay row when the live frame has no value
-  ///   ([_withRelayMeta]). `worktreeRoot`/`cwd` are 3.18.0 task-registry
-  ///   fields: the desktop sessions-index strict schema omits them
-  ///   (@317877424), so the live row of an ACTIVE worktree task would
+  ///   (`pinned` / `unreadAt` / `lastError` / `worktreeRoot` / `cwd` /
+  ///   `relayTitle`) are inherited from the relay row when the live frame
+  ///   has no value ([_withRelayMeta]). `worktreeRoot`/`cwd` are 3.18.0
+  ///   task-registry fields: the desktop sessions-index strict schema omits
+  ///   them (@317877424), so the live row of an ACTIVE worktree task would
   ///   otherwise erase the branch chip's membership signal.
   ///
   /// [onlyExisting] makes the layer a pure body/phase override: ids [byId]
@@ -401,16 +401,34 @@ class TaskDirectory {
     }
   }
 
+  /// Stamps the relay overview title onto a relay-projected row's raw data
+  /// (`relayTitle`). The UI's active-tier order keys on this stable source
+  /// instead of the display title: a live frame carries the naming process
+  /// of a fresh session (title churn every frame), while the overview title
+  /// only changes on a relay refresh — key churn during naming therefore
+  /// collapses to a single move when the relay title arrives (the UI's
+  /// task-ordering comparator reads it). It is a data preference, not
+  /// position memory: the comparator stays a pure function of the rows.
+  ///
+  /// The title follows [bestRelayRow], which is itself frame-order
+  /// independent (pinned → createdAt desc → key lex), so the stamp inherits
+  /// that invariant (task-registry-semantics §3.1).
+  SessionEntry _withRelayTitle(SessionEntry entry) =>
+      SessionEntry({...entry.raw, 'relayTitle': entry.title});
+
   /// Live body [raw] plus the relay-authoritative fields the live
   /// sessions-index row schema does not carry (`pinned` / `unreadAt` /
-  /// `lastError` / `worktreeRoot` / `cwd`). Live values win; the relay row
-  /// only fills gaps (check P1-1). Without the inheritance every live
-  /// overlay strips the pin / unread affordances and the Copy-TraceID meta
-  /// off rows the list just refreshed — the active window had the same
-  /// latent bug, the sidecar tier would have spread it to the top-12
-  /// workspaces. `worktreeRoot`/`cwd` follow the same rule: the live
-  /// sessions-index schema omits them (@317877424), so the active
-  /// worktree task's branch chip would vanish on every live frame.
+  /// `lastError` / `worktreeRoot` / `cwd` / `relayTitle`). Live values win;
+  /// the relay row only fills gaps (check P1-1). Without the inheritance
+  /// every live overlay strips the pin / unread affordances and the
+  /// Copy-TraceID meta off rows the list just refreshed — the active window
+  /// had the same latent bug, the sidecar tier would have spread it to the
+  /// top-12 workspaces. `worktreeRoot`/`cwd` follow the same rule: the live
+  /// sessions-index schema omits them (@317877424), so the active worktree
+  /// task's branch chip would vanish on every live frame. `relayTitle` is
+  /// the active-order stability key (2026-11-21): the live title keeps
+  /// rendering, but the order must survive its churn and the live/relay
+  /// source switch.
   Map<String, dynamic> _withRelayMeta(
     Map<String, dynamic> raw,
     Map<String, dynamic>? relayRaw,
@@ -428,6 +446,8 @@ class TaskDirectory {
         'worktreeRoot': relayRaw['worktreeRoot'],
       if (raw['cwd'] == null && relayRaw['cwd'] != null)
         'cwd': relayRaw['cwd'],
+      if (raw['relayTitle'] == null && relayRaw['relayTitle'] != null)
+        'relayTitle': relayRaw['relayTitle'],
     };
   }
 
@@ -749,12 +769,15 @@ class TaskDirectory {
           if (!archived) (entry, key),
       ];
 
-  /// Pinned tasks across the device, most recently active first. Live rows
-  /// win per task id and keep a pinned live task even when archived.
-  /// Archived live tasks remain pinned. Duplicate pinned relay rows
-  /// resolve through the SAME layered home + field synthesis as [_merge]
-  /// (design 10-15) — the pinned section can no longer disagree with the
-  /// main list about a twin's body or status.
+  /// Pinned tasks across the device, in merge insertion order (relay first
+  /// seen order + live-only appends) — NOT sorted: row order is the UI's
+  /// job (`task_ordering.dart` is a pure comparator over the rows, and the
+  /// state layer must not import UI). Live rows win per task id and keep a
+  /// pinned live task even when archived. Archived live tasks remain
+  /// pinned. Duplicate pinned relay rows resolve through the SAME layered
+  /// home + field synthesis as [_merge] (design 10-15) — the pinned section
+  /// can no longer disagree with the main list about a twin's body or
+  /// status.
   List<(SessionEntry, String?)> pinnedEntries() {
     final grouped = <String, List<Map<String, dynamic>>>{};
     for (final task in relayTasks) {
@@ -777,7 +800,7 @@ class TaskDirectory {
       if (task == null) continue;
       final status = displayStatusWinner(rows, id);
       final synthesized = {...task, 'displayStatus': status}..remove('status');
-      final entry = SessionEntry.fromRelayTask(synthesized);
+      final entry = _withRelayTitle(SessionEntry.fromRelayTask(synthesized));
       // Same anchor-pins-the-group rule as [_merge], canonicalized through
       // [groupKeyAliases] so a conversation copy lands in the default group.
       final rawKey = confirmedHomeKeys[id] ?? relayKeyOf(task);
@@ -878,11 +901,9 @@ class TaskDirectory {
         }
       }
     }
-    final list = byId.values
+    return byId.values
         .map<(SessionEntry, String?)>((row) => (row.$1, row.$2))
-        .toList()
-      ..sort((a, b) => b.$1.lastActivityAt.compareTo(a.$1.lastActivityAt));
-    return list;
+        .toList();
   }
 
   /// Task count for the summary line: all non-archived relay

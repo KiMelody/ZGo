@@ -188,6 +188,23 @@ void main() {
           reason: 'the appbar subtitle names the opened file');
     });
 
+    testWidgets('AC: a separator-eaten link opens the slash-restored path',
+        (tester) async {
+      const broken = 'F:/ZLinker.local-archive/mocks/x.md';
+      const restored = 'F:/ZLinker/.local-archive/mocks/x.md';
+      final gateway = _Gateway({restored: '# restored'}, const {});
+      await _tapLink(tester, gateway, broken);
+
+      final files = gateway.fileService as _ScriptedFiles;
+      expect(files.textReads, [broken, restored],
+          reason: 'the first restored candidate is the real path — the hit '
+              'stops probing and reopens from the probe memo');
+      expect(files.dirReads, isEmpty,
+          reason: 'a restore hit needs no workspace walk');
+      expect(_sourceText(tester), contains('restored'));
+      expect(find.text('文件不存在或已被移动'), findsNothing);
+    });
+
     testWidgets('AC3: a readable absolute link costs one read and zero '
         'readdir', (tester) async {
       final gateway = _Gateway({'/repo/app/notes.md': '# notes'}, const {});
@@ -217,7 +234,7 @@ void main() {
       expect(find.text('文件不存在或已被移动'), findsNothing);
     });
 
-    test('the resolver skips L2 (no reads) and reports the search as run',
+    test('the resolver probes slash-restore candidates before falling to L3',
         () async {
       final gateway = _Gateway(
         const {},
@@ -234,11 +251,39 @@ void main() {
       );
 
       final files = gateway.fileService as _ScriptedFiles;
-      expect(files.textReads, isEmpty,
-          reason: 'an absolute path names its own location — no base probes');
+      expect(files.textReads, [
+        'F:/ZLinker/.local-archive/mocks/x.md',
+        'F:/ZLinker.local/-archive/mocks/x.md',
+      ], reason: 'the restore pass probes each single-insertion candidate, '
+          'left to right, before any workspace walk (an absolute link '
+          'recovery is no longer zero RPC)');
+      expect(files.dirReads, isNotEmpty,
+          reason: 'zero restore hits fall back to the L3 basename search');
       expect(resolution.searched, isTrue);
       expect(resolution.candidates.single.path, '/repo/app/mocks/x.md');
       expect(resolution.candidates.single.label, 'mocks/x.md');
+    });
+
+    test('a restore hit stops the chain and carries its read', () async {
+      const broken = 'F:/ZLinker.local-archive/mocks/x.md';
+      const restored = 'F:/ZLinker/.local-archive/mocks/x.md';
+      final gateway = _Gateway({restored: '# restored'}, const {});
+      final preview = ChatPreview(gateway);
+
+      final resolution =
+          await preview.resolveAbsoluteLink('/repo/app', broken);
+
+      final files = gateway.fileService as _ScriptedFiles;
+      expect(files.textReads, [restored],
+          reason: 'the first restored candidate hit — one probe, no '
+              'second candidate and no L1 reread (the page already paid)');
+      expect(files.dirReads, isEmpty,
+          reason: 'a restore hit must not burn L3 search budget');
+      expect(resolution.searched, isFalse);
+      final candidate = resolution.candidates.single;
+      expect(candidate.path, restored);
+      expect(candidate.read?.text, contains('restored'),
+          reason: 'the probe result feeds the page memo — no second RPC');
     });
 
     test('the resolver excludes the already-missed path from candidates',
