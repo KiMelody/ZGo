@@ -242,7 +242,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 // (the hint copy states the scope) but the persisted value
                 // is kept so toggling back to dark restores it.
                 SwitchListTile(
-                  secondary: const Icon(Icons.brightness_2_outlined),
+                  secondary: const Icon(ZSymbols.brightness_2),
                   title: Text(tr(context, 'settings.theme.oled')),
                   subtitle: Text(tr(context, 'settings.theme.oledHint')),
                   value: theme.oledBlack,
@@ -282,14 +282,14 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ),
                 SwitchListTile(
-                  secondary: const Icon(Icons.list_alt_outlined),
+                  secondary: const Icon(ZSymbols.list_alt),
                   title: Text(tr(context, 'settings.nativeList')),
                   subtitle: Text(tr(context, 'settings.nativeListHint')),
                   value: ui.nativeListEnabled,
                   onChanged: (v) => ui.setNativeListEnabled(v),
                 ),
                 SwitchListTile(
-                  secondary: const Icon(Icons.account_tree_outlined),
+                  secondary: const Icon(ZSymbols.account_tree),
                   title: Text(tr(context, 'settings.gitPanel')),
                   subtitle: Text(tr(context, 'settings.gitPanelHint')),
                   value: ui.gitToolsPanelEnabled,
@@ -297,7 +297,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
                 _header(context, tr(context, 'settings.notifications')),
                 SwitchListTile(
-                  secondary: const Icon(Icons.notifications_outlined),
+                  secondary: const Icon(ZSymbols.notifications),
                   title: Text(tr(context, 'settings.notifications')),
                   subtitle: Text(tr(context, 'settings.notificationsHint')),
                   value: ui.notificationsEnabled,
@@ -368,7 +368,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 if (widget.keepalive.supported) ...[
                   _header(context, tr(context, 'settings.quotaWatch.section')),
                   SwitchListTile(
-                    secondary: const Icon(Icons.monitor_heart_outlined),
+                    secondary: const Icon(ZSymbols.monitor_heart),
                     title: Text(tr(context, 'settings.quotaWatch')),
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -517,10 +517,10 @@ class _SettingsPageState extends State<SettingsPage> {
                 if (widget.plan != null) ...[
                   _header(context, tr(context, 'plan.section')),
                   ListTile(
-                    leading: const Icon(Icons.card_membership_outlined),
+                    leading: const Icon(ZSymbols.card_membership),
                     title: Text(tr(context, 'plan.section')),
                     subtitle: Text(_planSubtitle(context)),
-                    trailing: const Icon(Icons.chevron_right),
+                    trailing: const Icon(ZSymbols.chevron_right),
                     onTap: () => Navigator.of(context).push(zRoute(
                       (_) => PlanPage(controller: widget.plan!),
                     )),
@@ -528,30 +528,30 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
                 _header(context, tr(context, 'settings.data')),
                 ListTile(
-                  leading: const Icon(Icons.bar_chart_outlined),
+                  leading: const Icon(ZSymbols.bar_chart),
                   title: Text(tr(context, 'settings.usageStats')),
                   subtitle: Text(tr(context, 'settings.usageStatsHint')),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: const Icon(ZSymbols.chevron_right),
                   onTap: () => Navigator.of(context).push(zRoute(
                     (_) => UsageStatsPage(store: widget.store, ui: widget.ui),
                   )),
                 ),
                 ListTile(
-                  leading: const Icon(Icons.system_update_outlined),
+                  leading: const Icon(ZSymbols.system_update),
                   title: Text(tr(context, 'settings.checkUpdate')),
                   trailing: _checking
                       ? const SizedBox(
                           width: 18,
                           height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.chevron_right),
+                      : const Icon(ZSymbols.chevron_right),
                   onTap: _checkForUpdates,
                 ),
                 _header(context, tr(context, 'settings.about')),
                 ListTile(
-                  leading: const Icon(Icons.info_outline),
+                  leading: const Icon(ZSymbols.info),
                   title: Text(tr(context, 'settings.about')),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: const Icon(ZSymbols.chevron_right),
                   onTap: () => Navigator.of(context).push(zRoute(
                     (_) => AboutPage(),
                   )),

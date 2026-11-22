@@ -59,7 +59,7 @@ class PreviewCandidateSheet extends StatelessWidget {
             child: Row(
               children: [
                 Icon(
-                  Icons.manage_search,
+                  ZSymbols.manage_search,
                   size: ZTile.iconSize,
                   color: ZInk.muted(context),
                 ),
@@ -114,7 +114,7 @@ class _CandidateTile extends StatelessWidget {
               child: Row(
                 children: [
                   Icon(
-                    Icons.description_outlined,
+                    ZSymbols.description,
                     size: ZTile.iconSize,
                     color: ZInk.muted(context),
                   ),

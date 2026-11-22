@@ -127,7 +127,6 @@ class _SelectionQuotePageState extends State<SelectionQuotePage> {
             decoration: BoxDecoration(
               color: ZInk.tile(context),
               borderRadius: BorderRadius.circular(ZRadius.field),
-              border: Border.all(color: ZInk.hairline(context)),
             ),
             child: Text(
               _selected,

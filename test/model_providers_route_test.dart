@@ -237,7 +237,7 @@ void main() {
     await tester.pumpAndSettle();
     // Detail page: model row + its edit button.
     expect(find.text('m-old'), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.edit_outlined).first);
+    await tester.tap(find.byIcon(ZSymbols.edit).first);
     await tester.pumpAndSettle();
     expect(find.text('编辑模型配置'), findsOneWidget);
 
@@ -564,7 +564,7 @@ void main() {
 
     await tester.tap(find.text('My Relay'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.edit_outlined).first);
+    await tester.tap(find.byIcon(ZSymbols.edit).first);
     await tester.pumpAndSettle();
 
     // Manual model → the advanced toggle is there; expand it.

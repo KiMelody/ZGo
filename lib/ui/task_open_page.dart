@@ -429,7 +429,7 @@ class _FailedBody extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Icon(
-          Icons.error_outline,
+          ZSymbols.error,
           size: 28,
           color: ZInk.dangerTone(context),
         ),

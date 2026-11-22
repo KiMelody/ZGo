@@ -5,6 +5,7 @@ import 'package:markdown/markdown.dart' as md;
 
 import '../theme.dart';
 import '../ui_settings.dart';
+import '../widgets/pressable.dart';
 import 'image_viewer_page.dart';
 import 'source_highlight.dart';
 
@@ -237,7 +238,7 @@ class _MarkdownImageState extends State<_MarkdownImage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              Icons.image_not_supported_outlined,
+              ZSymbols.image_not_supported,
               size: 16,
               color: ZInk.faint(context),
             ),
@@ -376,6 +377,11 @@ class _CodeBlockState extends State<_CodeBlock> {
   Widget build(BuildContext context) {
     final code = widget.code;
     final lineCount = code.trim().isEmpty ? 0 : code.trim().split('\n').length;
+    // Splash/tint shape follows the header: full tile radius collapsed, top
+    // corners only while expanded (the body sits below the header).
+    final headerRadius = _expanded
+        ? const BorderRadius.vertical(top: Radius.circular(ZRadius.tile))
+        : BorderRadius.circular(ZRadius.tile);
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6),
       decoration: BoxDecoration(
@@ -383,88 +389,92 @@ class _CodeBlockState extends State<_CodeBlock> {
         // Tile radius (user-directed 10-14): the block is styled as a chat
         // card (reasoning/tool tile spec) — a deliberate exception to the
         // field radius otherwise used for embedded code/diff/kv blocks.
+        // 2026-11-21: the hairline stroke is gone (no-stroke ruling).
         borderRadius: BorderRadius.circular(ZRadius.tile),
-        border: Border.all(color: ZInk.hairline(context)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          InkWell(
-            onTap: () => setState(() => _expanded = !_expanded),
-            // Splash must follow the header's radius (collapsed = full tile
-            // radius; expanded = top corners only, the body sits below).
-            customBorder: _expanded
-                ? RoundedRectangleBorder(
-                    borderRadius: BorderRadius.vertical(
-                        top: Radius.circular(ZRadius.tile)))
-                : RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(ZRadius.tile)),
-            child: Container(
-              // Header = shared chat-tile head geometry (ZTile): same height
-              // floor and horizontal inset as the reasoning/tool cards.
-              constraints: const BoxConstraints(minHeight: ZTile.headHeight),
-              padding: ZTile.head,
-              decoration: BoxDecoration(
-                color: ZInk.tile(context),
-                borderRadius: _expanded
-                    ? const BorderRadius.vertical(
-                        top: Radius.circular(ZRadius.tile))
-                    : BorderRadius.circular(ZRadius.tile),
-              ),
-              child: Row(
-                children: [
-                  Text(
-                    widget.language.isEmpty ? 'code' : widget.language,
-                    style: ZType.sub.copyWith(
-                      color: ZInk.muted(context),
-                      fontFamily: 'monospace'),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    trP(context, 'chat.code.lines', ['$lineCount']),
-                    style: ZType.sub.copyWith(color: ZInk.faint(context)),
-                  ),
-                  const Spacer(),
-                  // The header shows only a glyph for copy; the wrapper gives
-                  // TalkBack the action name without touching the hit box.
-                  Semantics(
-                    button: true,
-                    label: tr(context, 'chat.copyCode'),
-                    child: InkWell(
-                      onTap: () {
-                        Clipboard.setData(ClipboardData(text: code));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(tr(context, 'chat.copied')),
-                            duration: const Duration(seconds: 1),
+          Container(
+            decoration: BoxDecoration(
+              color: ZInk.tile(context),
+              borderRadius: headerRadius,
+            ),
+            child: ZPressHighlight(
+              borderRadius: headerRadius,
+              pressColor: ZInk.inset,
+              child: InkWell(
+                onTap: () => setState(() => _expanded = !_expanded),
+                // Splash must follow the header's radius (collapsed = full
+                // tile radius; expanded = top corners only, the body sits
+                // below).
+                customBorder: RoundedRectangleBorder(
+                  borderRadius: headerRadius,
+                ),
+                // InkWell sits inside the highlight: the Theme suppression
+                // only reaches descendants, so an outer InkWell would still
+                // fire the global sparkle on the page material.
+                child: Container(
+                  // Header = shared chat-tile head geometry (ZTile): same height
+                  // floor and horizontal inset as the reasoning/tool cards.
+                  constraints: const BoxConstraints(minHeight: ZTile.headHeight),
+                  padding: ZTile.head,
+                  child: Row(
+                    children: [
+                      Text(
+                        widget.language.isEmpty ? 'code' : widget.language,
+                        style: ZType.sub.copyWith(
+                          color: ZInk.muted(context),
+                          fontFamily: 'monospace'),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        trP(context, 'chat.code.lines', ['$lineCount']),
+                        style: ZType.sub.copyWith(color: ZInk.faint(context)),
+                      ),
+                      const Spacer(),
+                      // The header shows only a glyph for copy; the wrapper gives
+                      // TalkBack the action name without touching the hit box.
+                      Semantics(
+                        button: true,
+                        label: tr(context, 'chat.copyCode'),
+                        child: InkWell(
+                          onTap: () {
+                            Clipboard.setData(ClipboardData(text: code));
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(tr(context, 'chat.copied')),
+                                duration: const Duration(seconds: 1),
+                              ),
+                            );
+                          },
+                          // Transparent touch box: 44 wide, and at least the
+                          // shared chat-tile header floor (48 would grow the
+                          // header past ZTile.headHeight and break
+                          // reasoning/tool alignment).
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              minWidth: zTouchWidth,
+                              minHeight: ZTile.headHeight,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(2),
+                              child: Icon(ZSymbols.content_copy,
+                                  size: ZTile.iconSize,
+                                  color: ZInk.faint(context)),
+                            ),
                           ),
-                        );
-                      },
-                      // Transparent touch box: 44 wide, and at least the
-                      // shared chat-tile header floor (48 would grow the
-                      // header past ZTile.headHeight and break
-                      // reasoning/tool alignment).
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          minWidth: zTouchWidth,
-                          minHeight: ZTile.headHeight,
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(2),
-                          child: Icon(Icons.copy_outlined,
-                              size: ZTile.iconSize,
-                              color: ZInk.faint(context)),
                         ),
                       ),
-                    ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        _expanded ? ZSymbols.expand_less : ZSymbols.expand_more,
+                        size: ZTile.iconSize,
+                        color: ZInk.faint(context),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    _expanded ? Icons.expand_less : Icons.expand_more,
-                    size: ZTile.iconSize,
-                    color: ZInk.faint(context),
-                  ),
-                ],
+                ),
               ),
             ),
           ),

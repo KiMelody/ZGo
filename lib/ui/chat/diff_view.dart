@@ -288,7 +288,6 @@ class DiffView extends StatelessWidget {
       decoration: BoxDecoration(
         color: ZInk.codeBlockBg(context),
         borderRadius: BorderRadius.circular(ZRadius.field),
-        border: Border.all(color: ZInk.hairline(context)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

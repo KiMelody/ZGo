@@ -8,11 +8,12 @@ import 'package:zgo/ui/settings_page.dart';
 import 'package:zgo/ui/theme.dart';
 import 'package:zgo/ui/ui_settings.dart';
 
-/// OLED option (2026-11-19): the backdrop stays #000000 while surfaces lift
-/// onto a micro-ladder (#0A0A0A card / #0F0F0F tile / #040404 sidebar /
-/// #080808 inline code / #050505 code block); text, borders, tracks and
-/// status pills keep their normal dark values. The 8960a66 all-black collapse
-/// was re-ruled into this ladder after on-device acceptance.
+/// OLED option (2026-11-21): the backdrop stays #000000 while surfaces lift
+/// onto the four-tier ladder (#191A1C card / #252528 tile / #333335 inset /
+/// #0E0E10 sidebar / #161618 inline code / #101012 code block). This
+/// replaces the 11-19 half-step micro-ladder, which could not separate card
+/// from block on pure black. Text, borders, tracks and status pills keep
+/// their normal dark values.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -26,23 +27,25 @@ void main() {
 
       // Surface ladder: card step, not pure black.
       expect(
-          oled.colorScheme.surfaceContainerHighest, const Color(0xFF0A0A0A));
+          oled.colorScheme.surfaceContainerHighest, const Color(0xFF191A1C));
       expect(oled.scaffoldBackgroundColor, const Color(0xFF000000));
       expect(oled.appBarTheme.backgroundColor, const Color(0xFF000000));
-      expect(oled.bottomSheetTheme.backgroundColor, const Color(0xFF0A0A0A));
-      expect(oled.popupMenuTheme.color, const Color(0xFF0A0A0A));
-      expect(oled.inputDecorationTheme.fillColor, const Color(0xFF0A0A0A));
+      expect(oled.bottomSheetTheme.backgroundColor, const Color(0xFF191A1C));
+      expect(oled.popupMenuTheme.color, const Color(0xFF191A1C));
+      expect(oled.inputDecorationTheme.fillColor, const Color(0xFF191A1C));
       expect(oled.extension<ZOledFlag>()?.isPureBlack, isTrue);
 
       // Functional layers keep their normal dark values: borders/tracks
       // stay visible on a black backdrop, snackbars use the card step and
-      // flip their ink.
-      expect(oled.dividerTheme.color, const Color(0x1AFFFFFF));
-      expect(oled.snackBarTheme.backgroundColor, const Color(0xFF0A0A0A));
+      // flip their ink. Dividers use the 14% structural strength.
+      expect(oled.dividerTheme.color, const Color(0x24E5E5E5));
+      expect(oled.dividerTheme.indent, 14);
+      expect(oled.dividerTheme.endIndent, 14);
+      expect(oled.snackBarTheme.backgroundColor, const Color(0xFF191A1C));
       expect(oled.snackBarTheme.contentTextStyle?.color, ZColors.neutral200);
     });
 
-    test('non-oled dark theme output is unchanged', () {
+    test('non-oled dark theme keeps the slot mapping', () {
       final dark = buildDarkTheme();
 
       expect(dark.colorScheme.surface, ZColors.darkBackground);
@@ -67,11 +70,10 @@ void main() {
 
     test('card / dialog widget themes follow the flag', () {
       expect(zCardTheme(Brightness.dark, oled: true).color,
-          const Color(0xFF0A0A0A));
+          const Color(0xFF191A1C));
       expect(zDialogTheme(Brightness.dark, oled: true).backgroundColor,
-          const Color(0xFF0A0A0A));
+          const Color(0xFF191A1C));
 
-      // Non-oled paths are byte-identical to the pre-task values.
       expect(zCardTheme(Brightness.dark).color, ZColors.darkCard);
       expect(zDialogTheme(Brightness.dark).backgroundColor, ZColors.darkCard);
       expect(zCardTheme(Brightness.light).color, ZColors.lightCard);
@@ -94,18 +96,21 @@ void main() {
       return color;
     }
 
-    testWidgets('surface slots lift to the oled micro-ladder', (tester) async {
+    testWidgets('surface slots lift to the oled four-tier ladder',
+        (tester) async {
       final oled = buildDarkTheme(oled: true);
 
-      // Each slot maps to its ladder step (PRD 11-19-oled-surface-step).
-      expect(await capture(tester, oled, ZInk.tile), const Color(0xFF0F0F0F));
-      expect(await capture(tester, oled, ZInk.card), const Color(0xFF0A0A0A));
-      expect(await capture(tester, oled, ZInk.codeInlineBg),
-          const Color(0xFF080808));
-      expect(await capture(tester, oled, ZInk.codeBlockBg),
-          const Color(0xFF050505));
+      // Each slot maps to its ladder step.
+      expect(await capture(tester, oled, ZInk.tile), const Color(0xFF252528));
+      expect(await capture(tester, oled, ZInk.card), const Color(0xFF191A1C));
       expect(
-          await capture(tester, oled, ZInk.sidebar), const Color(0xFF040404));
+          await capture(tester, oled, ZInk.inset), const Color(0xFF333335));
+      expect(await capture(tester, oled, ZInk.codeInlineBg),
+          const Color(0xFF161618));
+      expect(await capture(tester, oled, ZInk.codeBlockBg),
+          const Color(0xFF101012));
+      expect(
+          await capture(tester, oled, ZInk.sidebar), const Color(0xFF0E0E10));
 
       // Functional tokens are not surfaces: they stay translucent white.
       expect(await capture(tester, oled, ZInk.hairline),
@@ -116,23 +121,29 @@ void main() {
           const Color(0x1AFFFFFF));
     });
 
-    testWidgets('non-oled dark keeps the near-black ladder', (tester) async {
+    testWidgets('non-oled dark keeps the four-tier ladder', (tester) async {
       final dark = buildDarkTheme();
 
       expect(await capture(tester, dark, ZInk.tile), ZColors.darkSecondary);
       expect(await capture(tester, dark, ZInk.card), ZColors.darkCard);
-      expect(await capture(tester, dark, ZInk.codeInlineBg), ZColors.neutral800);
-      expect(await capture(tester, dark, ZInk.codeBlockBg), ZColors.neutral950);
+      expect(await capture(tester, dark, ZInk.inset), ZColors.darkInset);
+      expect(await capture(tester, dark, ZInk.codeInlineBg),
+          ZColors.darkCodeInline);
+      expect(await capture(tester, dark, ZInk.codeBlockBg),
+          ZColors.darkCodeBlock);
       expect(await capture(tester, dark, ZInk.sidebar), ZColors.darkSidebar);
     });
 
-    testWidgets('light branches are untouched', (tester) async {
+    testWidgets('light branches map to the light ladder', (tester) async {
       final light = buildLightTheme();
 
       expect(await capture(tester, light, ZInk.tile), ZColors.lightSecondary);
       expect(await capture(tester, light, ZInk.card), ZColors.lightCard);
-      expect(await capture(tester, light, ZInk.codeInlineBg), ZColors.neutral200);
-      expect(await capture(tester, light, ZInk.codeBlockBg), ZColors.neutral100);
+      expect(await capture(tester, light, ZInk.inset), ZColors.lightInset);
+      expect(await capture(tester, light, ZInk.codeInlineBg),
+          ZColors.lightCodeInline);
+      expect(await capture(tester, light, ZInk.codeBlockBg),
+          ZColors.lightCodeBlock);
       expect(await capture(tester, light, ZInk.sidebar), ZColors.lightSidebar);
     });
   });

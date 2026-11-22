@@ -310,7 +310,7 @@ class _GitStatusGroupState extends State<GitStatusGroup> {
             children: [
               _groupHeader(context, c),
               _GitStatusRow(
-                icon: Icons.error_outline,
+                icon: ZSymbols.error,
                 label: tr(context, 'git.error.title'),
                 trailing: Text(
                   copy,
@@ -327,7 +327,7 @@ class _GitStatusGroupState extends State<GitStatusGroup> {
             children: [
               _groupHeader(context, c),
               _GitStatusRow(
-                icon: Icons.info_outline,
+                icon: ZSymbols.info,
                 label: tr(context, 'git.empty.gitUnavailableTitle'),
                 trailing: Text(
                   tr(context, 'git.empty.gitUnavailableDescription'),
@@ -364,14 +364,14 @@ class _GitStatusGroupState extends State<GitStatusGroup> {
             ),
             if (!collapsed) ...[
               _GitStatusRow(
-                icon: Icons.edit_note_outlined,
+                icon: ZSymbols.edit_note,
                 label: tr(context, 'git.changes.label'),
                 trailing: _statsSpan(context, stats),
                 onTap: () =>
                     showGitReviewPanel(context, c, preview: widget.preview),
               ),
               _GitStatusRow(
-                icon: Icons.alt_route_outlined,
+                icon: ZSymbols.alt_route,
                 label: branch == null || branch.isEmpty
                     ? tr(context, 'git.status.noBranch')
                     : branch,
@@ -392,9 +392,9 @@ class _GitStatusGroupState extends State<GitStatusGroup> {
                 onTap: () => showGitBranchSwitcher(context, c),
               ),
               _GitStatusRow(
-                icon: Icons.upload_outlined,
+                icon: ZSymbols.upload,
                 label: tr(context, 'git.actionMenu.trigger'),
-                trailing: Icon(Icons.keyboard_arrow_right,
+                trailing: Icon(ZSymbols.keyboard_arrow_right,
                     size: 16, color: ZInk.ghost(context)),
                 onTap: () => _showCommitPushMenu(context, c),
               ),
@@ -429,7 +429,7 @@ class _GitStatusGroupState extends State<GitStatusGroup> {
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(
                 children: [
-                  Icon(Icons.account_tree_outlined,
+                  Icon(ZSymbols.account_tree,
                       size: 13, color: ZInk.faint(context)),
                   const SizedBox(width: 6),
                   Expanded(
@@ -451,8 +451,8 @@ class _GitStatusGroupState extends State<GitStatusGroup> {
                   const SizedBox(width: 4),
                   Icon(
                     _landscapeExpanded
-                        ? Icons.expand_less
-                        : Icons.expand_more,
+                        ? ZSymbols.expand_less
+                        : ZSymbols.expand_more,
                     size: 16,
                     color: ZInk.faint(context),
                   ),
@@ -465,20 +465,20 @@ class _GitStatusGroupState extends State<GitStatusGroup> {
               padding: const EdgeInsets.only(left: 19, bottom: 4),
               child: Row(
                 children: [
-                  _capsuleLink(context, Icons.edit_note_outlined,
+                  _capsuleLink(context, ZSymbols.edit_note,
                       tr(context, 'git.changes.label'),
                       () => showGitReviewPanel(context, c,
                           preview: widget.preview)),
                   _capsuleDivider(context),
                   _capsuleLink(
                       context,
-                      Icons.alt_route_outlined,
+                      ZSymbols.alt_route,
                       branch == null || branch.isEmpty
                           ? tr(context, 'git.status.noBranch')
                           : branch,
                       () => showGitBranchSwitcher(context, c)),
                   _capsuleDivider(context),
-                  _capsuleLink(context, Icons.upload_outlined,
+                  _capsuleLink(context, ZSymbols.upload,
                       tr(context, 'git.actionMenu.trigger'),
                       () => _showCommitPushMenu(context, c)),
                 ],
@@ -529,7 +529,6 @@ class _GitStatusGroupState extends State<GitStatusGroup> {
       decoration: BoxDecoration(
         color: ZInk.tile(context),
         borderRadius: BorderRadius.circular(ZRadius.tile),
-        border: Border.all(color: ZInk.hairline(context)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -552,7 +551,7 @@ class _GitStatusGroupState extends State<GitStatusGroup> {
   }) {
     final title = Row(
       children: [
-        Icon(Icons.account_tree_outlined, size: 14, color: ZInk.muted(context)),
+        Icon(ZSymbols.account_tree, size: 14, color: ZInk.muted(context)),
         const SizedBox(width: 6),
         Expanded(
           child: Text(
@@ -566,7 +565,7 @@ class _GitStatusGroupState extends State<GitStatusGroup> {
           // convention): expanded → collapses down (⌄), collapsed →
           // expands up (⌃).
           Icon(
-            collapsed ? Icons.expand_less : Icons.expand_more,
+            collapsed ? ZSymbols.expand_less : ZSymbols.expand_more,
             size: 16,
             color: ZInk.muted(context),
           ),
@@ -608,7 +607,7 @@ class _GitStatusGroupState extends State<GitStatusGroup> {
                     height: 14,
                     child: CircularProgressIndicator(strokeWidth: 1.5),
                   )
-                : Icon(Icons.refresh, color: ZInk.muted(context)),
+                : Icon(ZSymbols.refresh, color: ZInk.muted(context)),
             onPressed: c.loading ? null : () => c.reload(),
           ),
         ),
@@ -714,12 +713,12 @@ Future<void> _showCommitPushMenu(
         mainAxisSize: MainAxisSize.min,
         children: [
           ListTile(
-            leading: const Icon(Icons.check_circle_outline),
+            leading: const Icon(ZSymbols.check_circle),
             title: Text(tr(sheetCtx, 'git.actionMenu.commitDialog.action.commit')),
             onTap: () => Navigator.pop(sheetCtx, 'commit'),
           ),
           ListTile(
-            leading: const Icon(Icons.upload_outlined),
+            leading: const Icon(ZSymbols.upload),
             title: Text(tr(sheetCtx, 'git.actionMenu.pushDialog.confirm')),
             onTap: () => Navigator.pop(sheetCtx, 'push'),
           ),
@@ -776,11 +775,10 @@ class ChangeCapsule extends StatelessWidget {
           decoration: BoxDecoration(
             color: ZInk.tile(context),
             borderRadius: BorderRadius.circular(ZRadius.tile),
-            border: Border.all(color: ZInk.hairline(context)),
           ),
           child: Row(
             children: [
-              Icon(Icons.edit_note_outlined,
+              Icon(ZSymbols.edit_note,
                   size: ZTile.iconSize, color: ZInk.muted(context)),
               const SizedBox(width: 4),
               Text(
@@ -908,7 +906,7 @@ class _GitReviewPanelState extends State<GitReviewPanel> {
         children: [
           if (_selected != null)
             IconButton(
-              icon: const Icon(Icons.arrow_back, size: 20),
+              icon: const Icon(ZSymbols.arrow_back, size: 20),
               tooltip: tr(context, 'common.cancel'),
               onPressed: () => setState(() => _selected = null),
             ),
@@ -928,7 +926,7 @@ class _GitReviewPanelState extends State<GitReviewPanel> {
                     height: 16,
                     child: CircularProgressIndicator(strokeWidth: 1.5),
                   )
-                : const Icon(Icons.refresh, size: 20),
+                : const Icon(ZSymbols.refresh, size: 20),
             onPressed: c.loading ? null : () => c.reload(),
           ),
         ],
@@ -940,7 +938,7 @@ class _GitReviewPanelState extends State<GitReviewPanel> {
     if (c.error != null) {
       return _message(
         context,
-        icon: Icons.error_outline,
+        icon: ZSymbols.error,
         title: tr(context, 'git.error.title'),
         body: trP(
           context,
@@ -956,7 +954,7 @@ class _GitReviewPanelState extends State<GitReviewPanel> {
     if (!c.available) {
       return _message(
         context,
-        icon: Icons.folder_off_outlined,
+        icon: ZSymbols.folder_off,
         title: tr(context, 'git.empty.notRepositoryTitle'),
         body: tr(context, 'git.empty.notRepositoryDescription'),
       );
@@ -977,7 +975,7 @@ class _GitReviewPanelState extends State<GitReviewPanel> {
     if (!c.isGitAvailable) {
       return _message(
         context,
-        icon: Icons.info_outline,
+        icon: ZSymbols.info,
         title: tr(context, 'git.empty.gitUnavailableTitle'),
         body: tr(context, 'git.empty.gitUnavailableDescription'),
       );
@@ -985,7 +983,7 @@ class _GitReviewPanelState extends State<GitReviewPanel> {
     if (!c.isRepository) {
       return _message(
         context,
-        icon: Icons.folder_off_outlined,
+        icon: ZSymbols.folder_off,
         title: tr(context, 'git.empty.notRepositoryTitle'),
         body: tr(context, 'git.empty.notRepositoryDescription'),
       );
@@ -994,7 +992,7 @@ class _GitReviewPanelState extends State<GitReviewPanel> {
     if (sections.every((s) => s.entries.isEmpty)) {
       return _message(
         context,
-        icon: Icons.check_circle_outline,
+        icon: ZSymbols.check_circle,
         title: tr(context, 'git.empty.title'),
         body: '',
       );
@@ -1136,7 +1134,7 @@ class _GitReviewPanelState extends State<GitReviewPanel> {
                   iconSize: 18,
                   tooltip: tr(context, 'chat.preview.openFile'),
                   icon: Icon(
-                    Icons.visibility_outlined,
+                    ZSymbols.visibility,
                     color: ZInk.muted(context),
                   ),
                   onPressed: () => preview.open(context, entry.path),
@@ -1186,7 +1184,7 @@ class _GitReviewPanelState extends State<GitReviewPanel> {
     if (_diffError != null) {
       return _message(
         context,
-        icon: Icons.error_outline,
+        icon: ZSymbols.error,
         title: tr(context, 'git.error.title'),
         body: trP(
           context,
@@ -1206,7 +1204,7 @@ class _GitReviewPanelState extends State<GitReviewPanel> {
     if (!diff.isPatch && !truncated) {
       return _message(
         context,
-        icon: Icons.info_outline,
+        icon: ZSymbols.info,
         title: tr(context, 'git.diff.${diff.availability}Title'),
         body: diff.availability == 'unavailable'
             ? tr(context, 'git.diff.unavailableDescription')
@@ -1343,8 +1341,8 @@ Future<void> showGitBranchSwitcher(
                       ListTile(
                         leading: Icon(
                           b.isCurrent
-                              ? Icons.radio_button_checked
-                              : Icons.radio_button_off,
+                              ? ZSymbols.radio_button_checked
+                              : ZSymbols.radio_button_unchecked,
                           size: 18,
                           color: b.isCurrent
                               ? ZColors.sky500
@@ -1684,7 +1682,7 @@ class _GitCommitDialogState extends State<_GitCommitDialog> {
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
                       onPressed: _busy ? null : _generate,
-                      icon: const Icon(Icons.auto_awesome, size: 16),
+                      icon: const Icon(ZSymbols.auto_awesome, size: 16),
                       label: Text(
                         tr(
                           context,

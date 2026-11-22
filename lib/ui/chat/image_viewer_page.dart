@@ -82,7 +82,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                         children: [
                           IconButton(
                             tooltip: tr(context, 'common.close'),
-                            icon: const Icon(Icons.close,
+                            icon: const Icon(ZSymbols.close,
                                 color: ZColors.neutral200),
                             onPressed: _close,
                           ),

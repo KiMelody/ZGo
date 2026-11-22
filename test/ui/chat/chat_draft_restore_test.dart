@@ -86,7 +86,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     expect((await store.restore('s1'))!.text, 'bye draft');
 
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     await tester.pump(const Duration(milliseconds: 600));
 
     expect(find.text('bye draft'), findsNothing);
@@ -104,7 +104,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     expect((await store.restore('draft.ws-1'))!.text, 'new task text');
 
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     await tester.pump(const Duration(milliseconds: 600));
 
     // createSession carried the text (firstInput); the placeholder died

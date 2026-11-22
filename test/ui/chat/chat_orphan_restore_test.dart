@@ -80,7 +80,7 @@ void main() {
 
   Finder sendButtonFinder() => find
       .ancestor(
-        of: find.byIcon(Icons.arrow_upward),
+        of: find.byIcon(ZSymbols.arrow_upward),
         matching: find.byType(InkWell),
       )
       .first;

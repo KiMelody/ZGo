@@ -5,10 +5,10 @@
 //
 // ADR-0006: the copy under test is the fixed desktop
 // wording from the zh/en tables in ui_settings.dart.
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:zgo/ui/chat/tool_row_semantics.dart';
+import 'package:zgo/ui/theme.dart';
 
 Map<String, dynamic> toolRow(Map<String, dynamic> extra) => {
   'kind': 'toolCall',
@@ -79,12 +79,12 @@ void main() {
         toolRow({'toolName': 'Write', 'inputText': ''}),
         locale: 'zh-CN',
       );
-      expect(ok.icon, Icons.check);
+      expect(ok.icon, ZSymbols.check);
       final running = toolRowSemantics(
         toolRow({'toolName': 'Write', 'status': 'running'}),
         locale: 'zh-CN',
       );
-      expect(running.icon, Icons.hourglass_top);
+      expect(running.icon, ZSymbols.hourglass_top);
     });
   });
 
@@ -188,7 +188,7 @@ void main() {
       );
       expect(r.title, '启动中 · 加固任务');
       expect(r.subtitle, 'general');
-      expect(r.icon, Icons.hourglass_top);
+      expect(r.icon, ZSymbols.hourglass_top);
     });
 
     test('description missing → type becomes subject, subtitle null', () {
@@ -389,35 +389,35 @@ void main() {
           toolRow({'toolName': 'Bash', 'status': 'error'}),
           locale: 'zh-CN',
         ).icon,
-        Icons.error_outline,
+        ZSymbols.error,
       );
       expect(
         toolRowSemantics(
           toolRow({'toolName': 'Bash', 'status': 'cancelled'}),
           locale: 'zh-CN',
         ).icon,
-        Icons.block,
+        ZSymbols.block,
       );
       expect(
         toolRowSemantics(
           toolRow({'toolName': 'Bash', 'status': 'inputStreaming'}),
           locale: 'zh-CN',
         ).icon,
-        Icons.hourglass_top,
+        ZSymbols.hourglass_top,
       );
       expect(
         toolRowSemantics(
           toolRow({'toolName': 'Bash', 'status': 'pendingApproval'}),
           locale: 'zh-CN',
         ).icon,
-        Icons.hourglass_top,
+        ZSymbols.hourglass_top,
       );
       expect(
         toolRowSemantics(
           toolRow({'toolName': 'Bash', 'status': 'unknown'}),
           locale: 'zh-CN',
         ).icon,
-        Icons.build_outlined,
+        ZSymbols.build,
       );
     });
   });

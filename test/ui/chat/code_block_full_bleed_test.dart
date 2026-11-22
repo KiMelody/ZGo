@@ -85,7 +85,7 @@ void main() {
 
     // Expanded body is full-bleed too: the horizontal scroll view spans
     // the block, not a narrowed inset.
-    await tester.tap(find.byIcon(Icons.expand_more));
+    await tester.tap(find.byIcon(ZSymbols.expand_more));
     await tester.pumpAndSettle();
     final bodyScroll = tester.renderObject<RenderBox>(
       find.descendant(
@@ -93,10 +93,11 @@ void main() {
         matching: find.byType(SingleChildScrollView),
       ),
     );
-    // The body sits inside the block's 1dp hairline border.
+    // The 2026-11-21 no-stroke ruling removed the block's 1dp border, so
+    // the body is flush with the block edge.
     expect(bodyScroll.localToGlobal(Offset.zero).dx,
-        blockBox.localToGlobal(Offset.zero).dx + 1);
-    expect(bodyScroll.size.width, blockBox.size.width - 2);
+        blockBox.localToGlobal(Offset.zero).dx);
+    expect(bodyScroll.size.width, blockBox.size.width);
   });
 
   testWidgets('bare AppMarkdown stays full-bleed without proseRightInset '

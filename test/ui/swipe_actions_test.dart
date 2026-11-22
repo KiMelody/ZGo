@@ -12,7 +12,7 @@ const _fg = Color(0xFF0284C7); // ZColors.sky600 — foreground-tone stand-in.
   final row = SwipeActionsRow(
     actions: [
       SwipeAction(
-        icon: Icons.archive_outlined,
+        icon: ZSymbols.archive,
         label: '归档',
         fgColor: _fg,
         onTap: () => taps[1]++,
@@ -110,7 +110,7 @@ void main() {
     expect(trayRadius.bottomRight, const Radius.circular(ZRadius.field));
 
     // Icon + label share the action's foreground tone; no white hardcoding.
-    expect(tester.widget<Icon>(find.byIcon(Icons.archive_outlined)).color,
+    expect(tester.widget<Icon>(find.byIcon(ZSymbols.archive)).color,
         _fg);
     expect(
       tester.widget<Text>(find.text('归档')).style!.color,

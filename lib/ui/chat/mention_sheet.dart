@@ -181,8 +181,8 @@ class _MentionSheetState extends State<_MentionSheet> {
                 title: '${f['name'] ?? ''}',
                 subtitle: '${f['relativePath'] ?? ''}',
                 icon: f['type'] == 'directory'
-                    ? Icons.folder_outlined
-                    : Icons.description_outlined,
+                    ? ZSymbols.folder
+                    : ZSymbols.description,
               ),
         ];
       case 'sessions':
@@ -193,7 +193,7 @@ class _MentionSheetState extends State<_MentionSheet> {
                 insert: mentionSessionToken(sess.id),
                 title: sess.title,
                 subtitle: sess.id,
-                icon: Icons.chat_bubble_outline,
+                icon: ZSymbols.chat_bubble,
               ),
         ];
     }
@@ -223,7 +223,7 @@ class _MentionSheetState extends State<_MentionSheet> {
                 children: [
                   if (_category != null)
                     IconButton(
-                      icon: const Icon(Icons.arrow_back, size: 18),
+                      icon: const Icon(ZSymbols.arrow_back, size: 18),
                       onPressed: () =>
                           setState(() {
                             _category = null;
@@ -283,7 +283,7 @@ class _MentionSheetState extends State<_MentionSheet> {
                           ? 'chat.mention.searchHint'
                           : 'chat.mention.sessions.searchHint',
                     ),
-                    prefixIcon: const Icon(Icons.search, size: 18),
+                    prefixIcon: const Icon(ZSymbols.search, size: 18),
                   ),
                 ),
               ),
@@ -341,8 +341,8 @@ class _MentionSheetState extends State<_MentionSheet> {
   }
 
   IconData _categoryIcon(String c) => switch (c) {
-        'files' => Icons.description_outlined,
-        _ => Icons.chat_bubble_outline,
+        'files' => ZSymbols.description,
+        _ => ZSymbols.chat_bubble,
       };
 }
 
@@ -482,7 +482,7 @@ class _AddContextSheetState extends State<_AddContextSheet> {
                 children: [
                   if (_view != null)
                     IconButton(
-                      icon: const Icon(Icons.arrow_back, size: 18),
+                      icon: const Icon(ZSymbols.arrow_back, size: 18),
                       onPressed: () => setState(() {
                         _view = null;
                         _query = '';
@@ -518,7 +518,7 @@ class _AddContextSheetState extends State<_AddContextSheet> {
         _sectionLabel(context, 'chat.composer.addSection'),
         ListTile(
           dense: true,
-          leading: const Icon(Icons.attach_file, size: 18),
+          leading: const Icon(ZSymbols.attach_file, size: 18),
           title: Text(tr(context, 'chat.composer.attachment'),
               style: ZType.body),
           onTap: () => _pop(const AddContextResult.action(
@@ -527,14 +527,14 @@ class _AddContextSheetState extends State<_AddContextSheet> {
         if (widget.isDraft)
           ListTile(
             dense: true,
-            leading: const Icon(Icons.flag_outlined, size: 18),
+            leading: const Icon(ZSymbols.flag, size: 18),
             title: Text(tr(context, 'chat.goalBanner.label'), style: ZType.body),
             onTap: () => _pop(const AddContextResult.insert('/goal')),
           ),
         if (widget.workflowCommand != null)
           ListTile(
             dense: true,
-            leading: const Icon(Icons.account_tree_outlined, size: 18),
+            leading: const Icon(ZSymbols.account_tree, size: 18),
             title: Text(tr(context, 'chat.composer.addWorkflow'),
                 style: ZType.body),
             onTap: () => _pop(AddContextResult.insert(
@@ -544,7 +544,7 @@ class _AddContextSheetState extends State<_AddContextSheet> {
           _sectionLabel(context, 'chat.mention.files.title'),
           ListTile(
             dense: true,
-            leading: const Icon(Icons.description_outlined, size: 18),
+            leading: const Icon(ZSymbols.description, size: 18),
             title: Text(tr(context, 'chat.mention.files.title'),
                 style: ZType.body),
             onTap: () => _enter('files'),
@@ -553,7 +553,7 @@ class _AddContextSheetState extends State<_AddContextSheet> {
         _sectionLabel(context, 'chat.mention.sessions.title'),
         ListTile(
           dense: true,
-          leading: const Icon(Icons.chat_bubble_outline, size: 18),
+          leading: const Icon(ZSymbols.chat_bubble, size: 18),
           title: Text(tr(context, 'chat.mention.sessions.title'),
               style: ZType.body),
           onTap: () => _enter('sessions'),
@@ -582,7 +582,7 @@ class _AddContextSheetState extends State<_AddContextSheet> {
               decoration: InputDecoration(
                 isDense: true,
                 hintText: tr(context, 'chat.mention.searchHint'),
-                prefixIcon: const Icon(Icons.search, size: 18),
+                prefixIcon: const Icon(ZSymbols.search, size: 18),
               ),
             ),
           ),
@@ -609,8 +609,8 @@ class _AddContextSheetState extends State<_AddContextSheet> {
                                 dense: true,
                                 leading: Icon(
                                   f['type'] == 'directory'
-                                      ? Icons.folder_outlined
-                                      : Icons.description_outlined,
+                                      ? ZSymbols.folder
+                                      : ZSymbols.description,
                                   size: 18,
                                 ),
                                 title: Text('${f['name'] ?? ''}',
@@ -653,7 +653,7 @@ class _AddContextSheetState extends State<_AddContextSheet> {
             decoration: InputDecoration(
               isDense: true,
               hintText: tr(context, 'chat.mention.sessions.searchHint'),
-              prefixIcon: const Icon(Icons.search, size: 18),
+              prefixIcon: const Icon(ZSymbols.search, size: 18),
             ),
           ),
         ),
@@ -670,7 +670,7 @@ class _AddContextSheetState extends State<_AddContextSheet> {
                     for (final s in filtered)
                       ListTile(
                         dense: true,
-                        leading: const Icon(Icons.chat_bubble_outline, size: 18),
+                        leading: const Icon(ZSymbols.chat_bubble, size: 18),
                         title: Text(s.title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,

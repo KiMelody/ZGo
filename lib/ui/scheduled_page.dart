@@ -82,7 +82,7 @@ class _ScheduledPageState extends State<ScheduledPage> {
       appBar: AppBar(title: Text(tr(context, 'sched.title'))),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _showAddSheet,
-        icon: const Icon(Icons.add),
+        icon: const Icon(ZSymbols.add),
         label: Text(tr(context, 'sched.add')),
       ),
       body: AnimatedBuilder(
@@ -170,7 +170,7 @@ class _ScheduledPageState extends State<ScheduledPage> {
           decoration: InputDecoration(
             labelText: tr(context, 'sched.device'),
             suffixIcon:
-                const Icon(Icons.desktop_windows_outlined, size: 18),
+                const Icon(ZSymbols.desktop_windows, size: 18),
           ),
           items: [
             for (final d in devices)
@@ -210,7 +210,7 @@ class _ScheduledPageState extends State<ScheduledPage> {
                 children: [
                   Row(
                     children: [
-                      Icon(Icons.schedule, size: 14, color: color),
+                      Icon(ZSymbols.schedule, size: 14, color: color),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
@@ -256,7 +256,7 @@ class _ScheduledPageState extends State<ScheduledPage> {
               ),
             ),
             IconButton(
-              icon: Icon(Icons.delete_outline,
+              icon: Icon(ZSymbols.delete,
                   size: 18, color: ZInk.faint(context)),
               onPressed: () => widget.store.remove(m.id),
             ),
@@ -437,7 +437,7 @@ class _AddSheetState extends State<_AddSheet> {
             child: InputDecorator(
               decoration: InputDecoration(
                   labelText: tr(context, 'sched.time'),
-                  suffixIcon: const Icon(Icons.event_outlined, size: 18)),
+                  suffixIcon: const Icon(ZSymbols.event, size: 18)),
               child: Text(
                 '${_fireAt.year}-${_fireAt.month.toString().padLeft(2, '0')}-'
                 '${_fireAt.day.toString().padLeft(2, '0')} '

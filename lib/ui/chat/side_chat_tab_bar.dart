@@ -139,7 +139,7 @@ class _SideChatTabBarState extends State<SideChatTabBar> {
           children: [
             ListTile(
               leading: Icon(
-                Icons.close,
+                ZSymbols.close,
                 size: 20,
                 color: ZInk.iconNeutral(sheetContext),
               ),
@@ -148,7 +148,7 @@ class _SideChatTabBarState extends State<SideChatTabBar> {
             ),
             ListTile(
               leading: Icon(
-                Icons.delete_outline,
+                ZSymbols.delete,
                 size: 20,
                 color: Theme.of(sheetContext).colorScheme.error,
               ),
@@ -305,7 +305,7 @@ class _SideChatTabBarState extends State<SideChatTabBar> {
           borderRadius: BorderRadius.circular(ZRadius.pill),
           onTap: () => widget.onClose(tab),
           child: Icon(
-            Icons.close,
+            ZSymbols.close,
             size: SideChatTabBar.closeIconSize,
             color: ZInk.muted(context),
           ),

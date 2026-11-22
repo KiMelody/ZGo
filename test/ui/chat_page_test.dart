@@ -1072,7 +1072,7 @@ void main() {
     // composer coexists for new messages, so target the reply field).
     expect(find.text('输入回复…'), findsOneWidget);
     await tester.enterText(find.widgetWithText(TextField, '输入回复…'), '就这样');
-    await tester.tap(find.byIcon(Icons.send));
+    await tester.tap(find.byIcon(ZSymbols.send));
     await tester.pump();
     final call = gateway.calls
         .where((c) => c.$1 == 'resolveInteraction')
@@ -1126,7 +1126,7 @@ void main() {
     expect(
       find.descendant(
         of: submitKey,
-        matching: find.byIcon(Icons.arrow_upward),
+        matching: find.byIcon(ZSymbols.arrow_upward),
       ),
       findsNothing,
     );
@@ -1401,7 +1401,7 @@ void main() {
 
     final tuneInk = find
         .ancestor(
-          of: find.byIcon(Icons.tune),
+          of: find.byIcon(ZSymbols.tune),
           matching: find.byType(InkWell),
         )
         .first;
@@ -1410,7 +1410,7 @@ void main() {
     expect(size.height, greaterThanOrEqualTo(zTouchHeight));
     // Hit area only — the glyph keeps the tile icon size.
     expect(
-      tester.widget<Icon>(find.byIcon(Icons.tune)).size,
+      tester.widget<Icon>(find.byIcon(ZSymbols.tune)).size,
       ZTile.iconSize,
     );
   });
@@ -1463,12 +1463,12 @@ void main() {
     await tester.pumpAndSettle();
 
     // Rows reorder via the drag handle, no arrow buttons.
-    expect(find.byIcon(Icons.drag_indicator), findsNWidgets(2));
+    expect(find.byIcon(ZSymbols.drag_indicator), findsNWidgets(2));
     expect(find.byTooltip('上移'), findsNothing);
     expect(find.byTooltip('下移'), findsNothing);
 
     // Drag q2 (bottom) above q1: it should be inserted before q1.
-    final q2handle = find.byIcon(Icons.drag_indicator).last;
+    final q2handle = find.byIcon(ZSymbols.drag_indicator).last;
     final gesture = await tester.startGesture(tester.getCenter(q2handle));
     await tester.pump();
     for (var i = 0; i < 6; i++) {
@@ -1547,7 +1547,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), '开始分析');
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     // finite pumps: after createSession the page stays on the connect
     // spinner until the (fake) snapshot arrives, so pumpAndSettle hangs.
     await tester.pump();
@@ -1581,7 +1581,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), '开始分析');
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
@@ -1673,7 +1673,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), '开始分析');
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
@@ -1699,7 +1699,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), '开始分析');
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
@@ -1726,7 +1726,7 @@ void main() {
 
       await tester.enterText(find.byType(TextField), '开始分析');
       await tester.pump();
-      await tester.tap(find.byIcon(Icons.arrow_upward));
+      await tester.tap(find.byIcon(ZSymbols.arrow_upward));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
@@ -1755,7 +1755,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), '开始分析');
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     await tester.pump();
 
     // The guard is parked (bridge-jitter window): the page must say it is
@@ -1798,7 +1798,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), '开始分析');
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
@@ -1840,7 +1840,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), '开始分析');
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
@@ -1874,7 +1874,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), '继续');
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     await tester.pumpAndSettle();
 
     expect(
@@ -1915,7 +1915,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '挂起中的消息');
       await tester.pump();
-      await tester.tap(find.byIcon(Icons.arrow_upward));
+      await tester.tap(find.byIcon(ZSymbols.arrow_upward));
       await tester.pump();
       return gateway;
     }
@@ -1925,7 +1925,7 @@ void main() {
       final gateway = await pumpSuspended(tester);
 
       expect(find.byKey(const ValueKey('chat-suspend-chip')), findsOneWidget);
-      expect(find.byIcon(Icons.arrow_upward), findsNothing);
+      expect(find.byIcon(ZSymbols.arrow_upward), findsNothing);
       expect(find.text('确认中'), findsOneWidget);
       expect(find.text('命令确认中，暂不可发送'), findsOneWidget);
       final field = tester.widget<TextField>(find.byType(TextField));
@@ -1960,7 +1960,7 @@ void main() {
       await tester.pump();
 
       expect(find.byKey(const ValueKey('chat-suspend-chip')), findsNothing);
-      expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
+      expect(find.byIcon(ZSymbols.arrow_upward), findsOneWidget);
       final after = tester.widget<TextField>(find.byType(TextField));
       expect(after.controller!.text, isEmpty);
       expect(after.readOnly, isFalse);
@@ -2096,7 +2096,7 @@ void main() {
 
       await tester.enterText(find.byType(TextField), '/compact');
       await tester.pump();
-      await tester.tap(find.byIcon(Icons.arrow_upward));
+      await tester.tap(find.byIcon(ZSymbols.arrow_upward));
       await tester.pumpAndSettle();
 
       expect(find.text(chatLabel('chat.suspend.pending')), findsOneWidget);
@@ -2119,9 +2119,9 @@ void main() {
         {'rowId': 1, 'kind': 'assistantText', 'text': '回答完毕'},
       ]);
       await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.thumb_up_alt_outlined), findsOneWidget);
+      expect(find.byIcon(ZSymbols.thumb_up_alt), findsOneWidget);
 
-      await tester.tap(find.byIcon(Icons.thumb_up_alt_outlined));
+      await tester.tap(find.byIcon(ZSymbols.thumb_up_alt));
       await tester.pump();
 
       expect(find.text(chatLabel('chat.suspend.pending')), findsOneWidget);
@@ -2166,7 +2166,7 @@ void main() {
 
     // `＋` opens the add-context panel; 附件 hands back the attach action,
     // which re-runs the file picker (D4).
-    await tester.tap(find.byIcon(Icons.add_circle_outline));
+    await tester.tap(find.byIcon(ZSymbols.add_circle));
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 150));
     }
@@ -2176,7 +2176,7 @@ void main() {
 
     // Empty text + pending files is a valid send (the :1139 guard allows
     // it, the composer's send button counts attachments as input).
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     await tester.pumpAndSettle();
 
     // First attempt died in the upload — before sendTextOrQueue; the snack
@@ -2211,16 +2211,16 @@ void main() {
 
     // Empty composer: the slot is the stop button, no send beside it
     // (bundle cn = en && !nn; no canStop key → isRunning fallback).
-    expect(find.byIcon(Icons.stop), findsOneWidget);
-    expect(find.byIcon(Icons.arrow_upward), findsNothing);
+    expect(find.byIcon(ZSymbols.stop), findsOneWidget);
+    expect(find.byIcon(ZSymbols.arrow_upward), findsNothing);
 
     await tester.enterText(find.byType(TextField), '排队消息 A');
     await tester.pump();
     // With input the send button owns the slot; follow-ups still queue.
-    expect(find.byIcon(Icons.arrow_upward), findsOneWidget);
-    expect(find.byIcon(Icons.stop), findsNothing);
+    expect(find.byIcon(ZSymbols.arrow_upward), findsOneWidget);
+    expect(find.byIcon(ZSymbols.stop), findsNothing);
 
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     await tester.pumpAndSettle();
     final call = gateway.calls
         .where((c) => c.$1 == 'sendTextOrQueue')
@@ -2243,13 +2243,13 @@ void main() {
     ]);
     await tester.pumpAndSettle();
 
-    expect(find.byIcon(Icons.stop), findsOneWidget);
+    expect(find.byIcon(ZSymbols.stop), findsOneWidget);
     // Same-frame double tap: the first projects optimistically, the
     // second is eaten by the re-entrancy guard.
-    await tester.tap(find.byIcon(Icons.stop));
-    await tester.tap(find.byIcon(Icons.stop));
+    await tester.tap(find.byIcon(ZSymbols.stop));
+    await tester.tap(find.byIcon(ZSymbols.stop));
     await tester.pump();
-    expect(find.byIcon(Icons.stop), findsNothing);
+    expect(find.byIcon(ZSymbols.stop), findsNothing);
     expect(
       gateway.calls.where((c) => c.$1 == 'stop'),
       hasLength(1),
@@ -2261,7 +2261,7 @@ void main() {
       {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
     ]);
     await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.stop), findsOneWidget);
+    expect(find.byIcon(ZSymbols.stop), findsOneWidget);
   });
 
   testWidgets('stopState=stopping drops taps silently (no command, no '
@@ -2283,11 +2283,11 @@ void main() {
     await tester.pumpAndSettle();
 
     // Official web has no stopping form: the plain canStop button remains.
-    expect(find.byIcon(Icons.stop), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.stop));
+    expect(find.byIcon(ZSymbols.stop), findsOneWidget);
+    await tester.tap(find.byIcon(ZSymbols.stop));
     await tester.pumpAndSettle();
     expect(gateway.calls.where((c) => c.$1 == 'stop'), isEmpty);
-    expect(find.byIcon(Icons.stop), findsOneWidget);
+    expect(find.byIcon(ZSymbols.stop), findsOneWidget);
   });
 
   testWidgets('kicked gateway shows the takeover overlay', (tester) async {
@@ -2329,7 +2329,7 @@ void main() {
     // The overlay absorbs the tap: nothing reaches the wire while kicked,
     // and no duplicate banner shows under the 92% scrim.
     await tester.tap(find.text('已被其他设备接管'), warnIfMissed: false);
-    await tester.tap(find.byIcon(Icons.arrow_upward), warnIfMissed: false);
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward), warnIfMissed: false);
     await tester.pump();
     expect(gateway.calls.where((c) => c.$1 == 'sendTextOrQueue'), isEmpty);
     expect(
@@ -2437,8 +2437,8 @@ void main() {
 
     // Collapsed: no tool icons in the row, toggle inside the input's
     // InputDecorator.
-    expect(find.byIcon(Icons.add_circle_outline), findsNothing);
-    final toggle = find.byIcon(Icons.unfold_more);
+    expect(find.byIcon(ZSymbols.add_circle), findsNothing);
+    final toggle = find.byIcon(ZSymbols.unfold_more);
     expect(toggle, findsOneWidget);
     expect(
       find.ancestor(of: toggle, matching: find.byType(InputDecorator)),
@@ -2449,16 +2449,16 @@ void main() {
     await tester.tap(toggle);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.byIcon(Icons.add_circle_outline), findsOneWidget);
-    expect(find.byIcon(Icons.unfold_less), findsOneWidget);
-    expect(find.byIcon(Icons.unfold_more), findsNothing);
+    expect(find.byIcon(ZSymbols.add_circle), findsOneWidget);
+    expect(find.byIcon(ZSymbols.unfold_less), findsOneWidget);
+    expect(find.byIcon(ZSymbols.unfold_more), findsNothing);
 
     // Tap again to collapse.
-    await tester.tap(find.byIcon(Icons.unfold_less));
+    await tester.tap(find.byIcon(ZSymbols.unfold_less));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.byIcon(Icons.add_circle_outline), findsNothing);
-    expect(find.byIcon(Icons.unfold_more), findsOneWidget);
+    expect(find.byIcon(ZSymbols.add_circle), findsNothing);
+    expect(find.byIcon(ZSymbols.unfold_more), findsOneWidget);
 
     // Portrait (short=false): no suffix toggle, the tool row stays put —
     // zero-change lock for tall viewports.
@@ -2466,9 +2466,9 @@ void main() {
     tester.view.padding = const FakeViewPadding();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.byIcon(Icons.unfold_more), findsNothing);
-    expect(find.byIcon(Icons.unfold_less), findsNothing);
-    expect(find.byIcon(Icons.add_circle_outline), findsOneWidget);
+    expect(find.byIcon(ZSymbols.unfold_more), findsNothing);
+    expect(find.byIcon(ZSymbols.unfold_less), findsNothing);
+    expect(find.byIcon(ZSymbols.add_circle), findsOneWidget);
   });
 
   group('C6 landscape density (915×412 + device insets, mock 方案 B)', () {
@@ -2532,7 +2532,7 @@ void main() {
       expect(find.text('my-repo'), findsOneWidget); // chip survives landscape
       expect(find.text('任务会话'), findsNothing); // caption line dropped
       expect(find.text('更多'), findsNothing); // text button became ⋮
-      expect(find.byIcon(Icons.more_vert), findsOneWidget);
+      expect(find.byIcon(ZSymbols.more_vert), findsOneWidget);
     });
 
     testWidgets('composer chips hidden until the input focuses, blur takes '
@@ -2543,22 +2543,22 @@ void main() {
       );
       // Collapsed default: no model/thought chips (icon probes the row —
       // labels vary with state/prep).
-      expect(find.byIcon(Icons.memory_outlined), findsNothing);
-      expect(find.byIcon(Icons.psychology_alt_outlined), findsNothing);
+      expect(find.byIcon(ZSymbols.memory), findsNothing);
+      expect(find.byIcon(ZSymbols.psychology_alt), findsNothing);
 
       // Focus reveals the chips.
       await tester.tap(find.byType(TextField).first);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.byIcon(Icons.memory_outlined), findsOneWidget);
-      expect(find.byIcon(Icons.psychology_alt_outlined), findsOneWidget);
+      expect(find.byIcon(ZSymbols.memory), findsOneWidget);
+      expect(find.byIcon(ZSymbols.psychology_alt), findsOneWidget);
 
       // Blur reclaims the row.
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.byIcon(Icons.memory_outlined), findsNothing);
-      expect(find.byIcon(Icons.psychology_alt_outlined), findsNothing);
+      expect(find.byIcon(ZSymbols.memory), findsNothing);
+      expect(find.byIcon(ZSymbols.psychology_alt), findsNothing);
     });
 
     testWidgets('rotating portrait→landscape mid-typing keeps the chips with '
@@ -2595,8 +2595,8 @@ void main() {
       tester.view.padding = const FakeViewPadding(left: 45, top: 40);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.byIcon(Icons.memory_outlined), findsOneWidget);
-      expect(find.byIcon(Icons.psychology_alt_outlined), findsOneWidget);
+      expect(find.byIcon(ZSymbols.memory), findsOneWidget);
+      expect(find.byIcon(ZSymbols.psychology_alt), findsOneWidget);
     });
   });
 
@@ -2623,15 +2623,15 @@ void main() {
     expect(find.text('任务会话'), findsOneWidget); // caption app bar
     expect(find.text('my-repo'), findsOneWidget); // second-row chip
     expect(find.text('更多'), findsOneWidget); // text menu button
-    expect(find.byIcon(Icons.more_vert), findsNothing);
-    expect(find.byIcon(Icons.memory_outlined), findsOneWidget); // model chip
-    expect(find.byIcon(Icons.unfold_more), findsNothing); // no suffix toggle
+    expect(find.byIcon(ZSymbols.more_vert), findsNothing);
+    expect(find.byIcon(ZSymbols.memory), findsOneWidget); // model chip
+    expect(find.byIcon(ZSymbols.unfold_more), findsNothing); // no suffix toggle
 
     // Focusing the input toggles nothing in portrait.
     await tester.tap(find.byType(TextField).first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.byIcon(Icons.memory_outlined), findsOneWidget);
+    expect(find.byIcon(ZSymbols.memory), findsOneWidget);
   });
 
   testWidgets('timeline markers render as centered capsules', (tester) async {
@@ -2736,7 +2736,7 @@ void main() {
     InkWell buttonOf() => tester.widget<InkWell>(
       find
           .ancestor(
-            of: find.byIcon(Icons.arrow_upward),
+            of: find.byIcon(ZSymbols.arrow_upward),
             matching: find.byType(InkWell),
           )
           .first,
@@ -2768,7 +2768,7 @@ void main() {
     InkWell sendButtonOf(WidgetTester tester) => tester.widget<InkWell>(
           find
               .ancestor(
-                of: find.byIcon(Icons.arrow_upward),
+                of: find.byIcon(ZSymbols.arrow_upward),
                 matching: find.byType(InkWell),
               )
               .first,
@@ -2841,7 +2841,7 @@ void main() {
     InkWell sendButtonOf(WidgetTester tester) => tester.widget<InkWell>(
           find
               .ancestor(
-                of: find.byIcon(Icons.arrow_upward),
+                of: find.byIcon(ZSymbols.arrow_upward),
                 matching: find.byType(InkWell),
               )
               .first,
@@ -3101,7 +3101,7 @@ void main() {
         .widget<AnimatedOpacity>(
           find
               .ancestor(
-                of: find.byIcon(Icons.arrow_downward),
+                of: find.byIcon(ZSymbols.arrow_downward),
                 matching: find.byType(AnimatedOpacity),
               )
               .first,
@@ -3265,7 +3265,7 @@ void main() {
 
     // 行尾箭头进入只读子会话详情页（首个箭头属于 Agent 行，
     // 第二个是流内 subagent 行的）。
-    await tester.tap(find.byIcon(Icons.chevron_right).first);
+    await tester.tap(find.byIcon(ZSymbols.chevron_right).first);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pump(const Duration(milliseconds: 100));
@@ -4089,11 +4089,11 @@ void main() {
 
     // Status glyphs + progress caption (zero-valued parts omitted).
     expect(
-      find.descendant(of: sheet, matching: find.byIcon(Icons.check)),
+      find.descendant(of: sheet, matching: find.byIcon(ZSymbols.check)),
       findsOneWidget,
     );
     expect(
-      find.descendant(of: sheet, matching: find.byIcon(Icons.stop)),
+      find.descendant(of: sheet, matching: find.byIcon(ZSymbols.stop)),
       findsOneWidget,
     );
     expect(
@@ -4743,12 +4743,12 @@ void main() {
     ]);
     await tester.pump(const Duration(milliseconds: 50));
     expect(find.text('已完成'), findsNothing);
-    expect(find.byIcon(Icons.thumb_up_alt_outlined), findsNothing);
+    expect(find.byIcon(ZSymbols.thumb_up_alt), findsNothing);
 
     // Persisted past the window → footer + feedback render.
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('已完成'), findsOneWidget);
-    expect(find.byIcon(Icons.thumb_up_alt_outlined), findsOneWidget);
+    expect(find.byIcon(ZSymbols.thumb_up_alt), findsOneWidget);
   });
 
   testWidgets('a terminal blip that reverts inside the window never renders '
@@ -4791,7 +4791,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('已完成'), findsNothing);
     expect(find.text('运行中'), findsOneWidget);
-    expect(find.byIcon(Icons.thumb_up_alt_outlined), findsNothing);
+    expect(find.byIcon(ZSymbols.thumb_up_alt), findsNothing);
   });
 
   // ---------------------------------------------- plan quota warning
@@ -4884,6 +4884,36 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// Re-runs `_loadEntitlement` through the page's own 更多 → 用量统计 entry
+  /// (the only in-page refresh path; the sheet it opens is dismissed so the
+  /// menu is reachable again). Drives the R3 dismissal-memory cases.
+  Future<void> refreshQuota(WidgetTester tester) async {
+    await tester.tap(find.text('更多'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('用量统计'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pumpAndSettle();
+  }
+
+  /// Applies the exact config write `switchModel` lands on acceptance and on
+  /// the lost-ack optimistic path (11-21 R1/R4): a [ConversationState]
+  /// optimistic patch, i.e. the real notify every consumer sees.
+  void patchConfigProvider(
+    FakeChatGateway gateway,
+    String provider, {
+    String model = 'GLM-5.3',
+  }) {
+    gateway.conversation.state.optimisticPatch({
+      'config': {
+        'provider': provider,
+        'model': model,
+        'thought': 'enabled',
+        'mode': 'build',
+      },
+    });
+  }
+
   testWidgets('monthly MCP TIME_LIMIT exhaustion does not raise the banner '
       '(bug 09-15)', (tester) async {
     // Reported symptom: TIME_LIMIT (search-prime 100/101) topped out and
@@ -4954,6 +4984,79 @@ void main() {
     expect(find.textContaining('GLM-5.2'), findsWidgets);
   });
 
+  testWidgets('quota banner renders as a rounded inset card with token '
+      'typography and a themed link tone', (tester) async {
+    final gateway = FakeChatGateway()
+      ..entitlementResult = okQuota(
+        {'count': 0, 'percentage': 100, 'isShow': true},
+        tokenPercentage: 100,
+      );
+    await pumpWithQuota(tester, gateway, onOpenUsage: () {});
+
+    final banner = find.byKey(const ValueKey('quotaWarningBanner'));
+    expect(banner, findsOneWidget);
+    final context = tester.element(banner);
+
+    // Container: alphaBlend(danger 15%, inset) on the field radius.
+    final material = tester.widget<Material>(banner);
+    expect(material.borderRadius, BorderRadius.circular(ZRadius.field));
+    expect(
+      material.color,
+      Color.alphaBlend(
+        ZColors.danger.withValues(alpha: 0.15),
+        ZInk.inset(context),
+      ),
+    );
+
+    // Title bodyStrong + dangerTone; body sub + soft.
+    final title = tester.widget<Text>(find.text('套餐额度已用尽'));
+    expect(title.style?.fontSize, ZType.bodyStrong.fontSize);
+    expect(title.style?.fontWeight, ZType.bodyStrong.fontWeight);
+    expect(title.style?.color, ZInk.dangerTone(context));
+
+    final body = tester.widget<Text>(
+      find.text('当前套餐额度已用尽或受限，可切换模型继续'),
+    );
+    expect(body.style?.fontSize, ZType.sub.fontSize);
+    expect(body.style?.fontWeight, ZType.sub.fontWeight);
+    expect(body.style?.color, ZInk.soft(context));
+
+    Color actionTone(String label) => tester
+        .widget<TextButton>(find.widgetWithText(TextButton, label))
+        .style!
+        .foregroundColor!
+        .resolve(<WidgetState>{})!;
+    expect(actionTone('切换模型'), ZColors.sky500);
+    expect(actionTone('查看用量'), ZColors.sky500);
+
+    // The whole card stays inside the 200dp pre-list banner run.
+    expect(tester.getSize(banner).height, lessThan(200));
+
+    // Light theme: the links deepen to sky600.
+    final lightGateway = FakeChatGateway()
+      ..entitlementResult = okQuota(
+        {'count': 0, 'percentage': 100, 'isShow': true},
+        tokenPercentage: 100,
+      );
+    await tester.pumpWidget(wrap(Theme(
+      data: buildLightTheme(),
+      child: ChatPage(
+        key: UniqueKey(),
+        host: lightGateway,
+        sessionId: 's1',
+        title: 't',
+        onOpenUsage: () {},
+      ),
+    )));
+    lightGateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('quotaWarningBanner')), findsOneWidget);
+    expect(actionTone('切换模型'), ZColors.sky600);
+    expect(actionTone('查看用量'), ZColors.sky600);
+  });
+
   testWidgets('expired Start-plan snapshot lights the warning banner with '
       'expiry copy (previously silent)', (tester) async {
     final gateway = FakeChatGateway()..entitlementResult = startPlanExpired();
@@ -4995,6 +5098,241 @@ void main() {
     ]);
     await tester.pumpAndSettle();
 
+    expect(find.text('套餐额度已用尽'), findsNothing);
+  });
+
+  // --------------------------- banner scope + dismissal (11-21 R1/R2/R3/R4)
+
+  testWidgets('quota banner follows the plan that produced the snapshot: '
+      'another plan hides it and switching back restores it', (tester) async {
+    final gateway = FakeChatGateway()
+      ..entitlementResult = startPlanExhausted()
+      ..snapshotExtra = startPlanConfig();
+    await pumpWithQuota(tester, gateway);
+    // Same provider on both sides → the Start-plan warning is in scope.
+    expect(find.text('套餐额度已用尽'), findsOneWidget);
+
+    patchConfigProvider(gateway, 'account:zai-individual-coding-plan');
+    await tester.pump();
+    expect(find.text('套餐额度已用尽'), findsNothing);
+
+    patchConfigProvider(gateway, 'account:zai-start-plan');
+    await tester.pump();
+    expect(find.text('套餐额度已用尽'), findsOneWidget);
+  });
+
+  testWidgets('switching to a personal provider hides the plan quota banner', (
+    tester,
+  ) async {
+    final gateway = FakeChatGateway()
+      ..entitlementResult = startPlanExhausted()
+      ..snapshotExtra = startPlanConfig();
+    await pumpWithQuota(tester, gateway);
+    expect(find.text('套餐额度已用尽'), findsOneWidget);
+
+    patchConfigProvider(
+      gateway,
+      'personal-huancheng',
+      model: 'deepseek-v4-flash',
+    );
+    await tester.pump();
+    expect(find.text('套餐额度已用尽'), findsNothing);
+  });
+
+  testWidgets('switching models inside the same plan keeps the banner', (
+    tester,
+  ) async {
+    final gateway = FakeChatGateway()
+      ..entitlementResult = startPlanExhausted()
+      ..snapshotExtra = startPlanConfig();
+    await pumpWithQuota(tester, gateway);
+    expect(find.text('套餐额度已用尽'), findsOneWidget);
+
+    // A sibling model of the same plan: the plan's quota fact still holds.
+    patchConfigProvider(
+      gateway,
+      'account:zai-start-plan',
+      model: 'GLM-5.3-Flash',
+    );
+    await tester.pump();
+    expect(find.text('套餐额度已用尽'), findsOneWidget);
+  });
+
+  testWidgets('a config provider change re-judges the banner immediately '
+      'without a prep re-run or entitlement refetch', (tester) async {
+    final gateway = _SwitchGateway(_SwitchTransport(), prep: planCatalogPrep())
+      ..entitlementResult = startPlanExhausted()
+      ..snapshotExtra = startPlanConfig();
+    await pumpWithQuota(tester, gateway);
+    expect(find.text('套餐额度已用尽'), findsOneWidget);
+    expect(gateway.prepareWorkspaceCalls, 1);
+    expect(gateway.entitlementCalls, 1);
+
+    // The accepted switch's own patch (no prepareWorkspace involved).
+    patchConfigProvider(gateway, 'account:zai-individual-coding-plan');
+    await tester.pump();
+    expect(find.text('套餐额度已用尽'), findsNothing);
+    // R4: the listener is narrow — no second snapshot, no second prep.
+    expect(gateway.entitlementCalls, 1);
+    expect(gateway.prepareWorkspaceCalls, 1);
+  });
+
+  testWidgets('the close button hides the banner and a same-kind refresh does '
+      'not revive it', (tester) async {
+    final gateway = FakeChatGateway()
+      ..entitlementResult = startPlanExhausted()
+      ..snapshotExtra = startPlanConfig();
+    await pumpWithQuota(tester, gateway);
+    expect(find.text('套餐额度已用尽'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pump();
+    expect(find.text('套餐额度已用尽'), findsNothing);
+
+    // Leaving the plan and coming back must not re-open a closed banner
+    // (R3 keys the memory on the warning kind, not on the provider edge).
+    patchConfigProvider(gateway, 'account:zai-individual-coding-plan');
+    await tester.pump();
+    patchConfigProvider(gateway, 'account:zai-start-plan');
+    await tester.pump();
+    expect(find.text('套餐额度已用尽'), findsNothing);
+
+    // 更多 → 用量统计 re-reads the same exhausted snapshot.
+    await refreshQuota(tester);
+    expect(gateway.entitlementCalls, 2);
+    expect(find.text('套餐额度已用尽'), findsNothing);
+  });
+
+  testWidgets('a healthy ok refresh clears the close memory so a later '
+      'exhausted snapshot re-prompts', (tester) async {
+    final gateway = FakeChatGateway()
+      ..entitlementResult = startPlanExhausted()
+      ..snapshotExtra = startPlanConfig();
+    await pumpWithQuota(tester, gateway);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pump();
+    expect(find.text('套餐额度已用尽'), findsNothing);
+
+    // Ok, warning-free snapshot: the memory clears (R3).
+    gateway.entitlementResult = okQuota(
+      {'count': 12, 'percentage': 40, 'isShow': true},
+      tokenPercentage: 40,
+    );
+    await refreshQuota(tester);
+    expect(find.text('套餐额度已用尽'), findsNothing);
+
+    gateway.entitlementResult = startPlanExhausted();
+    await refreshQuota(tester);
+    expect(find.text('套餐额度已用尽'), findsOneWidget);
+  });
+
+  testWidgets('a non-ok refresh keeps the close memory', (tester) async {
+    final gateway = FakeChatGateway()
+      ..entitlementResult = startPlanExhausted()
+      ..snapshotExtra = startPlanConfig();
+    await pumpWithQuota(tester, gateway);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pump();
+    expect(find.text('套餐额度已用尽'), findsNothing);
+
+    // A notConfigured refresh raises no warning but must not reset the
+    // memory (a transient failure cannot resurrect a closed banner).
+    gateway.entitlementResult =
+        const EntitlementView(phase: EntitlementPhase.notConfigured);
+    await refreshQuota(tester);
+    expect(find.text('套餐额度已用尽'), findsNothing);
+
+    gateway.entitlementResult = startPlanExhausted();
+    await refreshQuota(tester);
+    expect(find.text('套餐额度已用尽'), findsNothing);
+  });
+
+  testWidgets('closing the exhausted banner, then an expired snapshot, '
+      're-prompts with the expiry copy', (tester) async {
+    final gateway = FakeChatGateway()
+      ..entitlementResult = startPlanExhausted()
+      ..snapshotExtra = startPlanConfig();
+    await pumpWithQuota(tester, gateway);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pump();
+    expect(find.text('套餐额度已用尽'), findsNothing);
+
+    // A kind switch is a fresh prompt (R3).
+    gateway.entitlementResult = startPlanExpired();
+    await refreshQuota(tester);
+    expect(find.text('套餐已到期'), findsOneWidget);
+    expect(find.text('套餐额度已用尽'), findsNothing);
+  });
+
+  testWidgets('fail-open: a snapshot provider outside the plan namespace '
+      'keeps the banner', (tester) async {
+    final gateway = FakeChatGateway()
+      ..entitlementResult = okQuota(
+        {'count': 0, 'percentage': 100, 'isShow': true},
+        tokenPercentage: 100,
+      )
+      // Current provider differs from the snapshot's `prov-1`, but the
+      // snapshot id is not an `account:*` plan id → the legacy show stands.
+      ..snapshotExtra = personalModelConfig();
+    await pumpWithQuota(tester, gateway);
+    expect(find.text('套餐额度已用尽'), findsOneWidget);
+  });
+
+  testWidgets('fail-open: a snapshot without a provider id keeps the banner', (
+    tester,
+  ) async {
+    final gateway = FakeChatGateway()
+      ..entitlementResult = EntitlementView(
+        phase: EntitlementPhase.ok,
+        data: {
+          'authenticated': true,
+          'provider': null,
+          'remaining': {'count': 0, 'percentage': 100, 'isShow': true},
+          'quota': {
+            'limits': [
+              {
+                'type': 'TOKENS_LIMIT',
+                'unit': 3,
+                'number': 5,
+                'percentage': 100,
+              },
+            ],
+          },
+        },
+      )
+      ..snapshotExtra = startPlanConfig();
+    await pumpWithQuota(tester, gateway);
+    expect(find.text('套餐额度已用尽'), findsOneWidget);
+  });
+
+  testWidgets('fail-open: an unknown current provider keeps the banner', (
+    tester,
+  ) async {
+    // No snapshot config has landed: the current provider is unknown, so the
+    // scope check must not hide the warning. The page re-checks once the
+    // config arrives.
+    final gateway = FakeChatGateway()..entitlementResult = startPlanExhausted();
+    await pumpWithQuota(tester, gateway);
+    expect(find.text('套餐额度已用尽'), findsOneWidget);
+  });
+
+  testWidgets('Start-plan auto switch: a lost-ack optimistic landing also '
+      'hides the banner', (tester) async {
+    final transport = _SwitchTransport(results: [
+      TimeoutException('switchModelConfig'),
+    ]);
+    final gateway = _SwitchGateway(transport, prep: planCatalogPrep())
+      ..entitlementResult = startPlanExhausted()
+      ..entitledProviderIdsResult = {
+        'account:zai-start-plan',
+        'account:zai-individual-coding-plan',
+      }
+      ..snapshotExtra = startPlanConfig();
+    await pumpWithQuota(tester, gateway);
+
+    // The lost ack still lands the patch (pending semantics) → the session
+    // is off the Start plan → the warning is out of scope.
+    expect(transport.switches, hasLength(1));
     expect(find.text('套餐额度已用尽'), findsNothing);
   });
 
@@ -5172,7 +5510,7 @@ void main() {
 
     // Pencil beside the bubble → the card replaces the bubble IN PLACE
     // (no dialog route), prefilled with the original text.
-    await tester.tap(find.byIcon(Icons.edit_outlined));
+    await tester.tap(find.byIcon(ZSymbols.edit));
     await tester.pumpAndSettle();
     final editField = find.byKey(const ValueKey('inline-edit-input'));
     expect(editField, findsOneWidget);
@@ -5382,7 +5720,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), '开始分析');
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
@@ -5434,7 +5772,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), '开始分析');
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
@@ -5668,7 +6006,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), '开始分析');
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
@@ -5704,7 +6042,7 @@ void main() {
     await pumpWithQuota(tester, gateway);
     // Entry path: prep has no model options → the composer chip is hidden,
     // the quota banner's 切换模型 still opens the sheet.
-    expect(find.byIcon(Icons.memory_outlined), findsNothing);
+    expect(find.byIcon(ZSymbols.memory), findsNothing);
     expect(find.text('切换模型'), findsOneWidget);
 
     await tester.tap(find.text('切换模型'));
@@ -5824,7 +6162,7 @@ void main() {
       ..snapshotExtra = snapshotModelConfig('account:zai-start-plan');
     await pumpWithQuota(tester, gateway);
 
-    await tester.tap(find.byIcon(Icons.memory_outlined));
+    await tester.tap(find.byIcon(ZSymbols.memory));
     await tester.pumpAndSettle();
 
     // One read at page open (the Start-plan auto switch hook, 10-24 C) plus
@@ -5856,7 +6194,7 @@ void main() {
       ..snapshotExtra = snapshotModelConfig('account:zai-off-peak');
     await pumpWithQuota(tester, gateway);
 
-    await tester.tap(find.byIcon(Icons.memory_outlined));
+    await tester.tap(find.byIcon(ZSymbols.memory));
     await tester.pumpAndSettle();
 
     expect(find.text('Start Plan'), findsNWidgets(3));
@@ -5876,7 +6214,7 @@ void main() {
       ..snapshotExtra = snapshotModelConfig('account:zai-start-plan');
     await pumpWithQuota(tester, gateway);
 
-    await tester.tap(find.byIcon(Icons.memory_outlined));
+    await tester.tap(find.byIcon(ZSymbols.memory));
     await tester.pumpAndSettle();
 
     // Page-open auto-switch read + the sheet's own prefetch; both see the
@@ -5924,8 +6262,9 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('已切换，下一条消息生效'), findsNothing);
-    // The exhausted banner stays as the manual fallback.
-    expect(find.text('套餐额度已用尽'), findsOneWidget);
+    // 11-21 R1: the switch moved the session off the Start plan, so its
+    // exhausted warning no longer speaks for the selected model.
+    expect(find.text('套餐额度已用尽'), findsNothing);
   });
 
   testWidgets('Start-plan auto switch: an expired Start plan uses the same '
@@ -5946,8 +6285,10 @@ void main() {
       find.text('Start 套餐已不可用，已切换到 Z.AI Individual Coding Plan'),
       findsOneWidget,
     );
-    // Expiry copy, not the exhausted copy.
-    expect(find.text('套餐已到期'), findsOneWidget);
+    // 11-21 R1: the session left the expired Start plan; neither the expiry
+    // copy nor the exhausted copy may stay.
+    expect(find.text('套餐已到期'), findsNothing);
+    expect(find.text('套餐额度已用尽'), findsNothing);
   });
 
   testWidgets('Start-plan auto switch: no entitled coding plan leaves the '
@@ -6364,7 +6705,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // No table anywhere yet → no thought chip (unchanged behavior).
-    expect(find.byIcon(Icons.psychology_alt_outlined), findsNothing);
+    expect(find.byIcon(ZSymbols.psychology_alt), findsNothing);
 
     await tester.tap(find.text('plain'));
     await tester.pumpAndSettle();
@@ -6372,7 +6713,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // The chain's level 1 makes the entry render (the old gate stayed false).
-    expect(find.byIcon(Icons.psychology_alt_outlined), findsOneWidget);
+    expect(find.byIcon(ZSymbols.psychology_alt), findsOneWidget);
   });
 
   testWidgets('loading placeholder: degraded bridge line + slow hint after 5s', (
@@ -7683,7 +8024,7 @@ void main() {
     final gateway = await pumpForkSource(tester, workspaceLabel: 'ZLinker');
     gateway.forkAssistantResults.add(forkAck());
 
-    await tester.tap(find.byIcon(Icons.fork_right));
+    await tester.tap(find.byIcon(ZSymbols.fork_right));
     await tester.pumpAndSettle();
 
     // The command went out addressed to the source row...
@@ -7709,7 +8050,7 @@ void main() {
     final gateway = await pumpForkSource(tester, theme: theme);
     gateway.forkAssistantResults.add(forkAck());
 
-    await tester.tap(find.byIcon(Icons.fork_right));
+    await tester.tap(find.byIcon(ZSymbols.fork_right));
     await tester.pumpAndSettle();
 
     // The controller rides the fork: the pushed page carries the same
@@ -7717,7 +8058,7 @@ void main() {
     // glyph; the source page is offstage behind the opaque route).
     final pushed = tester.widget<ChatPage>(find.byType(ChatPage).last);
     expect(pushed.theme, same(theme));
-    expect(find.byIcon(Icons.dark_mode_outlined), findsOneWidget);
+    expect(find.byIcon(ZSymbols.dark_mode), findsOneWidget);
   });
 
   testWidgets('message-sheet fork pushes the acked session too — the row '
@@ -7746,7 +8087,7 @@ void main() {
     final gateway = await pumpForkSource(tester);
     gateway.forkAssistantResults.add(forkAck(result: null));
 
-    await tester.tap(find.byIcon(Icons.fork_right));
+    await tester.tap(find.byIcon(ZSymbols.fork_right));
     await tester.pumpAndSettle();
 
     expect(find.text('已创建分支会话'), findsOneWidget);
@@ -7776,7 +8117,7 @@ void main() {
     gateway.forkAssistantResults
         .add(Exception('ChannelRpcError: 会话正在进行中，稍后再试'));
 
-    await tester.tap(find.byIcon(Icons.fork_right));
+    await tester.tap(find.byIcon(ZSymbols.fork_right));
     await tester.pumpAndSettle();
 
     expect(find.text('会话正在处理中，请稍后重试'), findsOneWidget);
@@ -8100,7 +8441,7 @@ void main() {
 
   // ---- side-chat /side /btw interception (11-11 C2) ----
 
-  Finder sendButton() => find.byIcon(Icons.arrow_upward);
+  Finder sendButton() => find.byIcon(ZSymbols.arrow_upward);
 
   testWidgets('alias submissions ride the side-chat port with the parsed '
       'first input — the slash text never lands in any conversation',
@@ -8242,7 +8583,7 @@ void main() {
     gateway.feedSnapshot(const []);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.add_circle_outline));
+    await tester.tap(find.byIcon(ZSymbols.add_circle));
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 150));
     }
@@ -8422,10 +8763,10 @@ void main() {
     ]);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.copy_outlined));
+    await tester.tap(find.byIcon(ZSymbols.content_copy));
     await tester.pump();
-    expect(find.byIcon(Icons.check), findsOneWidget);
-    expect(find.byIcon(Icons.copy_outlined), findsNothing);
+    expect(find.byIcon(ZSymbols.check), findsOneWidget);
+    expect(find.byIcon(ZSymbols.content_copy), findsNothing);
     // Icon morph is the only feedback — no "已复制" toast.
     expect(find.byType(SnackBar), findsNothing);
     expect(find.text('已复制'), findsNothing);
@@ -8433,13 +8774,13 @@ void main() {
     // Re-tap mid-window restarts the 1200ms clock: tap again at +600ms, so
     // the restarted deadline (+1800ms) must outlive the original (+1200ms).
     await tester.pump(const Duration(milliseconds: 600));
-    await tester.tap(find.byIcon(Icons.check));
+    await tester.tap(find.byIcon(ZSymbols.check));
     await tester.pump(const Duration(milliseconds: 700));
     // +1300ms: the un-restarted timer would have reverted by now.
-    expect(find.byIcon(Icons.check), findsOneWidget);
+    expect(find.byIcon(ZSymbols.check), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 600));
-    expect(find.byIcon(Icons.copy_outlined), findsOneWidget);
-    expect(find.byIcon(Icons.check), findsNothing);
+    expect(find.byIcon(ZSymbols.content_copy), findsOneWidget);
+    expect(find.byIcon(ZSymbols.check), findsNothing);
   });
 
   testWidgets('composer cursor always rides the theme default (blinks in '
@@ -8477,7 +8818,7 @@ void main() {
         {'rowId': 1, 'kind': 'userInput', 'text': '原始消息', 'state': 'done'},
       ]);
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.edit_outlined));
+      await tester.tap(find.byIcon(ZSymbols.edit));
       await tester.pumpAndSettle();
       return gateway;
     }
@@ -8532,7 +8873,7 @@ void main() {
         {'rowId': 1, 'kind': 'userInput', 'text': '原始消息', 'state': 'done'},
       ]);
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.edit_outlined));
+      await tester.tap(find.byIcon(ZSymbols.edit));
       await tester.pumpAndSettle();
 
       expect(
@@ -8610,7 +8951,7 @@ void main() {
       ]);
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byIcon(Icons.webhook));
+      await tester.tap(find.byIcon(ZSymbols.webhook));
       await tester.pumpAndSettle();
 
       expect(find.text('钩子'), findsOneWidget);
@@ -8629,7 +8970,7 @@ void main() {
       ]);
       await tester.pumpAndSettle();
 
-      expect(find.byIcon(Icons.webhook), findsNothing);
+      expect(find.byIcon(ZSymbols.webhook), findsNothing);
     });
   });
 
@@ -8899,14 +9240,14 @@ void main() {
       host.feedSnapshot(const []);
       await tester.pumpAndSettle();
       expect(find.text(chatLabel('goalPanel.title')), findsOneWidget);
-      expect(find.byIcon(Icons.pause), findsOneWidget);
+      expect(find.byIcon(ZSymbols.pause), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       final side = await pumpSideTab(tester, snapshotExtra: goalSnapshot());
       expect(side.state.snapshot?['goal'], isNotNull,
           reason: 'the gate must hide a live goal, not just an absent one');
       expect(find.text(chatLabel('goalPanel.title')), findsNothing);
-      expect(find.byIcon(Icons.pause), findsNothing);
+      expect(find.byIcon(ZSymbols.pause), findsNothing);
     });
 
     testWidgets('/goal pause|resume|prefix reach no restricted command in a '
@@ -8962,10 +9303,10 @@ void main() {
 
       // Feedback row keeps copy/like, loses the fork button; the user
       // bubble loses its edit affordance.
-      expect(find.byIcon(Icons.fork_right), findsNothing);
-      expect(find.byIcon(Icons.thumb_up_alt_outlined), findsOneWidget);
-      expect(find.byIcon(Icons.copy_outlined), findsWidgets);
-      expect(find.byIcon(Icons.edit_outlined), findsNothing);
+      expect(find.byIcon(ZSymbols.fork_right), findsNothing);
+      expect(find.byIcon(ZSymbols.thumb_up_alt), findsOneWidget);
+      expect(find.byIcon(ZSymbols.content_copy), findsWidgets);
+      expect(find.byIcon(ZSymbols.edit), findsNothing);
 
       final textTopLeft = tester.getTopLeft(find.text('侧聊提问'));
       await tester.longPressAt(textTopLeft - const Offset(8, 4));
@@ -8984,7 +9325,7 @@ void main() {
     testWidgets('the add-context panel offers no 目标 item in a side tab '
         '(side chats are never drafts)', (tester) async {
       await pumpSideTab(tester);
-      await tester.tap(find.byIcon(Icons.add_circle_outline));
+      await tester.tap(find.byIcon(ZSymbols.add_circle));
       await tester.pumpAndSettle();
 
       expect(find.text(chatLabel('chat.composer.attachment')), findsOneWidget);

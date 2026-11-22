@@ -57,12 +57,11 @@ class _QuoteChip extends StatelessWidget {
       decoration: BoxDecoration(
         color: ZInk.card(context),
         borderRadius: BorderRadius.circular(ZRadius.field),
-        border: Border.all(color: ZInk.hairline(context)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.format_quote, size: 14, color: ZInk.muted(context)),
+          Icon(ZSymbols.format_quote, size: 14, color: ZInk.muted(context)),
           const SizedBox(width: 6),
           Flexible(
             child: Column(
@@ -88,7 +87,7 @@ class _QuoteChip extends StatelessWidget {
           IconButton(
             onPressed: onRemove,
             tooltip: tr(context, 'chat.selections.remove'),
-            icon: const Icon(Icons.close, size: 14),
+            icon: const Icon(ZSymbols.close, size: 14),
             visualDensity: VisualDensity.compact,
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 28, minHeight: 28),

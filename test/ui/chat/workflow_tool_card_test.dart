@@ -656,14 +656,14 @@ void main() {
         find.textContaining(zh('chat.workflowCard.agentsWorking', ['1'])),
         findsOneWidget,
       );
-      expect(find.byIcon(Icons.chevron_right), findsOneWidget);
+      expect(find.byIcon(ZSymbols.chevron_right), findsOneWidget);
       // The drill-in keeps the zTouch hit box and carries a spoken label.
       expect(
         find.byTooltip(zh('chat.workflowCard.openDetails')),
         findsOneWidget,
       );
       final chevron = find.ancestor(
-        of: find.byIcon(Icons.chevron_right),
+        of: find.byIcon(ZSymbols.chevron_right),
         matching: find.byType(IconButton),
       );
       expect(chevron, findsOneWidget);
@@ -671,7 +671,7 @@ void main() {
       expect(chevronSize.width, greaterThanOrEqualTo(zTouchWidth));
       expect(chevronSize.height, greaterThanOrEqualTo(zTouchHeight));
 
-      await tester.tap(find.byIcon(Icons.chevron_right));
+      await tester.tap(find.byIcon(ZSymbols.chevron_right));
       expect(opened, ['${run['runId']}']);
       expect(openedTitle, '日计 UI 改造');
       // The create display is not a run snapshot — nothing to hand over.
@@ -706,7 +706,7 @@ void main() {
         find.textContaining(zh('chat.workflowCard.errorCount', ['1'])),
         findsOneWidget,
       );
-      expect(find.byIcon(Icons.chevron_right), findsNothing);
+      expect(find.byIcon(ZSymbols.chevron_right), findsNothing);
 
       await tester.tap(find.text(zh('chat.workflowCard.notStarted')));
       await tester.pump();
@@ -747,7 +747,7 @@ void main() {
 
       expect(find.text(zh('chat.workflowCard.running')), findsOneWidget);
       expect(find.text('恢复运行'), findsOneWidget);
-      await tester.tap(find.byIcon(Icons.chevron_right));
+      await tester.tap(find.byIcon(ZSymbols.chevron_right));
       expect(opened, ['${run['runId']}']);
     });
 
@@ -809,7 +809,7 @@ void main() {
       expect(find.textContaining('node-settled ask#2'), findsOneWidget);
       expect(find.textContaining('日计 UI 改造已落地'), findsOneWidget);
 
-      await tester.tap(find.byIcon(Icons.chevron_right));
+      await tester.tap(find.byIcon(ZSymbols.chevron_right));
       expect(opened, ['${display['runId']}']);
       expect(openedDisplay, isNotNull);
     });
@@ -914,7 +914,7 @@ void main() {
       );
 
       expect(find.text(zh('chat.workflowCard.completed')), findsOneWidget);
-      expect(find.byIcon(Icons.chevron_right), findsNothing);
+      expect(find.byIcon(ZSymbols.chevron_right), findsNothing);
 
       await tester.tap(find.text(zh('chat.workflowCard.completed')));
       await tester.pump();
@@ -963,7 +963,7 @@ void main() {
       );
 
       expect(find.text(zh('chat.workflowCard.running')), findsOneWidget);
-      expect(find.byIcon(Icons.chevron_right), findsNothing);
+      expect(find.byIcon(ZSymbols.chevron_right), findsNothing);
 
       // Local expansion stays available without the drill-in.
       await tester.tap(find.text(zh('chat.workflowCard.running')));

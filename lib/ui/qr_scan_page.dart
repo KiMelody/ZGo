@@ -82,7 +82,7 @@ class _QrScanPageState extends State<QrScanPage> {
         title: Text(tr(context, 'devices.scan.title')),
         actions: [
           IconButton(
-            icon: const Icon(Icons.image_outlined),
+            icon: const Icon(ZSymbols.image),
             tooltip: tr(context, 'devices.scan.fromGallery'),
             onPressed: _decodingImage ? null : _pickImage,
           ),

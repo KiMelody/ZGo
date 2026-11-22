@@ -59,12 +59,12 @@ void main() {
     expect(find.byType(InteractiveViewer), findsOneWidget);
     expect(find.byType(Image), findsOneWidget);
     expect(find.text('assets/chart.png'), findsOneWidget);
-    expect(find.byIcon(Icons.close), findsOneWidget);
+    expect(find.byIcon(ZSymbols.close), findsOneWidget);
   });
 
   testWidgets('close button pops back to the caller', (tester) async {
     await pumpViewer(tester, fileName: 'a.png');
-    await tester.tap(find.byIcon(Icons.close));
+    await tester.tap(find.byIcon(ZSymbols.close));
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewerPage), findsNothing);
     expect(find.text('open'), findsOneWidget);
@@ -91,7 +91,7 @@ void main() {
       (tester) async {
     await pumpViewer(tester);
     expect(find.text(''), findsOneWidget);
-    expect(find.byIcon(Icons.close), findsOneWidget);
+    expect(find.byIcon(ZSymbols.close), findsOneWidget);
   });
 
   testWidgets('landscape short viewport does not overflow', (tester) async {

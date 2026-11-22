@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:zgo/state/entitlement_poller.dart';
 import 'package:zgo/ui/chat/chat_page.dart';
+import 'package:zgo/ui/theme.dart';
 
 import '../chat_page_test.dart' show wrap;
 import '../../helpers/chat_role_fakes.dart' show FakeChatGateway;
@@ -129,11 +130,11 @@ void main() {
               if (running) {
                 // Official swap (bundle cn = en && !nn): the empty-composer
                 // fixture shows stop owning the slot, no send beside it.
-                expect(find.byIcon(Icons.stop), findsOneWidget);
-                expect(find.byIcon(Icons.arrow_upward), findsNothing);
+                expect(find.byIcon(ZSymbols.stop), findsOneWidget);
+                expect(find.byIcon(ZSymbols.arrow_upward), findsNothing);
               }
               if (pill) {
-                expect(find.byIcon(Icons.smart_toy_outlined), findsOneWidget);
+                expect(find.byIcon(ZSymbols.smart_toy), findsOneWidget);
               }
               if (ring) {
                 expect(find.byTooltip('用量统计'), findsOneWidget);
@@ -178,11 +179,11 @@ void main() {
             );
             expect(tester.takeException(), isNull);
             if (running) {
-              expect(find.byIcon(Icons.stop), findsOneWidget);
-              expect(find.byIcon(Icons.arrow_upward), findsNothing);
+              expect(find.byIcon(ZSymbols.stop), findsOneWidget);
+              expect(find.byIcon(ZSymbols.arrow_upward), findsNothing);
             }
             if (pill) {
-              expect(find.byIcon(Icons.smart_toy_outlined), findsOneWidget);
+              expect(find.byIcon(ZSymbols.smart_toy), findsOneWidget);
             }
           },
         );

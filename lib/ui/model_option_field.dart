@@ -177,7 +177,7 @@ class _ModelOptionFieldState extends State<ModelOptionField> {
     return ListTile(
       dense: true,
       leading: Icon(
-        selected ? Icons.radio_button_checked : Icons.radio_button_off,
+        selected ? ZSymbols.radio_button_checked : ZSymbols.radio_button_unchecked,
         size: 18,
         color: selected ? ZColors.sky500 : ZInk.ghost(sheetCtx),
       ),
@@ -209,7 +209,7 @@ class _ModelOptionFieldState extends State<ModelOptionField> {
                   width: 16,
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2))
-              : const Icon(Icons.arrow_drop_down, size: 20),
+              : const Icon(ZSymbols.arrow_drop_down, size: 20),
         ),
         child: Text(
           name ?? widget.noneLabel ?? '—',

@@ -22,6 +22,7 @@ import '../quota_reset_dialog.dart';
 import '../slash_items.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
+import '../widgets/pressable.dart';
 import 'confirm_gate.dart';
 import 'copy_mappings.dart';
 import 'error_detail_sheet.dart';
@@ -320,6 +321,11 @@ class _LastSwitch {
   final DateTime at = clock.now();
   bool retried = false;
 }
+
+/// The two quota-warning families the chat banner renders. The dismissal
+/// memory is keyed on this: a kind switch is a fresh prompt, a same-kind
+/// snapshot stays closed (PRD R3).
+enum _QuotaWarningKind { exhausted, expired }
 
 class _ChatPageState extends State<ChatPage> with RouteAware {
   ChatHandle? _handle;
@@ -697,6 +703,18 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   /// pill — quota problems never surface as chat errors.
   EntitlementView? _entitlement;
 
+  /// Warning kinds the user closed in this page instance (PRD R2/R3): a
+  /// closed warning stays hidden while its kind holds; an exhausted ↔
+  /// expired switch counts as a new prompt. Only an ok snapshot that raises
+  /// no warning clears the memory — a notConfigured/error refresh must not
+  /// resurrect a closed banner.
+  final Set<_QuotaWarningKind> _dismissedQuotaWarnings = {};
+
+  /// Provider last seen by the banner's narrow config listener. Seeded when
+  /// a handle binds and compared on every state notify, so streaming token
+  /// frames cost one string compare and never rebuild the page (PRD R4).
+  String? _observedQuotaProvider;
+
   /// Shared child-session subscription pool + subagent terminal hysteresis
   /// (Agent tile expansion / running works-bar entries / goal-panel tiles).
   late final SubagentFeed _feed = SubagentFeed(
@@ -967,7 +985,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
                   color: ZInk.barTrackSoft(context),
                   borderRadius: BorderRadius.circular(ZRadius.field),
                 ),
-                child: Icon(Icons.dark_mode_outlined,
+                child: Icon(ZSymbols.dark_mode,
                     size: 20, color: ZInk.muted(context)),
               ),
               const SizedBox(width: 12),
@@ -1374,6 +1392,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
       previous.state.removeListener(_refreshQueryDirectory);
       previous.state.removeListener(_onTurnPhaseChanged);
       previous.state.removeListener(_autoSwitchWhenConfigReady);
+      previous.state.removeListener(_onQuotaProviderChanged);
       unawaited(previous.close());
     }
     setState(() {
@@ -1394,6 +1413,12 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     // running→terminal edge.
     handle.state.addListener(_onTurnPhaseChanged);
     _turnWasRunning = handle.state.isRunning;
+    // Quota banner scope (11-21 R1/R4): an optimistic switch patch or an
+    // authoritative config frame must re-judge the banner in the next frame.
+    // Narrow by design — the callback compares one provider string per
+    // notify (streaming tokens included) and never refetches the snapshot.
+    _observedQuotaProvider = _sheetCurrentProviderId;
+    handle.state.addListener(_onQuotaProviderChanged);
     // The snapshot may already be applied when the handle resolves —
     // seed the directory now (the memo key makes a redundant call free).
     _refreshQueryDirectory();
@@ -2729,20 +2754,56 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   /// 10-24 C: the expired Start-plan shape (provider present, quota/remaining
   /// empty, `startPlanExpired:true`) carries no percentage to read, so the
   /// explicit flag lights the same banner (PRD §5 — previously silent).
+  ///
+  /// Scope + dismissal (11-21 quota-banner-scope): the banner only speaks
+  /// for the plan that produced the snapshot (R1) and honours an in-page
+  /// close (R2/R3).
   bool get _showQuotaWarning {
+    final kind = _quotaWarningKind;
+    return kind != null &&
+        !_dismissedQuotaWarnings.contains(kind) &&
+        _quotaWarningInScope;
+  }
+
+  /// The warning family the landed snapshot carries — the dismissal key.
+  /// Null unless an ok snapshot reports exhausted or expired, so a non-ok
+  /// phase neither shows nor clears anything.
+  _QuotaWarningKind? get _quotaWarningKind {
     final view = _entitlement;
-    return view != null &&
-        view.phase == EntitlementPhase.ok &&
-        (view.exhausted || view.data?['startPlanExpired'] == true);
+    if (view == null || view.phase != EntitlementPhase.ok) return null;
+    if (view.data?['startPlanExpired'] == true) {
+      return _QuotaWarningKind.expired;
+    }
+    return view.exhausted ? _QuotaWarningKind.exhausted : null;
+  }
+
+  /// Whether the snapshot's plan still governs the selected model (R1): the
+  /// snapshot provider and the current provider share one id space
+  /// (`account:*`, §18 paradigm). A missing / non-plan snapshot provider or
+  /// an unknown current provider fails open — the pre-11-21 always-show
+  /// behavior — so neither can hide a real warning by accident.
+  bool get _quotaWarningInScope {
+    final snapshotProvider = _entitlement?.resetScopeProviderId;
+    if (snapshotProvider == null ||
+        !snapshotProvider.startsWith('account:')) {
+      return true;
+    }
+    final currentProvider = _sheetCurrentProviderId;
+    if (currentProvider == null) return true;
+    return currentProvider == snapshotProvider;
   }
 
   /// Whether the visible warning is the expiry form — its copy differs from
   /// the exhausted form (「额度已用尽」 would be wrong for an expiry).
-  bool get _quotaExpired {
-    final view = _entitlement;
-    return view != null &&
-        view.phase == EntitlementPhase.ok &&
-        view.data?['startPlanExpired'] == true;
+  bool get _quotaExpired => _quotaWarningKind == _QuotaWarningKind.expired;
+
+  /// Close button of the banner (R2): remember the warning kind for the rest
+  /// of this page instance, so the same warning stays closed until an ok
+  /// snapshot clears the memory or the family changes (R3).
+  void _dismissQuotaWarning() {
+    final kind = _quotaWarningKind;
+    if (kind == null) return;
+    setState(() => _dismissedQuotaWarnings.add(kind));
   }
 
   Future<void> _loadEntitlement() async {
@@ -2761,6 +2822,12 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
       setState(() {
         _entitlement = view;
         _entitledProviderIds = entitledIds;
+        // 11-21 R3: a landed ok snapshot that raises no warning is the only
+        // event that clears the close memory. A notConfigured/error refresh
+        // keeps it, so a transient failure cannot revive a closed banner.
+        if (view.phase == EntitlementPhase.ok && _quotaWarningKind == null) {
+          _dismissedQuotaWarnings.clear();
+        }
       });
       // The reset scope rides the snapshot (injected by the session's
       // entitlementSnapshot); this plain refresh picks the pools up — a
@@ -2822,6 +2889,17 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     _maybeAutoSwitchStartPlan();
   }
 
+  /// Provider-change edge of the quota banner's scope check (11-21 R4).
+  /// Both the accepted switch's optimistic patch and an authoritative config
+  /// frame arrive as notifies; only a provider string that actually moved
+  /// earns a rebuild, so token streaming stays untouched.
+  void _onQuotaProviderChanged() {
+    final provider = _sheetCurrentProviderId;
+    if (provider == _observedQuotaProvider) return;
+    _observedQuotaProvider = provider;
+    if (mounted) setState(() {});
+  }
+
   /// Banner「使用重置券」入口 removed (PRD: the sheet is the single
   /// reset entry) — the dialog + success chain live in [_showResetDialog].
   /// [resettable] comes from the EntitlementView projection
@@ -2843,7 +2921,8 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   /// Provider id of the model the config sheet treats as currently selected
   /// (the entitlement filter's exemption, design 10-24 §3): the draft pick's
   /// provider segment, else the live session config's provider. Null when
-  /// nothing is selected.
+  /// nothing is selected. The quota banner's scope check (11-21 R1) uses the
+  /// same reading, so the page has one current-provider definition.
   String? get _sheetCurrentProviderId {
     if (_sessionId == null || _sessionId!.isEmpty) {
       final draftModel = _draftConfig['model'] ?? '';
@@ -3325,24 +3404,24 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   List<PopupMenuEntry<String>> _moreMenuItems(BuildContext context) => [
     _menuItem(
       'pin',
-      Icons.push_pin_outlined,
+      ZSymbols.push_pin,
       _pinned ? 'chat.more.unpin' : 'chat.more.pin',
     ),
-    _menuItem('rename', Icons.edit_outlined, 'chat.more.rename'),
-    _menuItem('archive', Icons.archive_outlined, 'chat.more.archive'),
-    _menuItem('unread', Icons.mark_email_unread_outlined, 'chat.more.unread'),
+    _menuItem('rename', ZSymbols.edit, 'chat.more.rename'),
+    _menuItem('archive', ZSymbols.archive, 'chat.more.archive'),
+    _menuItem('unread', ZSymbols.mark_email_unread, 'chat.more.unread'),
     const PopupMenuDivider(),
-    _menuItem('copyPath', Icons.folder_copy_outlined, 'chat.more.copyPath'),
-    _menuItem('copyTaskPath', Icons.description_outlined, 'chat.more.copyTaskPath'),
-    _menuItem('copyLogPath', Icons.article_outlined, 'chat.more.copyLogPath'),
-    _menuItem('copyId', Icons.tag, 'chat.more.copyId'),
+    _menuItem('copyPath', ZSymbols.folder_copy, 'chat.more.copyPath'),
+    _menuItem('copyTaskPath', ZSymbols.description, 'chat.more.copyTaskPath'),
+    _menuItem('copyLogPath', ZSymbols.article, 'chat.more.copyLogPath'),
+    _menuItem('copyId', ZSymbols.tag, 'chat.more.copyId'),
     const PopupMenuDivider(),
-    _menuItem('copyLink', Icons.link, 'chat.more.copyLink'),
-    _menuItem('compact', Icons.compress, 'chat.more.compact'),
-    _menuItem('usage', Icons.query_stats_outlined, 'chat.more.usage'),
-    _menuItem('plans', Icons.checklist_outlined, 'chat.more.plans'),
+    _menuItem('copyLink', ZSymbols.link, 'chat.more.copyLink'),
+    _menuItem('compact', ZSymbols.compress, 'chat.more.compact'),
+    _menuItem('usage', ZSymbols.query_stats, 'chat.more.usage'),
+    _menuItem('plans', ZSymbols.checklist, 'chat.more.plans'),
     const PopupMenuDivider(),
-    _menuItem('deleteSession', Icons.delete_outline, 'tasks.action.delete'),
+    _menuItem('deleteSession', ZSymbols.delete, 'tasks.action.delete'),
   ];
 
   /// Message list gutter; [_compensateAnchor] lands the pinned state on the
@@ -3550,7 +3629,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
                                       child: CircularProgressIndicator(
                                           strokeWidth: 1.5),
                                     )
-                                  : const Icon(Icons.history, size: 14),
+                                  : const Icon(ZSymbols.history, size: 14),
                               label: Text(
                                 tr(context, 'chat.loadOlder'),
                                 style: ZType.sub,
@@ -3691,7 +3770,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.error_outline, size: 20, color: ZInk.dangerTone(context)),
+          Icon(ZSymbols.error, size: 20, color: ZInk.dangerTone(context)),
           const SizedBox(height: 8),
           Text(
             tr(context, 'chat.session.startFailedTitle'),
@@ -3796,13 +3875,12 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
       decoration: BoxDecoration(
         color: ZInk.tile(context),
         borderRadius: BorderRadius.circular(ZRadius.field),
-        border: Border.all(color: ZInk.hairline(context)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            Icons.folder_outlined,
+            ZSymbols.folder,
             size: 13,
             color: ZInk.muted(context),
           ),
@@ -3855,7 +3933,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
                     style: ZType.body.copyWith(color: ZColors.sky500),
                   ),
                   const Icon(
-                    Icons.keyboard_arrow_down,
+                    ZSymbols.keyboard_arrow_down,
                     size: 16,
                     color: ZColors.sky500,
                   ),
@@ -3957,7 +4035,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
               child: ListTile(
                 dense: true,
                 leading: Icon(
-                  Icons.delete_outline,
+                  ZSymbols.delete,
                   color: ZInk.dangerTone(context),
                 ),
                 title: Text(
@@ -3980,65 +4058,101 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
         if (_showQuotaWarning)
           // Warning-only banner (PRD: the「使用重置券」action moved to
           // the usage sheet; switch model / view usage remain).
-          Material(
-            color: ZColors.danger.withValues(alpha: 0.15),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    tr(
-                      context,
-                      _quotaExpired
-                          ? 'chat.quota.expiredTitle'
-                          : 'chat.quota.exhaustedTitle',
-                    ),
-                    style: ZType.sub.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: ZInk.dangerTone(context),
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    tr(
-                      context,
-                      _quotaExpired
-                          ? 'chat.quota.expiredBody'
-                          : 'chat.quota.exhaustedBody',
-                    ),
-                    style: ZType.caption.copyWith(color: ZInk.muted(context)),
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      TextButton(
-                        style: TextButton.styleFrom(
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: Material(
+              key: const ValueKey('quotaWarningBanner'),
+              clipBehavior: Clip.antiAlias,
+              color: Color.alphaBlend(
+                ZColors.danger.withValues(alpha: 0.15),
+                ZInk.inset(context),
+              ),
+              borderRadius: BorderRadius.circular(ZRadius.field),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 2, 12, 2),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            tr(
+                              context,
+                              _quotaExpired
+                                  ? 'chat.quota.expiredTitle'
+                                  : 'chat.quota.exhaustedTitle',
+                            ),
+                            style: ZType.bodyStrong
+                                .copyWith(color: ZInk.dangerTone(context)),
+                          ),
+                        ),
+                        // 11-21 R2: page-instance close (the memory lives in
+                        // [_dismissedQuotaWarnings]); the compact density keeps
+                        // the banner inside [_kBannerRunMaxHeight].
+                        IconButton(
                           visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          tooltip: tr(context, 'common.close'),
+                          icon: Icon(
+                            ZSymbols.close,
+                            size: 18,
+                            color: ZInk.muted(context),
+                          ),
+                          onPressed: _dismissQuotaWarning,
                         ),
-                        onPressed: _showModelSheet,
-                        child: Text(
-                          tr(context, 'chat.quota.switchModel'),
-                          style: ZType.sub,
-                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      tr(
+                        context,
+                        _quotaExpired
+                            ? 'chat.quota.expiredBody'
+                            : 'chat.quota.exhaustedBody',
                       ),
-                      if (widget.onOpenUsage != null)
+                      style: ZType.sub.copyWith(color: ZInk.soft(context)),
+                    ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
                         TextButton(
                           style: TextButton.styleFrom(
                             visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: 8),
+                            foregroundColor: Theme.of(context).brightness ==
+                                    Brightness.dark
+                                ? ZColors.sky500
+                                : ZColors.sky600,
                           ),
-                          onPressed: widget.onOpenUsage,
+                          onPressed: _showModelSheet,
                           child: Text(
-                            tr(context, 'chat.quota.viewUsage'),
+                            tr(context, 'chat.quota.switchModel'),
                             style: ZType.sub,
                           ),
                         ),
-                    ],
-                  ),
-                ],
+                        if (widget.onOpenUsage != null)
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 8),
+                              foregroundColor: Theme.of(context).brightness ==
+                                      Brightness.dark
+                                  ? ZColors.sky500
+                                  : ZColors.sky600,
+                            ),
+                            onPressed: widget.onOpenUsage,
+                            child: Text(
+                              tr(context, 'chat.quota.viewUsage'),
+                              style: ZType.sub,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -4134,9 +4248,9 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
         if (widget.theme != null)
           IconButton(
             icon: Icon(switch (widget.theme!.mode) {
-              ThemeMode.dark => Icons.dark_mode_outlined,
-              ThemeMode.light => Icons.light_mode_outlined,
-              _ => Icons.brightness_6_outlined,
+              ThemeMode.dark => ZSymbols.dark_mode,
+              ThemeMode.light => ZSymbols.light_mode,
+              _ => ZSymbols.brightness_6,
             }, size: 20),
             tooltip: tr(context, 'settings.theme'),
             onPressed: widget.theme!.cycle,
@@ -4145,7 +4259,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
         // icon here (same menu).
         if (short)
           PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert, size: 22),
+            icon: const Icon(ZSymbols.more_vert, size: 22),
             tooltip: tr(context, 'chat.more'),
             onSelected: _onMoreMenu,
             itemBuilder: _moreMenuItems,
@@ -4711,7 +4825,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  Icons.phonelink_erase_outlined,
+                  ZSymbols.phonelink_erase,
                   size: 44,
                   color: ZInk.dangerTone(context),
                 ),
@@ -4732,7 +4846,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
                     tr(context, 'chat.op.failed.generic'),
                     widget.host.reconnect,
                   ),
-                  icon: const Icon(Icons.refresh, size: 18),
+                  icon: const Icon(ZSymbols.refresh, size: 18),
                   label: Text(tr(context, 'chat.kicked.reconnect')),
                 ),
               ],
@@ -5213,7 +5327,7 @@ class _GoalBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(Icons.flag_outlined,
+          Icon(ZSymbols.flag,
               size: 14, color: ZInk.successTone(context)),
           const SizedBox(width: 8),
           Expanded(
@@ -5721,7 +5835,7 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
           IconButton(
             visualDensity: VisualDensity.compact,
             tooltip: tr(context, 'common.close'),
-            icon: Icon(Icons.close, size: 18, color: ZInk.muted(context)),
+            icon: Icon(ZSymbols.close, size: 18, color: ZInk.muted(context)),
             onPressed: () => Navigator.of(context).pop(),
           ),
         ],
@@ -5741,7 +5855,7 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: Container(height: 1, color: ZInk.hairline(context)),
+            child: Container(height: 1, color: ZInk.divider(context)),
           ),
         ],
       ),
@@ -5798,7 +5912,7 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
           ),
           _SheetElapsed(startedAt: work['startedAt'] as num?),
           IconButton(
-            icon: Icon(Icons.close, size: 14, color: ZInk.muted(context)),
+            icon: Icon(ZSymbols.close, size: 14, color: ZInk.muted(context)),
             tooltip: tr(context, 'chat.bgSheet.cancelWork'),
             visualDensity: VisualDensity.compact,
             onPressed: () => _cancelWork(work),
@@ -5820,7 +5934,8 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
     final runs = widget.state.workflowRuns;
     final run = runs.byRunId(workId) ?? runs.byToolCallId(workId);
     final open = widget.actions?.openWorkflowRun;
-    return InkWell(
+    return ZPressRow(
+      // Link rows sit on the sheet's card surface: one step up = tile.
       onTap: run == null || open == null
           ? null
           : () => open(
@@ -5853,7 +5968,7 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
                 ),
                 _SheetElapsed(startedAt: work['startedAt'] as num?),
                 IconButton(
-                  icon: Icon(Icons.close, size: 14, color: ZInk.muted(context)),
+                  icon: Icon(ZSymbols.close, size: 14, color: ZInk.muted(context)),
                   tooltip: tr(context, 'chat.bgSheet.cancelWork'),
                   visualDensity: VisualDensity.compact,
                   onPressed: () => _cancelWork(work),
@@ -5886,9 +6001,9 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
   /// work timestamps, so the page gets null bounds (no fabricated elapsed).
   Widget _buildEndedWorkflowItem(BuildContext context, WorkflowRun run) {
     final (icon, color) = switch (run.status) {
-      'completed' => (Icons.check, ZInk.successTone(context)),
-      'errored' => (Icons.close, ZInk.dangerTone(context)),
-      _ => (Icons.stop, ZInk.warningTone(context)),
+      'completed' => (ZSymbols.check, ZInk.successTone(context)),
+      'errored' => (ZSymbols.close, ZInk.dangerTone(context)),
+      _ => (ZSymbols.stop, ZInk.warningTone(context)),
     };
     final name = workflowRunName(
           rows: widget.state.rows,
@@ -5906,7 +6021,7 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
         trP(context, 'chat.workflowCard.agents', ['${run.actorsCount}']),
     ];
     final open = widget.actions?.openWorkflowRun;
-    return InkWell(
+    return ZPressRow(
       onTap: open == null
           ? null
           : () => open(context, runId: run.runId, title: name),
@@ -5942,7 +6057,7 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
               ),
             ),
             const SizedBox(width: 8),
-            Icon(Icons.chevron_right, size: 14, color: ZInk.ghost(context)),
+            Icon(ZSymbols.chevron_right, size: 14, color: ZInk.ghost(context)),
           ],
         ),
       ),
@@ -5958,7 +6073,7 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
     final title = '${agent['title'] ?? agent['subagentType'] ?? ''}';
     final sid = '${agent['childSessionId'] ?? ''}';
     final tail = subagentActionText(context, widget.feed.childState(sid));
-    return InkWell(
+    return ZPressRow(
       onTap: sid.isEmpty || widget.actions?.openSubagent == null
           ? null
           : () => widget.actions!.openSubagent!(
@@ -5980,7 +6095,7 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Icon(
-                Icons.smart_toy_outlined,
+                ZSymbols.smart_toy,
                 size: 17,
                 color: ZInk.muted(context),
               ),
@@ -6019,7 +6134,7 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
             IconButton(
               tooltip: tr(context, 'chat.agents.stop'),
               icon: Icon(
-                Icons.stop_circle_outlined,
+                ZSymbols.stop_circle,
                 color: ZInk.dangerTone(context),
               ),
               onPressed: () => _confirmStop(agent),
@@ -6037,23 +6152,23 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
     final status = widget.feed.effectiveStatus(sid, '${row['status'] ?? ''}');
     final (icon, color, wordKey) = switch (status) {
       'success' => (
-          Icons.check,
+          ZSymbols.check,
           ZInk.successTone(context),
           'chat.subagent.status.success',
         ),
       'error' || 'failed' || 'denied' => (
-          Icons.close,
+          ZSymbols.close,
           ZInk.dangerTone(context),
           'chat.subagent.status.failed',
         ),
       _ => (
-          Icons.block,
+          ZSymbols.block,
           ZInk.warningTone(context),
           'chat.subagentSheet.status.stopped',
         ),
     };
     final title = '${row['summaryText'] ?? row['subagentType'] ?? ''}';
-    return InkWell(
+    return ZPressRow(
       onTap: sid.isEmpty || widget.actions?.openSubagent == null
           ? null
           : () => widget.actions!.openSubagent!(
@@ -6084,7 +6199,7 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
               tr(context, wordKey),
               style: ZType.caption.copyWith(color: ZInk.faint(context)),
             ),
-            Icon(Icons.chevron_right, size: 14, color: ZInk.ghost(context)),
+            Icon(ZSymbols.chevron_right, size: 14, color: ZInk.ghost(context)),
           ],
         ),
       ),
@@ -6112,7 +6227,7 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
                 height: 12,
                 child: CircularProgressIndicator(strokeWidth: 1.5),
               )
-            : const Icon(Icons.history, size: 14),
+            : const Icon(ZSymbols.history, size: 14),
         label: Text(
           tr(context, 'chat.subagentSheet.loadMore'),
           style: ZType.sub,
@@ -6192,14 +6307,13 @@ class _QueueBar extends StatelessWidget {
       decoration: BoxDecoration(
         color: ZInk.tile(context),
         borderRadius: BorderRadius.circular(ZRadius.tile),
-        border: Border.all(color: ZInk.hairline(context)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(Icons.queue_outlined,
+              Icon(ZSymbols.queue,
                   size: 14, color: ZInk.muted(context)),
               const SizedBox(width: 6),
               Text(
@@ -6261,7 +6375,6 @@ class _QueueBar extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: ZInk.card(context),
                     borderRadius: BorderRadius.circular(ZRadius.field),
-                    border: Border.all(color: ZInk.hairline(context)),
                   ),
                   child: Row(
                     children: [
@@ -6270,7 +6383,7 @@ class _QueueBar extends StatelessWidget {
                         child: SizedBox(
                           width: 36,
                           height: 44,
-                          child: Icon(Icons.drag_indicator,
+                          child: Icon(ZSymbols.drag_indicator,
                               size: 18, color: ZInk.ghost(context)),
                         ),
                       ),
@@ -6283,18 +6396,18 @@ class _QueueBar extends StatelessWidget {
                         ),
                       ),
                       _QueueAction(
-                        icon: Icons.play_arrow,
+                        icon: ZSymbols.play_arrow,
                         tooltip: tr(context, 'chat.queue.sendNow'),
                         onTap: () => _sendQueuedNow(
                             context, sessionId, items[i], i),
                       ),
                       _QueueAction(
-                        icon: Icons.edit_outlined,
+                        icon: ZSymbols.edit,
                         tooltip: tr(context, 'chat.queue.edit'),
                         onTap: () => _edit(context, sessionId, items[i]),
                       ),
                       _QueueAction(
-                        icon: Icons.close,
+                        icon: ZSymbols.close,
                         tooltip: tr(context, 'devices.menu.delete'),
                         onTap: () async {
                           final id = '${items[i]['queueItemId']}';
@@ -6551,7 +6664,6 @@ class _ReplayableQueueBar extends StatelessWidget {
       decoration: BoxDecoration(
         color: ZInk.tile(context),
         borderRadius: BorderRadius.circular(ZRadius.tile),
-        border: Border.all(color: ZInk.hairline(context)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -6564,7 +6676,6 @@ class _ReplayableQueueBar extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: ZInk.card(context),
                   borderRadius: BorderRadius.circular(ZRadius.field),
-                  border: Border.all(color: ZInk.hairline(context)),
                 ),
                 child: Row(
                   children: [
@@ -6612,12 +6723,12 @@ class _ReplayableQueueBar extends StatelessWidget {
                     ),
                     if (items[i].state == ReplayableQueueItemState.failed)
                       _QueueAction(
-                        icon: Icons.refresh,
+                        icon: ZSymbols.refresh,
                         tooltip: tr(context, 'tasks.retry'),
                         onTap: () => queue.retry(items[i].commandId),
                       ),
                     _QueueAction(
-                      icon: Icons.close,
+                      icon: ZSymbols.close,
                       tooltip: tr(context, 'chat.replayable.undo'),
                       onTap: () => queue.cancel(items[i].commandId),
                     ),
@@ -6665,13 +6776,13 @@ class _PendingFilesBar extends StatelessWidget {
             children: [
               for (var i = 0; i < files.length; i++)
                 Chip(
-                  avatar: const Icon(Icons.attach_file, size: 14),
+                  avatar: const Icon(ZSymbols.attach_file, size: 14),
                   label: Text(
                     files[i].fileName,
                     style: ZType.caption,
                   ),
                   onDeleted: () => onRemove(i),
-                  deleteIcon: const Icon(Icons.close, size: 14),
+                  deleteIcon: const Icon(ZSymbols.close, size: 14),
                   visualDensity: VisualDensity.compact,
                 ),
             ],
@@ -6895,7 +7006,7 @@ class _InteractionCardState extends State<_InteractionCard> {
           Row(
             children: [
               Icon(
-                Icons.privacy_tip_outlined,
+                ZSymbols.privacy_tip,
                 size: 14,
                 color: ZInk.warningTone(context),
               ),
@@ -6977,7 +7088,7 @@ class _InteractionCardState extends State<_InteractionCard> {
                 ),
                 const SizedBox(width: 8),
                 IconButton(
-                  icon: const Icon(Icons.send, size: 18),
+                  icon: const Icon(ZSymbols.send, size: 18),
                   onPressed: _busy
                       ? null
                       : () =>
@@ -7002,7 +7113,7 @@ class _InteractionCardState extends State<_InteractionCard> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          Icons.snooze_outlined,
+                          ZSymbols.snooze,
                           size: 12,
                           color: ZInk.muted(context),
                         ),
@@ -7163,7 +7274,7 @@ class _HookReviewCardState extends State<_HookReviewCard> {
           Row(
             children: [
               Icon(
-                Icons.fact_check_outlined,
+                ZSymbols.fact_check,
                 size: 14,
                 color: ZInk.warningTone(context),
               ),
@@ -7527,7 +7638,7 @@ class _QuestionsViewState extends State<_QuestionsView> {
                                   ),
                                 )
                               : const Icon(
-                                  Icons.arrow_upward,
+                                  ZSymbols.arrow_upward,
                                   size: 18,
                                   color: Colors.white,
                                 ),
@@ -7631,7 +7742,7 @@ class _QuestionItem extends StatelessWidget {
                   // answering affordance, hidden.
                   if (!readOnly)
                     FilterChip(
-                      avatar: const Icon(Icons.edit, size: 13),
+                      avatar: const Icon(ZSymbols.edit, size: 13),
                       label: Text(
                         tr(context, 'chat.interact.customAnswer'),
                         style: ZType.sub,
@@ -8031,8 +8142,8 @@ class _ModelModeSheet extends StatelessWidget {
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(
                     currentModelValue == v.value
-                        ? Icons.radio_button_checked
-                        : Icons.radio_button_off,
+                        ? ZSymbols.radio_button_checked
+                        : ZSymbols.radio_button_unchecked,
                     size: 18,
                     color: currentModelValue == v.value
                         ? ZColors.sky500
@@ -8191,8 +8302,8 @@ class _ModelModeSheet extends StatelessWidget {
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(
                     currentModeValue == v.value
-                        ? Icons.radio_button_checked
-                        : Icons.radio_button_off,
+                        ? ZSymbols.radio_button_checked
+                        : ZSymbols.radio_button_unchecked,
                     size: 18,
                     color: currentModeValue == v.value
                         ? ZColors.sky500
@@ -8232,8 +8343,8 @@ class _ModelModeSheet extends StatelessWidget {
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(
                     currentModeValue == m
-                        ? Icons.radio_button_checked
-                        : Icons.radio_button_off,
+                        ? ZSymbols.radio_button_checked
+                        : ZSymbols.radio_button_unchecked,
                     size: 18,
                     color: currentModeValue == m
                         ? ZColors.sky500
@@ -8984,7 +9095,6 @@ class _SlashCommandBar extends StatelessWidget {
       decoration: BoxDecoration(
         color: ZInk.card(context),
         borderRadius: BorderRadius.circular(ZRadius.tile),
-        border: Border.all(color: ZInk.hairline(context)),
       ),
       // Material closest to the tiles so their ink splashes paint (the
       // decorated Container above would otherwise hide them — debug assert).
@@ -8998,7 +9108,7 @@ class _SlashCommandBar extends StatelessWidget {
                 dense: true,
                 leading: Icon(
                   command.isSubagent
-                      ? Icons.smart_toy_outlined
+                      ? ZSymbols.smart_toy
                       : command.isSkill
                           ? ZSymbols.extension
                           : ZSymbols.terminal,
@@ -9061,7 +9171,7 @@ class _SkillsPickerSheet extends StatelessWidget {
                 const Spacer(),
                 IconButton(
                   icon: Icon(
-                    Icons.refresh,
+                    ZSymbols.refresh,
                     size: 18,
                     color: ZInk.muted(context),
                   ),
@@ -9093,7 +9203,7 @@ class _SkillsPickerSheet extends StatelessWidget {
                       ListTile(
                         dense: true,
                         leading: Icon(
-                          Icons.auto_awesome_outlined,
+                          ZSymbols.auto_awesome,
                           size: 18,
                           color: ZInk.warningTone(context),
                         ),
@@ -9416,7 +9526,6 @@ class _InputBarState extends State<_InputBar> {
           decoration: BoxDecoration(
             color: ZInk.card(context),
             borderRadius: BorderRadius.circular(ZRadius.tile),
-            border: Border.all(color: ZInk.hairline(context)),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -9458,8 +9567,8 @@ class _InputBarState extends State<_InputBar> {
                             IconButton(
                               icon: Icon(
                                 _toolsExpanded
-                                    ? Icons.unfold_less
-                                    : Icons.unfold_more,
+                                    ? ZSymbols.unfold_less
+                                    : ZSymbols.unfold_more,
                                 size: 20,
                                 color: ZInk.muted(context),
                               ),
@@ -9518,7 +9627,7 @@ class _InputBarState extends State<_InputBar> {
                     IconButton(
                       visualDensity: VisualDensity.compact,
                       icon: Icon(
-                        Icons.add_circle_outline,
+                        ZSymbols.add_circle,
                         size: 20,
                         color: ZInk.muted(context),
                       ),
@@ -9527,7 +9636,7 @@ class _InputBarState extends State<_InputBar> {
                     ),
                     _ControlChip(
                       label: tr(context, 'chat.mode.$_modeValue'),
-                      icon: Icons.tune,
+                      icon: ZSymbols.tune,
                       onTap: () => _pickMode(context),
                       showLabel: wide,
                     ),
@@ -9556,7 +9665,7 @@ class _InputBarState extends State<_InputBar> {
                         label: _modelLabel.isEmpty
                             ? tr(context, 'chat.composer.modelPlaceholder')
                             : _modelLabel,
-                        icon: Icons.memory_outlined,
+                        icon: ZSymbols.memory,
                         onTap: onModelSheet,
                         showLabel: wide,
                       ),
@@ -9570,7 +9679,7 @@ class _InputBarState extends State<_InputBar> {
                         label: _thoughtLabel.isEmpty
                             ? tr(context, 'chat.composer.thoughtPlaceholder')
                             : _thoughtLabel,
-                        icon: Icons.psychology_alt_outlined,
+                        icon: ZSymbols.psychology_alt,
                         onTap: () => _pickThought(context),
                         showLabel: wide,
                       ),
@@ -9948,7 +10057,7 @@ class _BackgroundTasksPillState extends State<_BackgroundTasksPill> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     const Icon(
-                      Icons.smart_toy_outlined,
+                      ZSymbols.smart_toy,
                       size: 14,
                       color: ZColors.sky400,
                     ),
@@ -10133,7 +10242,7 @@ class _SendButton extends StatelessWidget {
                       ),
                     )
                   : Icon(
-                      Icons.arrow_upward,
+                      ZSymbols.arrow_upward,
                       size: 18,
                       color: enabled
                           ? Colors.white
@@ -10178,7 +10287,6 @@ class _SuspendChip extends StatelessWidget {
           decoration: BoxDecoration(
             color: ZInk.tile(context),
             borderRadius: BorderRadius.circular(ZRadius.mini),
-            border: Border.all(color: ZInk.hairline(context)),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -10229,7 +10337,7 @@ class _StopButton extends StatelessWidget {
                 borderRadius: BorderRadius.circular(ZRadius.mini),
               ),
               child: Center(
-                child: Icon(Icons.stop, color: ZInk.dangerTone(context), size: 20),
+                child: Icon(ZSymbols.stop, color: ZInk.dangerTone(context), size: 20),
               ),
             ),
           ),

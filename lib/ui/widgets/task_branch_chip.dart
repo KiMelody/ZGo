@@ -26,7 +26,7 @@ class TaskBranchChip extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.alt_route, size: 11, color: ZInk.faint(context)),
+            Icon(ZSymbols.alt_route, size: 11, color: ZInk.faint(context)),
             const SizedBox(width: 3),
             // Branch names can be long; the chip never pushes the row's
             // title/time off the layout.

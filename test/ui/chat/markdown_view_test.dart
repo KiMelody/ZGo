@@ -39,9 +39,9 @@ void main() {
         '```dart\nvoid main() {}\n```')));
     await tester.pumpAndSettle();
     expect(find.text('dart'), findsOneWidget);
-    expect(find.byIcon(Icons.copy_outlined), findsOneWidget);
+    expect(find.byIcon(ZSymbols.content_copy), findsOneWidget);
 
-    await tester.tap(find.byIcon(Icons.copy_outlined));
+    await tester.tap(find.byIcon(ZSymbols.content_copy));
     await tester.pumpAndSettle();
     expect(find.text('已复制'), findsOneWidget);
   });
@@ -54,7 +54,7 @@ void main() {
 
     final copyInk = find
         .ancestor(
-          of: find.byIcon(Icons.copy_outlined),
+          of: find.byIcon(ZSymbols.content_copy),
           matching: find.byType(InkWell),
         )
         .first;
@@ -71,7 +71,7 @@ void main() {
             'ZTile.headHeight and misalign reasoning/tool cards');
     // Only the hit area grew — the glyph is still the tile icon size.
     expect(
-      tester.widget<Icon>(find.byIcon(Icons.copy_outlined)).size,
+      tester.widget<Icon>(find.byIcon(ZSymbols.content_copy)).size,
       ZTile.iconSize,
     );
   });
@@ -84,15 +84,15 @@ void main() {
     // Collapsed: header shows language + line count, body is absent.
     expect(find.text('dart'), findsOneWidget);
     expect(find.text('2 行'), findsOneWidget);
-    expect(find.byIcon(Icons.expand_more), findsOneWidget);
+    expect(find.byIcon(ZSymbols.expand_more), findsOneWidget);
     expect(find.textContaining('void main()'), findsNothing);
 
-    await tester.tap(find.byIcon(Icons.expand_more));
+    await tester.tap(find.byIcon(ZSymbols.expand_more));
     await tester.pumpAndSettle();
     expect(find.textContaining('void main()'), findsOneWidget);
-    expect(find.byIcon(Icons.expand_less), findsOneWidget);
+    expect(find.byIcon(ZSymbols.expand_less), findsOneWidget);
 
-    await tester.tap(find.byIcon(Icons.expand_less));
+    await tester.tap(find.byIcon(ZSymbols.expand_less));
     await tester.pumpAndSettle();
     expect(find.textContaining('void main()'), findsNothing);
   });

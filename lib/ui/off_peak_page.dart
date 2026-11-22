@@ -244,7 +244,7 @@ class _OffPeakPageState extends State<OffPeakPage>
         actions: [
           IconButton(
             tooltip: tr(context, 'tasks.retry'),
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(ZSymbols.refresh),
             onPressed: _load,
           ),
         ],
@@ -262,7 +262,7 @@ class _OffPeakPageState extends State<OffPeakPage>
           ? FloatingActionButton.extended(
               heroTag: 'offpeak-add',
               onPressed: _showAddSheet,
-              icon: const Icon(Icons.add),
+              icon: const Icon(ZSymbols.add),
               label: Text(tr(context, 'op.add')),
             )
           : null,
@@ -382,7 +382,7 @@ class _OffPeakPageState extends State<OffPeakPage>
             ),
             IconButton(
               visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.close, size: 16),
+              icon: const Icon(ZSymbols.close, size: 16),
               onPressed: () => setState(() => _bannerDismissed = true),
             ),
           ],
@@ -418,7 +418,7 @@ class _OffPeakPageState extends State<OffPeakPage>
             children: [
               Row(
                 children: [
-                  Icon(Icons.lock_outline,
+                  Icon(ZSymbols.lock,
                       size: 18, color: ZInk.dangerTone(context)),
                   const SizedBox(width: 10),
                   Expanded(
@@ -454,7 +454,7 @@ class _OffPeakPageState extends State<OffPeakPage>
         padding: const EdgeInsets.all(ZSpacing.card),
         child: Row(
           children: [
-            const Icon(Icons.bolt_outlined, size: 18, color: ZColors.sky500),
+            const Icon(ZSymbols.bolt, size: 18, color: ZColors.sky500),
             const SizedBox(width: 10),
             Expanded(
               child: Text(parts.join(' · '),
@@ -473,11 +473,11 @@ class _OffPeakPageState extends State<OffPeakPage>
   /// once per load — the countdown never ticks while the page stays open.
   Widget _takeNumberHeader(BuildContext context, OffPeakStatus status) {
     if (status.availabilityError) {
-      return _takeNumberCard(context, Icons.more_horiz, ZInk.muted(context),
+      return _takeNumberCard(context, ZSymbols.more_horiz, ZInk.muted(context),
           tr(context, 'op.take.unavailable'));
     }
     if (status.supported != true) {
-      return _takeNumberCard(context, Icons.lock_outline,
+      return _takeNumberCard(context, ZSymbols.lock,
           ZInk.dangerTone(context), tr(context, 'op.take.planOnly'));
     }
     if (status.canTakeNumber != true) {
@@ -485,7 +485,7 @@ class _OffPeakPageState extends State<OffPeakPage>
           DateTime.now().millisecondsSinceEpoch;
       return _takeNumberCardSpans(
         context,
-        Icons.pending_outlined,
+        ZSymbols.pending,
         ZInk.warningTone(context),
         _emphasizedSubstitution(
             'op.take.limitReached', formatTakeRemaining(context, remainingMs)),
@@ -493,7 +493,7 @@ class _OffPeakPageState extends State<OffPeakPage>
     }
     return _takeNumberCardSpans(
         context,
-        Icons.check_circle_outline,
+        ZSymbols.check_circle,
         ZInk.successTone(context),
         _emphasizedHead(tr(context, 'op.take.available')));
   }
@@ -599,13 +599,13 @@ class _OffPeakPageState extends State<OffPeakPage>
                       if (task.paused && task.queuePosition != null)
                         _queueBadge(
                             context,
-                            Icons.pause,
+                            ZSymbols.pause,
                             trP(context, 'op.badge.paused',
                                 ['${task.queuePosition}'])),
                       if (task.queued && task.queuePosition != null)
                         _queueBadge(
                             context,
-                            Icons.dark_mode_outlined,
+                            ZSymbols.dark_mode,
                             trP(context, 'op.queue',
                                 ['${task.queuePosition}'])),
                       Text(statusLabel,
@@ -665,7 +665,7 @@ class _OffPeakPageState extends State<OffPeakPage>
                                 child:
                                     CircularProgressIndicator(strokeWidth: 2),
                               )
-                            : const Icon(Icons.open_in_new, size: 16),
+                            : const Icon(ZSymbols.open_in_new, size: 16),
                         label: Text(tr(context, 'op.viewResult')),
                         style: FilledButton.styleFrom(
                             visualDensity: VisualDensity.compact),
@@ -683,7 +683,7 @@ class _OffPeakPageState extends State<OffPeakPage>
                     value: 'edit',
                     child: Row(
                       children: [
-                        const Icon(Icons.edit_outlined, size: 18),
+                        const Icon(ZSymbols.edit, size: 18),
                         const SizedBox(width: 8),
                         Text(tr(context, 'op.edit.menu')),
                       ],
@@ -694,7 +694,7 @@ class _OffPeakPageState extends State<OffPeakPage>
                     value: 'pause',
                     child: Row(
                       children: [
-                        const Icon(Icons.pause_circle_outline, size: 18),
+                        const Icon(ZSymbols.pause_circle, size: 18),
                         const SizedBox(width: 8),
                         Text(tr(context, 'tasks.pause')),
                       ],
@@ -705,7 +705,7 @@ class _OffPeakPageState extends State<OffPeakPage>
                     value: 'resume',
                     child: Row(
                       children: [
-                        const Icon(Icons.play_circle_outline, size: 18),
+                        const Icon(ZSymbols.play_circle, size: 18),
                         const SizedBox(width: 8),
                         Text(tr(context, 'tasks.resume')),
                       ],
@@ -716,7 +716,7 @@ class _OffPeakPageState extends State<OffPeakPage>
                     value: 'cancel',
                     child: Row(
                       children: [
-                        const Icon(Icons.stop_circle_outlined, size: 18),
+                        const Icon(ZSymbols.stop_circle, size: 18),
                         const SizedBox(width: 8),
                         Text(tr(context, 'op.cancel')),
                       ],
@@ -727,7 +727,7 @@ class _OffPeakPageState extends State<OffPeakPage>
                     value: historyRow ? 'history-delete' : 'delete',
                     child: Row(
                       children: [
-                        const Icon(Icons.delete_outline, size: 18),
+                        const Icon(ZSymbols.delete, size: 18),
                         const SizedBox(width: 8),
                         Text(
                             tr(
@@ -893,7 +893,7 @@ class _OffPeakPageState extends State<OffPeakPage>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.cloud_off, size: 44, color: ZInk.ghost(context)),
+            Icon(ZSymbols.cloud_off, size: 44, color: ZInk.ghost(context)),
             const SizedBox(height: 16),
             Text(title,
                 style: ZType.heading.copyWith(color: ZInk.solid(context))),
@@ -1260,7 +1260,7 @@ class _OffPeakSheetState extends State<OffPeakSheet> {
                 child: InputDecorator(
                   decoration: InputDecoration(
                     labelText: tr(context, 'op.earliestAt'),
-                    suffixIcon: const Icon(Icons.event_outlined, size: 18),
+                    suffixIcon: const Icon(ZSymbols.event, size: 18),
                   ),
                   child: Text(
                     _earliest == null
@@ -1312,7 +1312,7 @@ class _OffPeakSheetState extends State<OffPeakSheet> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.warning_amber_outlined,
+                    Icon(ZSymbols.warning_amber,
                         size: 14, color: ZInk.warningTone(context)),
                     const SizedBox(width: 6),
                     Expanded(

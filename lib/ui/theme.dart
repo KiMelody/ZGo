@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+export 'z_symbols.dart';
+
 /// Design tokens from the ZCode Web Remote Control
 /// bundle (`theme-zai-dark` / `:root` light). The page uses a Tailwind
 /// neutral gray scale with a sky-blue brand accent. Values below are the
@@ -22,16 +24,29 @@ class ZColors {
   static const neutral900 = Color(0xFF171717);
   static const neutral950 = Color(0xFF0A0A0A);
 
-  // Surfaces.
-  static const darkBackground = Color(0xFF161616);
-  static const darkCard = Color(0xFF2B2B2B);
+  // Surfaces — the four-tier ladder (page / card / block / inset) plus the
+  // dual-pane sidebar, which keeps its own relative step (dark lifts above
+  // the page, light sits below it).
+  static const darkBackground = Color(0xFF131315);
+  static const darkCard = Color(0xFF252628);
+  /// Tile-class surfaces nested inside a card (reasoning / tool / queue).
+  static const darkSecondary = Color(0xFF323235);
+  /// Fourth tier: stateless pills and press tints on tile surfaces.
+  static const darkInset = Color(0xFF404042);
   /// Dual-pane left column (--workspace-sidebar-panel-width area).
-  static const darkSidebar = Color(0xFF1E1E1E);
-  static const darkSecondary = Color(0xFF363636);
-  static const lightBackground = Color(0xFFF8F8F8);
-  static const lightCard = Color(0xFFFFFFFF);
-  static const lightSidebar = Color(0xFFF0F0F0);
-  static const lightSecondary = Color(0xFFE6E6E6);
+  static const darkSidebar = Color(0xFF1B1B1D);
+  static const lightBackground = Color(0xFFF0EEF1);
+  static const lightCard = Color(0xFFFCF8F9);
+  static const lightSecondary = Color(0xFFE9E7EA);
+  static const lightInset = Color(0xFFDBD9DD);
+  static const lightSidebar = Color(0xFFEBE9EC);
+
+  // Code surfaces (dedicated slots — no longer borrowed from the neutral
+  // text scale, so the two ladders can move independently).
+  static const darkCodeInline = Color(0xFF262628);
+  static const lightCodeInline = Color(0xFFDAD8DB);
+  static const darkCodeBlock = Color(0xFF0A0A0A);
+  static const lightCodeBlock = Color(0xFFF5F3F6);
 
   // Brand sky accent (--color-brand / --color-accent).
   static const sky400 = Color(0xFF38BDF8);
@@ -46,9 +61,14 @@ class ZColors {
   static const success = Color(0xFF34D399); // emerald-400
   static const warning = Color(0xFFFBBF24); // amber-400
 
-  // Mobile status pills (measured on the 390px list).
-  static const pillSuccessBg = Color(0xFF46BF72); // 已完成 pill surface
-  static const pillRunningBg = Color(0xFF001D3D); // 运行中 pill surface
+  // Status pill pairs (11-21): opaque containers with a bright foreground
+  // (the old dark-mode saturated fill is gone). The running pair feeds
+  // [ZInk.pillRunningBg] / [ZInk.pillRunningFg], the success pair feeds
+  // [ZInk.pillSuccessContainerBg] / [ZInk.pillSuccessFg].
+  static const pillRunningBg = Color(0xFF062A4D);
+  static const pillRunningFgDark = Color(0xFF7CC4FF);
+  static const pillSuccessContainerBg = Color(0xFF024D13);
+  static const pillSuccessFgDark = Color(0xFF94FA8D);
 
   // Usage panel (desktop/remote entitlement panel, pixel-measured
   // 2026-09-15 — research/reference-panel-spec.md). Panel-only accents:
@@ -77,11 +97,13 @@ class ZColors {
   static const usageChart2Light = Color(0xFF1E8A3E); // zai-light
   static const usageChart3Light = Color(0xFF9E77ED); // zai-light
   static const usageChart6Light = Color(0xFF0AA7A7); // zai-light
-  static const pillRunningBgLight = Color(0xFFEBF4FF); // --color-accent
-  static const pillRunningFgLight = Color(0xFF0066DD); // ask-foreground
-  // Success pill light pair (design.md §1c, interaction-confirmation
-  // family — NOT the --color-usage-chart-2 green the old value belonged to).
-  static const pillSuccessBgLight = Color(0xFFEAF7EE); // confirmation bg
+  static const pillRunningBgLight = Color(0xFFD8E2FF);
+  static const pillRunningFgLight = Color(0xFF0E448E);
+  // Success pill light container pair. [pillSuccessFgLight] stays the
+  // confirmation-foreground for [ZInk.successTone]; the container reads the
+  // deeper #005313 so the pair stays distinct.
+  static const pillSuccessContainerBgLight = Color(0xFFD5E8CF);
+  static const pillSuccessContainerFgLight = Color(0xFF005313);
   static const pillSuccessFgLight = Color(0xFF166B32); // confirmation fg
 
   // Task-group color dot ('purple' group — live-probed desktop palette;
@@ -146,16 +168,16 @@ EdgeInsets zScreenPadding(
 /// five tiers; every call site spells the tier it means.
 abstract final class ZRadius {
   /// Badges, micro chips, small action buttons (composer send/stop).
-  static const double mini = 6;
+  static const double mini = 8;
 
   /// Inputs, embedded blocks (code / diff / kv), icon containers.
-  static const double field = 8;
+  static const double field = 12;
 
-  /// Cards, chat tiles, dialogs, message bubbles.
-  static const double tile = 12;
+  /// Cards, chat tiles/bubbles, dialogs, swipe trays.
+  static const double tile = 16;
 
-  /// Bottom-sheet top corners, large avatars, hero empty-state icon.
-  static const double large = 20;
+  /// Bottom-sheet top corners and dialogs (28, 11-21 lift).
+  static const double large = 28;
 
   /// Capsules (status pills, timeline markers).
   static const double pill = 999;
@@ -218,12 +240,6 @@ abstract final class ZTile {
 /// `tool/font_subset.py`.
 const String zFontFamily = 'NotoSansSC';
 
-/// Icon-glyph family bundled beside the text font: Material Symbols
-/// Rounded, subset to the codepoints below by
-/// `tool/material_symbols_subset.py`. Variant parameters are frozen at
-/// Rounded / wght 400 / FILL 0 — the asset is a static instance.
-const String zSymbolsFamily = 'MaterialSymbolsRounded';
-
 /// Fallback chain: the bundled family first (for styles used outside a themed
 /// `Text`), then emoji faces, then the platform CJK faces. Without an explicit
 /// CJK family the engine picks whatever the host offers — Windows lands on
@@ -248,7 +264,7 @@ const List<String> zFontFallback = [
 abstract final class ZType {
   /// Screen-level hero numbers and markdown h1.
   static const TextStyle display = TextStyle(
-      fontSize: 20,
+      fontSize: 22,
       fontWeight: FontWeight.w600,
       height: 1.3,
       fontFamily: zFontFamily,
@@ -256,7 +272,7 @@ abstract final class ZType {
 
   /// Page titles, app bar titles, markdown h2, list-row primary text.
   static const TextStyle title = TextStyle(
-      fontSize: 17,
+      fontSize: 19,
       fontWeight: FontWeight.w600,
       height: 1.3,
       fontFamily: zFontFamily,
@@ -264,7 +280,7 @@ abstract final class ZType {
 
   /// Card headers and section headings.
   static const TextStyle heading = TextStyle(
-      fontSize: 15,
+      fontSize: 16,
       fontWeight: FontWeight.w600,
       height: 1.4,
       fontFamily: zFontFamily,
@@ -272,7 +288,7 @@ abstract final class ZType {
 
   /// Emphasised body text (buttons, key/value pairs, inline labels).
   static const TextStyle bodyStrong = TextStyle(
-      fontSize: 14,
+      fontSize: 15,
       fontWeight: FontWeight.w600,
       height: 1.4,
       fontFamily: zFontFamily,
@@ -280,7 +296,7 @@ abstract final class ZType {
 
   /// Default body text.
   static const TextStyle body = TextStyle(
-      fontSize: 13,
+      fontSize: 14,
       fontWeight: FontWeight.w400,
       height: 1.5,
       fontFamily: zFontFamily,
@@ -288,7 +304,7 @@ abstract final class ZType {
 
   /// Secondary text (list subtitles, metadata).
   static const TextStyle sub = TextStyle(
-      fontSize: 12,
+      fontSize: 13,
       fontWeight: FontWeight.w400,
       height: 1.5,
       fontFamily: zFontFamily,
@@ -363,12 +379,12 @@ const double zTouchHeight = 48;
 
 /// OLED surface variant, carried through [ThemeData.extensions] so widget
 /// tests leave no static state behind. The backdrop stays [pureBlack]
-/// (`#000000`, OLED pixels off) while every surface slot lifts onto a
-/// micro-ladder — the all-black collapse of 8960a66 erased the frame /
-/// background hierarchy, so the 2026-11-19 user ruling restores it with
-/// steps ~1/2 of the normal dark ladder. Only [buildDarkTheme] assembles the
-/// flag, and only when `oled: true`; the light theme and the non-OLED dark
-/// theme carry no flag (null = off).
+/// (`#000000`, OLED pixels off) while every surface slot lifts onto the
+/// four-tier ladder (page / card / block / inset). The 2026-11-21 ruling
+/// replaces the 11-19 micro-ladder: half-steps could not separate card from
+/// block on a pure-black backdrop. Only [buildDarkTheme] assembles the flag,
+/// and only when `oled: true`; the light theme and the non-OLED dark theme
+/// carry no flag (null = off).
 @immutable
 class ZOledFlag extends ThemeExtension<ZOledFlag> {
   const ZOledFlag({required this.isPureBlack});
@@ -379,25 +395,27 @@ class ZOledFlag extends ThemeExtension<ZOledFlag> {
   /// OLED pixels off.
   static const pureBlack = Color(0xFF000000);
 
-  // OLED surface micro-ladder: the single definition point for the oled
-  // surface steps (~1/2 of the [ZColors] dark ladder). Components read them
-  // through the [ZInk] slots, never directly.
+  // OLED surface ladder: the single definition point for the oled surface
+  // steps. Components read them through the [ZInk] slots, never directly.
 
   /// Card-class surfaces: cards, bubbles, popups, sheet / input fills,
-  /// snackbars and `surfaceContainerHighest` (dark #2B2B2B).
-  static const cardSurface = Color(0xFF0A0A0A);
+  /// snackbars and `surfaceContainerHighest`.
+  static const cardSurface = Color(0xFF191A1C);
 
-  /// Tile-class surfaces nested inside a card (dark #363636).
-  static const tileSurface = Color(0xFF0F0F0F);
+  /// Tile-class surfaces nested inside a card.
+  static const tileSurface = Color(0xFF252528);
 
-  /// Dual-pane sidebar (dark #1E1E1E).
-  static const sidebarSurface = Color(0xFF040404);
+  /// Fourth tier: stateless pills and press tints on tile surfaces.
+  static const insetSurface = Color(0xFF333335);
 
-  /// Inline-code pill (dark #262626).
-  static const codeInlineSurface = Color(0xFF080808);
+  /// Dual-pane sidebar.
+  static const sidebarSurface = Color(0xFF0E0E10);
 
-  /// Fenced code block (dark #0A0A0A).
-  static const codeBlockSurface = Color(0xFF050505);
+  /// Inline-code pill.
+  static const codeInlineSurface = Color(0xFF161618);
+
+  /// Fenced code block.
+  static const codeBlockSurface = Color(0xFF101012);
 
   final bool isPureBlack;
 
@@ -439,27 +457,44 @@ class ZInk {
   static Color tile(BuildContext c) => _surface(c, ZColors.darkSecondary,
       ZColors.lightSecondary, ZOledFlag.tileSurface);
 
-  /// 1px hairline borders around tiles.
+  /// 1px hairline for functional strokes only (2026-11-21: decorative
+  /// borders on filled containers are gone). Table grids, the
+  /// jump-to-bottom ring, swipe-tray seams, sidebar buttons, bottom tab
+  /// rules, chart ticks, heatmap grid lines and selection/drag outlines
+  /// still read it.
   static Color hairline(BuildContext c) => _dark(c)
       ? const Color(0x14FFFFFF)
       : const Color(0x140D0D0D);
 
-  /// Official `--color-card-border` (= `--color-border`, @319025183): the
-  /// stronger 10% hairline cards draw. Light #0d0d0d1a matches this
-  /// theme's own [buildLightTheme] border; dark #ffffff1a matches
-  /// [buildDarkTheme]. The light user bubble reads it (D4 — the tile
-  /// [hairline] at 8% left too little separation from the #f8f8f8 page).
+  /// Divider line (FlClash-measured 14%: onSurface in dark, the border base
+  /// in light). Single-edge separators and explicit [Divider] colors read
+  /// this instead of [hairline]; [buildDarkTheme] / [buildLightTheme] carry
+  /// the same values in [DividerThemeData].
+  static const dividerDark = Color(0x24E5E5E5);
+  static const dividerLight = Color(0x240D0D0D);
+  static Color divider(BuildContext c) => _dark(c) ? dividerDark : dividerLight;
+
+  /// Fourth surface tier: stateless pills and press tints on tile
+  /// surfaces.
+  static Color inset(BuildContext c) => _surface(
+      c, ZColors.darkInset, ZColors.lightInset, ZOledFlag.insetSurface);
+
+  /// Official `--color-card-border` (= `--color-border`, @319025183). Cards
+  /// no longer draw it (2026-11-21 no-stroke ruling); it survives where a
+  /// filled container needs a semantic boundary: the light user bubble (D4 —
+  /// a hairline at 8% left too little separation from the #F0EEF1 page), the
+  /// inline edit card and the off-peak hint.
   static Color cardBorder(BuildContext c) => _dark(c)
       ? const Color(0x1AFFFFFF)
       : const Color(0x1A0D0D0D);
 
   /// Inline-code pill background (assistant markdown `code`).
-  static Color codeInlineBg(BuildContext c) => _surface(
-      c, ZColors.neutral800, ZColors.neutral200, ZOledFlag.codeInlineSurface);
+  static Color codeInlineBg(BuildContext c) => _surface(c,
+      ZColors.darkCodeInline, ZColors.lightCodeInline, ZOledFlag.codeInlineSurface);
 
   /// Fenced code-block background.
-  static Color codeBlockBg(BuildContext c) => _surface(
-      c, ZColors.neutral950, ZColors.neutral100, ZOledFlag.codeBlockSurface);
+  static Color codeBlockBg(BuildContext c) => _surface(c, ZColors.darkCodeBlock,
+      ZColors.lightCodeBlock, ZOledFlag.codeBlockSurface);
 
   static Color codeText(BuildContext c) =>
       _dark(c) ? ZColors.neutral200 : ZColors.neutral700;
@@ -471,8 +506,8 @@ class ZInk {
       c, ZColors.darkCard, ZColors.lightCard, ZOledFlag.cardSurface);
 
   /// Dual-pane left column (task list sidebar). OLED lifts it to the sidebar
-  /// micro-ladder step; the light value stays [ZColors.lightSidebar] (the
-  /// sidebar's own #F0F0F0, not the #F8F8F8 page background).
+  /// ladder step; the light value stays [ZColors.lightSidebar] (the
+  /// sidebar's own #EBE9EC, not the #F0EEF1 page background).
   static Color sidebar(BuildContext c) => _surface(
       c, ZColors.darkSidebar, ZColors.lightSidebar, ZOledFlag.sidebarSurface);
 
@@ -558,26 +593,25 @@ class ZInk {
     return dark ? darks[index % 6] : lights[index % 6];
   }
 
-  /// Status-pill surfaces (solid [PhasePill] and the online
-  /// marker): dark keeps the measured opaque pairs, light lifts the
-  /// `--color-accent` / `--color-success` values.
+  /// Status-pill surfaces (solid [PhasePill] and the online marker).
   static Color pillRunningBg(BuildContext c) =>
       _dark(c) ? ZColors.pillRunningBg : ZColors.pillRunningBgLight;
 
-  /// Running-pill text: dark keeps the pre-split 87% ink (zero dark
-  /// delta), light pairs with the `--color-accent` surface via the
-  /// ask-foreground.
-  static Color pillRunningFg(BuildContext c) => _dark(c)
-      ? ZColors.neutral200.withValues(alpha: 0.87)
-      : ZColors.pillRunningFgLight;
-  static Color pillSuccessBg(BuildContext c) =>
-      _dark(c) ? ZColors.pillSuccessBg : ZColors.pillSuccessBgLight;
+  /// Running-pill text: the bright #7CC4FF on the dark container, the
+  /// deep accent on the light container (2026-11-21 pair).
+  static Color pillRunningFg(BuildContext c) =>
+      _dark(c) ? ZColors.pillRunningFgDark : ZColors.pillRunningFgLight;
 
-  /// Completed-pill text: dark keeps the measured opaque pair with black
-  /// text (unchanged), light pairs the confirmation surface with the
-  /// confirmation-foreground.
-  static Color pillSuccessFg(BuildContext c) =>
-      _dark(c) ? Colors.black : ZColors.pillSuccessFgLight;
+  /// Completed-pill container (deep green dark / pale green light).
+  static Color pillSuccessContainerBg(BuildContext c) => _dark(c)
+      ? ZColors.pillSuccessContainerBg
+      : ZColors.pillSuccessContainerBgLight;
+
+  /// Completed-pill text: bright mint on the dark container, the deep
+  /// confirmation green on the light container.
+  static Color pillSuccessFg(BuildContext c) => _dark(c)
+      ? ZColors.pillSuccessFgDark
+      : ZColors.pillSuccessContainerFgLight;
 
   /// Neutral glyph tone (slash popup icons): foreground family.
   static Color iconNeutral(BuildContext c) =>
@@ -591,7 +625,7 @@ class ZInk {
       Theme.of(c).brightness == Brightness.dark;
 
   /// Surface slot resolver: dark mode returns [dark]; the OLED variant swaps
-  /// in the slot's [ZOledFlag] micro-ladder step. Light mode never carries
+  /// in the slot's [ZOledFlag] ladder step. Light mode never carries
   /// the flag. Functional layers (hairline / cardBorder / barTrack) and text
   /// slots bypass this on purpose — they must stay visible on a black
   /// backdrop.
@@ -599,22 +633,6 @@ class ZInk {
     if (!_dark(c)) return light;
     return ZOledFlag.isActive(c) ? oled : dark;
   }
-}
-
-/// Slash-popup glyphs (mock ruling 09-19: commands = terminal, skills =
-/// extension — the bolt / auto_awesome / compress set is retired), tinted
-/// neutral via [ZInk.iconNeutral].
-abstract final class ZSymbols {
-  ZSymbols._();
-
-  /// Command entries (codepoints from the Material Symbols
-  /// codepoints table).
-  static const IconData terminal =
-      IconData(0xEB8E, fontFamily: zSymbolsFamily);
-
-  /// Skill entries.
-  static const IconData extension =
-      IconData(0xE87B, fontFamily: zSymbolsFamily);
 }
 
 /// Light/dark mode, persisted. Defaults to dark like the page.
@@ -673,10 +691,10 @@ class ThemeController extends ChangeNotifier {
 
 /// Builds the app's dark theme. [oled] keeps the backdrop at `#000000`
 /// (all pixels off on OLED panels) and lifts surfaces onto the
-/// [ZOledFlag] micro-ladder so cards / tiles / the sidebar stay readable
-/// against it (2026-11-19 user ruling); text, borders, tracks and status
-/// pills keep their normal dark values. The flag rides
-/// [ThemeData.extensions] so [ZInk] slots follow widget-tree scope.
+/// [ZOledFlag] four-tier ladder so cards / tiles / the sidebar stay readable
+/// against it (2026-11-21 ruling, replacing the 11-19 micro-ladder); text,
+/// borders, tracks and status pills keep their normal dark values. The flag
+/// rides [ThemeData.extensions] so [ZInk] slots follow widget-tree scope.
 ThemeData buildDarkTheme({bool oled = false}) {
   final scheme = ColorScheme.dark(
     primary: ZColors.neutral50,
@@ -744,7 +762,18 @@ ThemeData _base(ColorScheme scheme, Color background, Color card,
     // card/dialog visuals ride the CardTheme/DialogTheme widgets in
     // ZGoApp.builder — the ThemeData param type differs across SDKs
     // (CardTheme vs CardThemeData), the widget form does not.
-    dividerTheme: DividerThemeData(color: border, thickness: 1, space: 1),
+    // List dividers: FlClash's measured 14% strength with 14dp end insets.
+    // With card strokes gone (2026-11-21) this is the only structural line,
+    // and the insets keep it reading light.
+    dividerTheme: DividerThemeData(
+      color: scheme.brightness == Brightness.dark
+          ? ZInk.dividerDark
+          : ZInk.dividerLight,
+      thickness: 1,
+      space: 1,
+      indent: 14,
+      endIndent: 14,
+    ),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: card,
       shape: const RoundedRectangleBorder(
@@ -855,7 +884,11 @@ ThemeData _base(ColorScheme scheme, Color background, Color card,
 
 /// Card visuals for [ZGoApp]'s builder-wrapped CardTheme widget
 /// (stable across SDKs, unlike ThemeData.cardTheme's param type). [oled]
-/// lifts the fill to the card micro-ladder step.
+/// lifts the fill to the card ladder step.
+///
+/// 2026-11-21: the 1px stroke is gone — hierarchy comes from the four-tier
+/// fill ladder. Light mode keeps a hair of separation with one Material
+/// shadow layer; dark and OLED stay elevation 0.
 CardThemeData zCardTheme(Brightness brightness, {bool oled = false}) {
   final dark = brightness == Brightness.dark;
   final color = dark && oled
@@ -865,12 +898,12 @@ CardThemeData zCardTheme(Brightness brightness, {bool oled = false}) {
           : ZColors.lightCard;
   return CardThemeData(
     color: color,
-    elevation: 0,
+    elevation: dark ? 0 : 1,
+    shadowColor: dark ? Colors.transparent : const Color(0x0F000000),
+    surfaceTintColor: Colors.transparent,
     margin: EdgeInsets.zero,
     shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(ZRadius.tile), // official --radius-xl
-      side: BorderSide(
-          color: dark ? const Color(0x14FFFFFF) : const Color(0x140D0D0D)),
+      borderRadius: BorderRadius.circular(ZRadius.tile),
     ),
   );
 }
@@ -883,6 +916,6 @@ DialogThemeData zDialogTheme(Brightness brightness, {bool oled = false}) {
         ? ZOledFlag.cardSurface
         : (dark ? ZColors.darkCard : ZColors.lightCard),
     shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(ZRadius.tile)),
+        borderRadius: BorderRadius.circular(ZRadius.large)),
   );
 }

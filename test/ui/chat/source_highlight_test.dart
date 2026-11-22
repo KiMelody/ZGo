@@ -279,7 +279,7 @@ void main() {
       await tester.pumpWidget(wrap(const AppMarkdown(
           '```dart\nvoid main() {\n  print(1);\n}\n```')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.expand_more));
+      await tester.tap(find.byIcon(ZSymbols.expand_more));
       await tester.pumpAndSettle();
 
       final body = tester.widget<SelectableText>(find.byType(SelectableText));
@@ -289,7 +289,7 @@ void main() {
       expect(find.textContaining('print(1);'), findsOneWidget);
       // Header chrome untouched.
       expect(find.text('dart'), findsOneWidget);
-      expect(find.byIcon(Icons.copy_outlined), findsOneWidget);
+      expect(find.byIcon(ZSymbols.content_copy), findsOneWidget);
     });
 
     testWidgets('highlight: true renders the rich highlighted span',
@@ -299,7 +299,7 @@ void main() {
         highlight: true,
       )));
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.expand_more));
+      await tester.tap(find.byIcon(ZSymbols.expand_more));
       await tester.pumpAndSettle();
 
       final body = tester.widget<SelectableText>(find.byType(SelectableText));
@@ -320,7 +320,7 @@ void main() {
         highlight: true,
       )));
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.expand_more));
+      await tester.tap(find.byIcon(ZSymbols.expand_more));
       await tester.pumpAndSettle();
 
       final body = tester.widget<SelectableText>(find.byType(SelectableText));

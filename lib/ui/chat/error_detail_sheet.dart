@@ -45,7 +45,7 @@ class ErrorDetailSheet extends StatelessWidget {
           Row(
             children: [
               Icon(
-                Icons.error_outline,
+                ZSymbols.error,
                 size: ZTile.iconSize,
                 color: ZInk.dangerTone(context),
               ),

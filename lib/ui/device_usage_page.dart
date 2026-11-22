@@ -261,7 +261,7 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
         title: Text(tr(context, 'usageRpc.title')),
         actions: [
           IconButton(
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(ZSymbols.refresh),
             onPressed: () => _load(force: true),
           ),
         ],
@@ -331,7 +331,7 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
           ),
           const SizedBox(height: 12),
           TextButton.icon(
-            icon: const Icon(Icons.refresh, size: 16),
+            icon: const Icon(ZSymbols.refresh, size: 16),
             onPressed: () => _load(force: true),
             label: Text(tr(context, 'tasks.retry')),
           ),
@@ -429,7 +429,7 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
                 color: ZColors.sky500.withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(ZRadius.tile),
               ),
-              child: const Icon(Icons.bolt, color: ZColors.sky500),
+              child: const Icon(ZSymbols.bolt, color: ZColors.sky500),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -848,7 +848,7 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
               Text(tr(context, 'usageRpc.appUsageFailed'),
                   style: ZType.sub.copyWith(color: ZInk.dangerTone(context))),
               TextButton.icon(
-                icon: const Icon(Icons.refresh, size: 16),
+                icon: const Icon(ZSymbols.refresh, size: 16),
                 onPressed: _loadAppUsage,
                 label: Text(tr(context, 'tasks.retry')),
               ),
@@ -982,7 +982,7 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
                         .copyWith(color: ZInk.dangerTone(context))),
               ),
               TextButton.icon(
-                icon: const Icon(Icons.refresh, size: 16),
+                icon: const Icon(ZSymbols.refresh, size: 16),
                 onPressed: _loadAppUsage,
                 label: Text(tr(context, 'tasks.retry')),
               ),

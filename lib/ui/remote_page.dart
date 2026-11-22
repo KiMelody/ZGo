@@ -207,14 +207,14 @@ class _RemotePageState extends State<RemotePage> {
         actions: [
           IconButton(
             tooltip: tr(context, 'remote.backToNative'),
-            icon: const Icon(Icons.arrow_back),
+            icon: const Icon(ZSymbols.arrow_back),
             // Pop only: the caller's `await push(...)` resolves and its
             // existing `scheduleResume` re-arms the native link (idempotent),
             // so this page stays free of any session/hub dependency (V1).
             onPressed: () => Navigator.of(context).pop(),
           ),
           IconButton(
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(ZSymbols.refresh),
             onPressed: () => _controller?.reload(),
           ),
           PopupMenuButton<String>(
@@ -285,7 +285,7 @@ class _RemotePageState extends State<RemotePage> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.cloud_off,
+                  Icon(ZSymbols.cloud_off,
                       size: 48, color: ZInk.ghost(context)),
                   const SizedBox(height: 16),
                   Text(tr(context, 'remote.error.title'),

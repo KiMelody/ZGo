@@ -233,13 +233,13 @@ void main() {
         assistantRow({'canFork': true}),
       ]);
       expect(conversation.state.sawRowActions, isTrue);
-      expect(find.byIcon(Icons.fork_right), findsOneWidget);
+      expect(find.byIcon(ZSymbols.fork_right), findsOneWidget);
 
       // A full-row replacement carrying no actions member is the desktop's
       // "no longer available" shape.
       feedUpsert(conversation, [assistantRow(null)]);
       await tester.pump();
-      expect(find.byIcon(Icons.fork_right), findsNothing);
+      expect(find.byIcon(ZSymbols.fork_right), findsNothing);
     });
 
     testWidgets('mini edit affordance hides when canEdit is absent after the '
@@ -248,12 +248,12 @@ void main() {
         userRow({'canEdit': true}),
         assistantRow(null),
       ]);
-      expect(find.byIcon(Icons.edit_outlined), findsOneWidget);
+      expect(find.byIcon(ZSymbols.edit), findsOneWidget);
 
       feedUpsert(conversation, [userRow(null)]);
       await tester.pump();
       expect(conversation.state.sawRowActions, isTrue);
-      expect(find.byIcon(Icons.edit_outlined), findsNothing);
+      expect(find.byIcon(ZSymbols.edit), findsNothing);
       expect(find.text('帮我修复登录'), findsOneWidget);
     });
 
@@ -329,9 +329,9 @@ void main() {
 
       // Feedback row: fork gone, the other buttons stay; the user bubble's
       // edit affordance is gone too (null edit-resend plumbing).
-      expect(find.byIcon(Icons.fork_right), findsNothing);
-      expect(find.byIcon(Icons.thumb_up_alt_outlined), findsOneWidget);
-      expect(find.byIcon(Icons.edit_outlined), findsNothing);
+      expect(find.byIcon(ZSymbols.fork_right), findsNothing);
+      expect(find.byIcon(ZSymbols.thumb_up_alt), findsOneWidget);
+      expect(find.byIcon(ZSymbols.edit), findsNothing);
 
       await openSheet(tester, '帮我修复登录');
       expect(find.text('编辑并重发'), findsNothing);
@@ -352,8 +352,8 @@ void main() {
       expect(conversation.state.sawRowActions, isFalse);
 
       // Fork glyph + mini edit + undo all keep their pre-existing gates.
-      expect(find.byIcon(Icons.fork_right), findsOneWidget);
-      expect(find.byIcon(Icons.edit_outlined), findsOneWidget);
+      expect(find.byIcon(ZSymbols.fork_right), findsOneWidget);
+      expect(find.byIcon(ZSymbols.edit), findsOneWidget);
       expect(find.text('撤销'), findsOneWidget);
 
       await openSheet(tester, '帮我修复登录');

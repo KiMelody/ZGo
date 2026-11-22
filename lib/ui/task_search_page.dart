@@ -210,7 +210,7 @@ class _TaskSearchPageState extends State<TaskSearchPage>
                   IconButton(
                     tooltip: MaterialLocalizations.of(context)
                         .backButtonTooltip,
-                    icon: const Icon(Icons.arrow_back, size: 20),
+                    icon: const Icon(ZSymbols.arrow_back, size: 20),
                     color: ZInk.muted(context),
                     onPressed: () => Navigator.of(context).maybePop(),
                   ),
@@ -222,7 +222,7 @@ class _TaskSearchPageState extends State<TaskSearchPage>
                       decoration: InputDecoration(
                         hintText: tr(context, 'search.hint'),
                         prefixIcon:
-                            const Icon(Icons.search, size: 20),
+                            const Icon(ZSymbols.search, size: 20),
                         isDense: true,
                       ),
                     ),
@@ -478,8 +478,8 @@ class _TaskSearchPageState extends State<TaskSearchPage>
             dense: true,
             leading: Icon(
               f.isDirectory
-                  ? Icons.folder_outlined
-                  : Icons.description_outlined,
+                  ? ZSymbols.folder
+                  : ZSymbols.description,
               size: 16,
               color: ZInk.iconNeutral(context),
             ),

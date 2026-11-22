@@ -113,7 +113,7 @@ void main() {
     // clears with the sent message.
     await tester.enterText(find.byType(TextField), '回复');
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     await tester.pumpAndSettle();
 
     final call = gateway.calls.lastWhere((c) => c.$1 == 'sendTextOrQueue');
@@ -135,7 +135,7 @@ void main() {
     expect(find.text('输入正文以发送引用'), findsOneWidget);
     final sendCallsBefore =
         gateway.calls.where((c) => c.$1 == 'sendTextOrQueue').length;
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     await tester.pumpAndSettle();
 
     // Hint + toast share the copy while the composer stays empty.
@@ -168,7 +168,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), '回复');
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('quote-chip-bar')), findsOneWidget);
@@ -191,7 +191,7 @@ void main() {
 
     await tester.enterText(find.byType(TextField), '回复');
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.arrow_upward));
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
     await tester.pumpAndSettle();
 
     // The message is parked in the replayable queue, not delivered — the

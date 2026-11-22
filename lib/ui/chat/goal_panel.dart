@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../protocol/conversation.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
+import '../widgets/pressable.dart';
 import 'copy_mappings.dart';
 import 'subagent_feed.dart';
 
@@ -178,7 +179,6 @@ class _GoalPanelState extends State<GoalPanel> {
       decoration: BoxDecoration(
         color: ZInk.tile(context),
         borderRadius: BorderRadius.circular(ZRadius.tile),
-        border: Border.all(color: ZInk.hairline(context)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -196,7 +196,7 @@ class _GoalPanelState extends State<GoalPanel> {
               InkWell(
                 onTap: _busy ? null : () => _togglePause(sessionId, paused),
                 child: Icon(
-                  paused ? Icons.play_arrow : Icons.pause,
+                  paused ? ZSymbols.play_arrow : ZSymbols.pause,
                   size: 16,
                   color: ZInk.muted(context),
                 ),
@@ -208,7 +208,7 @@ class _GoalPanelState extends State<GoalPanel> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.track_changes,
+              Icon(ZSymbols.track_changes,
                   size: 14, color: Theme.of(context).colorScheme.primary),
               const SizedBox(width: 6),
               Expanded(
@@ -222,7 +222,9 @@ class _GoalPanelState extends State<GoalPanel> {
           // ── process list
           if (items.isNotEmpty) ...[
             const SizedBox(height: 8),
-            InkWell(
+            ZPressRow(
+              // Fold row on the panel's tile fill.
+              pressColor: ZInk.inset,
               onTap: () =>
                   setState(() => _showCompleted = !_showCompleted),
               child: Padding(
@@ -231,8 +233,8 @@ class _GoalPanelState extends State<GoalPanel> {
                   children: [
                     Icon(
                       _showCompleted
-                          ? Icons.keyboard_arrow_down
-                          : Icons.keyboard_arrow_right,
+                          ? ZSymbols.keyboard_arrow_down
+                          : ZSymbols.keyboard_arrow_right,
                       size: 14,
                       color: ZInk.ghost(context),
                     ),
@@ -277,7 +279,7 @@ class _GoalPanelState extends State<GoalPanel> {
           ],
           // ── running subagents
           if (runningAgents.isNotEmpty) ...[
-            Divider(height: 16, color: ZInk.hairline(context)),
+            Divider(height: 16, color: ZInk.divider(context)),
             Row(
               children: [
                 Text(tr(context, 'goalPanel.agents'),
@@ -293,7 +295,9 @@ class _GoalPanelState extends State<GoalPanel> {
               Padding(
                 padding:
                     const EdgeInsets.symmetric(vertical: 3, horizontal: 4),
-                child: InkWell(
+                child: ZPressRow(
+                  // Agent link row on the panel's tile fill.
+                  pressColor: ZInk.inset,
                   onTap: widget.onOpenAgent == null
                       ? null
                       : () => widget.onOpenAgent!(a),
@@ -336,7 +340,7 @@ class _GoalPanelState extends State<GoalPanel> {
   Widget _stepIcon(String status) {
     switch (status) {
       case 'completed':
-        return Icon(Icons.check_circle,
+        return Icon(ZSymbols.check_circle,
             size: 13, color: ZInk.successTone(context));
       case 'inProgress':
         return const SizedBox(
@@ -345,7 +349,7 @@ class _GoalPanelState extends State<GoalPanel> {
           child: CircularProgressIndicator(strokeWidth: 1.5),
         );
       default:
-        return Icon(Icons.radio_button_unchecked,
+        return Icon(ZSymbols.radio_button_unchecked,
             size: 13, color: ZInk.ghost(context));
     }
   }

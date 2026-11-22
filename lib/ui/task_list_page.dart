@@ -29,6 +29,7 @@ import 'task_search_page.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
 import 'widgets/device_name.dart';
+import 'widgets/pressable.dart';
 import 'widgets/sheet_scaffold.dart';
 import 'widgets/swipe_actions.dart';
 import 'widgets/task_branch_chip.dart';
@@ -629,8 +630,9 @@ class _TaskListPageState extends State<TaskListPage>
                     ? tr(context, 'tasks.banner.onlineSubtitle')
                     : deviceDisplayName(context, widget.device.label),
                 style: ZType.sub.copyWith(
-                  color:
-                      online ? ZInk.pillSuccessBg(context) : ZInk.faint(context),
+                  color: online
+                      ? ZInk.successTone(context)
+                      : ZInk.faint(context),
                 ),
               ),
             ],
@@ -641,9 +643,9 @@ class _TaskListPageState extends State<TaskListPage>
             IconButton(
               tooltip: tr(context, 'settings.theme'),
               icon: Icon(switch (widget.theme!.mode) {
-                ThemeMode.dark => Icons.palette_outlined,
-                ThemeMode.light => Icons.palette_outlined,
-                _ => Icons.palette_outlined,
+                ThemeMode.dark => ZSymbols.palette,
+                ThemeMode.light => ZSymbols.palette,
+                _ => ZSymbols.palette,
               }, size: 20),
               onPressed: widget.theme!.cycle,
             ),
@@ -685,7 +687,7 @@ class _TaskListPageState extends State<TaskListPage>
               ),
             ),
           ),
-          Container(width: 1, color: ZInk.hairline(context)),
+          Container(width: 1, color: ZInk.divider(context)),
           Expanded(
             child: SafeArea(
               left: false,
@@ -740,7 +742,7 @@ class _TaskListPageState extends State<TaskListPage>
                     tooltip: MaterialLocalizations.of(
                       context,
                     ).backButtonTooltip,
-                    icon: const Icon(Icons.arrow_back, size: 18),
+                    icon: const Icon(ZSymbols.arrow_back, size: 18),
                     color: ZInk.muted(context),
                     onPressed: () => Navigator.of(context).maybePop(),
                   ),
@@ -761,14 +763,14 @@ class _TaskListPageState extends State<TaskListPage>
             ),
             _sidebarNavItem(
               context,
-              icon: Icons.add,
+              icon: ZSymbols.add,
               label: tr(context, 'tasks.sidebar.new'),
               shortcut: 'Ctrl+N',
               onTap: () => _startNewTask(),
             ),
             _sidebarNavItem(
               context,
-              icon: Icons.search,
+              icon: ZSymbols.search,
               label: tr(context, 'tasks.search'),
               shortcut: 'Ctrl+K',
               // D6: the command-search sheet retired — the sidebar entry
@@ -777,7 +779,7 @@ class _TaskListPageState extends State<TaskListPage>
             ),
             _sidebarNavItem(
               context,
-              icon: Icons.extension_outlined,
+              icon: ZSymbols.extension,
               label: tr(context, 'tasks.sidebar.plugins'),
               shortcut: '',
               onTap: () => _openPluginMarketplaceHint(),
@@ -798,14 +800,14 @@ class _TaskListPageState extends State<TaskListPage>
                   ),
                   IconButton(
                     tooltip: tr(context, 'tasks.collapseAll'),
-                    icon: const Icon(Icons.keyboard_double_arrow_up, size: 16),
+                    icon: const Icon(ZSymbols.keyboard_double_arrow_up, size: 16),
                     color: ZInk.muted(context),
                     visualDensity: VisualDensity.compact,
                     onPressed: () => _collapseAllWorkspaces(_session),
                   ),
                   IconButton(
                     tooltip: tr(context, 'tasks.sidebar.filterSort'),
-                    icon: const Icon(Icons.filter_list, size: 16),
+                    icon: const Icon(ZSymbols.filter_list, size: 16),
                     color: ZInk.muted(context),
                     visualDensity: VisualDensity.compact,
                     onPressed: () => _showTidyPanel(context),
@@ -814,8 +816,8 @@ class _TaskListPageState extends State<TaskListPage>
                     tooltip: tr(context, 'tasks.sidebar.archive'),
                     icon: Icon(
                       _showArchived
-                          ? Icons.inventory_2_outlined
-                          : Icons.inventory_outlined,
+                          ? ZSymbols.inventory_2
+                          : ZSymbols.inventory,
                       size: 16,
                     ),
                     color: _showArchived ? ZColors.sky500 : ZInk.muted(context),
@@ -971,14 +973,14 @@ class _TaskListPageState extends State<TaskListPage>
               children: [
                 Icon(
                   expanded
-                      ? Icons.keyboard_arrow_down
-                      : Icons.keyboard_arrow_right,
+                      ? ZSymbols.keyboard_arrow_down
+                      : ZSymbols.keyboard_arrow_right,
                   size: 16,
                   color: ZInk.ghost(context),
                 ),
                 const SizedBox(width: 2),
                 Icon(
-                  Icons.folder_outlined,
+                  ZSymbols.folder,
                   size: 15,
                   color: ZInk.muted(context),
                 ),
@@ -1248,7 +1250,7 @@ class _TaskListPageState extends State<TaskListPage>
           value: 'automations',
           child: Row(
             children: [
-              const Icon(Icons.schedule_outlined, size: 18),
+              const Icon(ZSymbols.schedule, size: 18),
               const SizedBox(width: 8),
               Text(tr(context, 'tasks.menu.automations')),
             ],
@@ -1258,7 +1260,7 @@ class _TaskListPageState extends State<TaskListPage>
           value: 'offPeak',
           child: Row(
             children: [
-              const Icon(Icons.nights_stay_outlined, size: 18),
+              const Icon(ZSymbols.nights_stay, size: 18),
               const SizedBox(width: 8),
               Text(tr(context, 'tasks.menu.offPeak')),
             ],
@@ -1277,7 +1279,7 @@ class _TaskListPageState extends State<TaskListPage>
           value: 'defaults',
           child: Row(
             children: [
-              const Icon(Icons.tune, size: 18),
+              const Icon(ZSymbols.tune, size: 18),
               const SizedBox(width: 8),
               Text(tr(context, 'tasks.menu.defaults')),
             ],
@@ -1289,8 +1291,8 @@ class _TaskListPageState extends State<TaskListPage>
             children: [
               Icon(
                 _showArchived
-                    ? Icons.unarchive_outlined
-                    : Icons.archive_outlined,
+                    ? ZSymbols.unarchive
+                    : ZSymbols.archive,
               ),
               const SizedBox(width: 8),
               Text(
@@ -1308,7 +1310,7 @@ class _TaskListPageState extends State<TaskListPage>
           value: 'web',
           child: Row(
             children: [
-              const Icon(Icons.open_in_browser, size: 18),
+              const Icon(ZSymbols.open_in_browser, size: 18),
               const SizedBox(width: 8),
               Text(tr(context, 'tasks.openWeb')),
             ],
@@ -1500,21 +1502,21 @@ class _TaskListPageState extends State<TaskListPage>
         // and icon in every state (one-way collapse, like the web).
         IconButton(
           tooltip: tr(context, 'tasks.collapseAll'),
-          icon: const Icon(Icons.keyboard_double_arrow_up),
+          icon: const Icon(ZSymbols.keyboard_double_arrow_up),
           iconSize: 20,
           color: ZInk.muted(context),
           onPressed: () => _collapseAllWorkspaces(session),
         ),
         IconButton(
           tooltip: tr(context, 'tasks.tidy'),
-          icon: const Icon(Icons.filter_list),
+          icon: const Icon(ZSymbols.filter_list),
           iconSize: 20,
           color: ZInk.muted(context),
           onPressed: () => _showTidyPanel(context),
         ),
         IconButton(
           tooltip: tr(context, 'tasks.refreshAll'),
-          icon: const Icon(Icons.refresh),
+          icon: const Icon(ZSymbols.refresh),
           iconSize: 20,
           color: ZInk.muted(context),
           onPressed: () {
@@ -1530,7 +1532,7 @@ class _TaskListPageState extends State<TaskListPage>
         // none; fourth sibling of the collapse / tidy / refresh row.
         IconButton(
           tooltip: tr(context, 'tasks.search'),
-          icon: const Icon(Icons.search),
+          icon: const Icon(ZSymbols.search),
           iconSize: 20,
           color: ZInk.muted(context),
           onPressed: _openTaskSearch,
@@ -1729,51 +1731,52 @@ class _TaskListPageState extends State<TaskListPage>
           sessionOnlyIds: directory.sessionOnlyIds),
       trayRadius: ZRadius.tile,
       childRadius: ZRadius.tile,
-      child: Card(
+      // Swipe tray: only the tint changes — the tray owns the horizontal
+      // transform, so the card must not scale under it.
+      child: ZPressableCard(
         clipBehavior: Clip.hardEdge,
-        child: InkWell(
-          onTap: () => _openWorkspaceTask(session, ws, entry, title),
-          onLongPress: () => _taskActions(context, session, entry),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: ZType.bodyStrong.copyWith(
-                                fontWeight: FontWeight.w500,
-                              ),
+        scale: false,
+        onTap: () => _openWorkspaceTask(session, ws, entry, title),
+        onLongPress: () => _taskActions(context, session, entry),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: ZType.bodyStrong.copyWith(
+                              fontWeight: FontWeight.w500,
                             ),
                           ),
-                          if (branch != null) ...[
-                            const SizedBox(width: 6),
-                            TaskBranchChip(branchName: branch),
-                          ],
+                        ),
+                        if (branch != null) ...[
+                          const SizedBox(width: 6),
+                          TaskBranchChip(branchName: branch),
                         ],
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: ZType.sub.copyWith(color: ZInk.faint(context)),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: ZType.sub.copyWith(color: ZInk.faint(context)),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                PhasePill(label: phaseLabel, phase: entry.phase, solid: true),
-              ],
-            ),
+              ),
+              const SizedBox(width: 8),
+              PhasePill(label: phaseLabel, phase: entry.phase, solid: true),
+            ],
           ),
         ),
       ),
@@ -2381,7 +2384,7 @@ class _TaskListPageState extends State<TaskListPage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          InkWell(
+          ZPressRow(
             // mobile home: expand/collapse only — opening happens on task taps
             onTap: () => _toggleWorkspace(session, ws, openIfInactive: false),
             child: Padding(
@@ -2437,8 +2440,8 @@ class _TaskListPageState extends State<TaskListPage>
                   ),
                   Icon(
                     expanded
-                        ? Icons.keyboard_arrow_up
-                        : Icons.keyboard_arrow_down,
+                        ? ZSymbols.keyboard_arrow_up
+                        : ZSymbols.keyboard_arrow_down,
                     size: ZTile.iconSize,
                     color: ZInk.ghost(context),
                   ),
@@ -2449,7 +2452,7 @@ class _TaskListPageState extends State<TaskListPage>
             ),
           ),
           if (expanded && (isActive ? sessions != null : true)) ...[
-            Divider(height: 1, color: ZInk.hairline(context)),
+            Divider(height: 1, color: ZInk.divider(context)),
             if ((isActive && sessions != null && !sessions.ready) ||
                 (!isActive && entries.isEmpty &&
                     _cardRowsPending(session, dirKey)))
@@ -2620,7 +2623,7 @@ class _TaskListPageState extends State<TaskListPage>
         tooltip: newLabel,
         padding: EdgeInsets.zero,
         icon: Icon(
-          Icons.add_circle_outline,
+          ZSymbols.add_circle,
           size: 20,
           color: ZInk.muted(context),
         ),
@@ -2720,7 +2723,7 @@ class _TaskListPageState extends State<TaskListPage>
     return [
       if (!isDraft)
         SwipeAction(
-          icon: archived ? Icons.unarchive_outlined : Icons.archive_outlined,
+          icon: archived ? ZSymbols.unarchive : ZSymbols.archive,
           label: tr(
             context,
             archived ? 'tasks.action.unarchive' : 'tasks.action.archive',
@@ -2734,8 +2737,8 @@ class _TaskListPageState extends State<TaskListPage>
       if (!isDraft)
         SwipeAction(
           icon: unread
-              ? Icons.mark_email_read_outlined
-              : Icons.mark_email_unread_outlined,
+              ? ZSymbols.mark_email_read
+              : ZSymbols.mark_email_unread,
           label: tr(
             context,
             unread ? 'tasks.action.markRead' : 'tasks.action.markUnread',
@@ -2747,7 +2750,7 @@ class _TaskListPageState extends State<TaskListPage>
           }),
         ),
       SwipeAction(
-        icon: Icons.delete_outline,
+        icon: ZSymbols.delete,
         label: tr(context, 'tasks.action.delete'),
         fgColor: ZInk.dangerTone(context),
         onTap: () => _deleteTaskDialog(session, entry),
@@ -2991,7 +2994,7 @@ class _TaskListPageState extends State<TaskListPage>
               // renders only when the row actually carries one.
               if (entry.lastErrorTraceId case final traceId?)
                 ListTile(
-                  leading: const Icon(Icons.tag_outlined),
+                  leading: const Icon(ZSymbols.tag),
                   title: Text(tr(sheetCtx, 'tasks.action.copyTraceId')),
                   onTap: () {
                     Navigator.of(sheetCtx).pop();
@@ -3005,7 +3008,7 @@ class _TaskListPageState extends State<TaskListPage>
                   },
                 ),
               ListTile(
-                leading: const Icon(Icons.stop_circle_outlined),
+                leading: const Icon(ZSymbols.stop_circle),
                 title: Text(tr(sheetCtx, 'tasks.stop')),
                 enabled: running,
                 onTap: () {
@@ -3014,7 +3017,7 @@ class _TaskListPageState extends State<TaskListPage>
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.pause_circle_outline),
+                leading: const Icon(ZSymbols.pause_circle),
                 title: Text(tr(sheetCtx, 'tasks.pause')),
                 enabled: running,
                 onTap: () {
@@ -3023,7 +3026,7 @@ class _TaskListPageState extends State<TaskListPage>
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.play_circle_outline),
+                leading: const Icon(ZSymbols.play_circle),
                 title: Text(tr(sheetCtx, 'tasks.resume')),
                 enabled: paused,
                 onTap: () {
@@ -3033,7 +3036,7 @@ class _TaskListPageState extends State<TaskListPage>
               ),
               ListTile(
                 leading: Icon(
-                  pinned ? Icons.push_pin_outlined : Icons.push_pin_outlined,
+                  pinned ? ZSymbols.push_pin : ZSymbols.push_pin,
                 ),
                 title: Text(
                   tr(
@@ -3051,7 +3054,7 @@ class _TaskListPageState extends State<TaskListPage>
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.drive_file_rename_outline),
+                leading: const Icon(ZSymbols.drive_file_rename),
                 title: Text(tr(sheetCtx, 'tasks.action.rename')),
                 enabled: !isDraft,
                 onTap: () {
@@ -3061,8 +3064,8 @@ class _TaskListPageState extends State<TaskListPage>
               ),
               ListTile(
                 leading: archived
-                    ? const Icon(Icons.unarchive_outlined)
-                    : const Icon(Icons.archive_outlined),
+                    ? const Icon(ZSymbols.unarchive)
+                    : const Icon(ZSymbols.archive),
                 title: Text(
                   tr(
                     sheetCtx,
@@ -3083,8 +3086,8 @@ class _TaskListPageState extends State<TaskListPage>
               ListTile(
                 leading: Icon(
                   unread
-                      ? Icons.mark_email_read_outlined
-                      : Icons.mark_email_unread_outlined,
+                      ? ZSymbols.mark_email_read
+                      : ZSymbols.mark_email_unread,
                 ),
                 title: Text(
                   tr(
@@ -3105,7 +3108,7 @@ class _TaskListPageState extends State<TaskListPage>
               ),
               if (copyCount > 1)
                 ListTile(
-                  leading: const Icon(Icons.home_work_outlined),
+                  leading: const Icon(ZSymbols.home_work),
                   title: Text(tr(sheetCtx, 'tasks.action.correctHome')),
                   onTap: () {
                     Navigator.of(sheetCtx).pop();
@@ -3114,7 +3117,7 @@ class _TaskListPageState extends State<TaskListPage>
                 ),
               ListTile(
                 leading: Icon(
-                  Icons.delete_outline,
+                  ZSymbols.delete,
                   color: ZInk.dangerTone(sheetCtx),
                 ),
                 title: Text(
@@ -3755,7 +3758,7 @@ class _TaskListPageState extends State<TaskListPage>
       child: Center(
         child: Column(
           children: [
-            Icon(Icons.cloud_off, size: 44, color: ZInk.ghost(context)),
+            Icon(ZSymbols.cloud_off, size: 44, color: ZInk.ghost(context)),
             const SizedBox(height: 16),
             Text(
               tr(context, 'tasks.fallback.title'),
@@ -3955,12 +3958,12 @@ class _ConnectionBanner extends StatelessWidget {
     if (s == null) {
       title = tr(context, 'status.offline');
       body = tr(context, 'tasks.banner.nativeOff');
-      icon = Icons.cloud_off;
+      icon = ZSymbols.cloud_off;
       color = ZColors.neutral400;
     } else if (s.kicked) {
       title = tr(context, 'status.kicked');
       body = tr(context, 'tasks.banner.kicked');
-      icon = Icons.phonelink_erase_outlined;
+      icon = ZSymbols.phonelink_erase;
       color = ZInk.dangerTone(context);
     } else if (s.connectionStage != null) {
       // B-03/V4: the stage wins over the coarse status — the production shapes
@@ -3971,12 +3974,12 @@ class _ConnectionBanner extends StatelessWidget {
       final stage = s.connectionStage;
       title = tr(context, 'status.stage.$stage');
       body = tr(context, 'status.stage.$stage.body');
-      icon = Icons.sync;
+      icon = ZSymbols.sync;
       color = ZColors.sky400;
     } else if (s.status == DeviceStatus.connecting) {
       title = tr(context, 'status.connecting');
       body = tr(context, 'tasks.banner.connecting');
-      icon = Icons.sync;
+      icon = ZSymbols.sync;
       color = ZColors.sky400;
     } else {
       // Provider-not-ready is a device-level dead end (the desktop cannot
@@ -3993,7 +3996,7 @@ class _ConnectionBanner extends StatelessWidget {
       body = provider
           ? tr(context, 'tasks.banner.providerNotReadyBody')
           : _failureBody(context, s);
-      icon = Icons.cloud_off;
+      icon = ZSymbols.cloud_off;
       color = ZInk.dangerTone(context);
     }
     return Card(
@@ -4617,7 +4620,7 @@ class _TaskRowViewState extends State<_TaskRowView> {
           ? Colors.white.withValues(alpha: 0.1)
           : Colors.transparent,
       borderRadius: BorderRadius.circular(ZRadius.field),
-      child: InkWell(
+      child: ZPressRow(
         borderRadius: BorderRadius.circular(ZRadius.field),
         onTap: () => widget.onTap(),
         onLongPress: () => widget.onLongPress(),

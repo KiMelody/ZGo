@@ -7,6 +7,7 @@ import '../protocol/provider_settings.dart';
 import '../state/device_session.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
+import 'widgets/pressable.dart';
 
 /// Display name of a provider row: the desktop names both 智谱 families'
 /// start-plan entries bare "Start Plan", so `account:bigmodel-*` rows carry
@@ -156,8 +157,8 @@ class _ProviderSettingsPageState extends State<ProviderSettingsPage> {
       appBar: AppBar(
         title: Text(tr(context, 'providers.title')),
         actions: [
-          IconButton(icon: const Icon(Icons.add), tooltip: tr(context, 'providers.addProvider'), onPressed: _openAdd),
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+          IconButton(icon: const Icon(ZSymbols.add), tooltip: tr(context, 'providers.addProvider'), onPressed: _openAdd),
+          IconButton(icon: const Icon(ZSymbols.refresh), onPressed: _load),
         ],
       ),
       body: _loading
@@ -169,7 +170,7 @@ class _ProviderSettingsPageState extends State<ProviderSettingsPage> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.cloud_off,
+                        Icon(ZSymbols.cloud_off,
                             size: 44, color: ZInk.ghost(context)),
                         const SizedBox(height: 16),
                         Text(
@@ -208,7 +209,7 @@ class _ProviderSettingsPageState extends State<ProviderSettingsPage> {
                                       Divider(
                                           height: 1,
                                           indent: ZListRow.padding.horizontal,
-                                          color: ZInk.hairline(context)),
+                                          color: ZInk.divider(context)),
                                     _providerRow(context, p),
                                   ],
                                 ],
@@ -271,7 +272,7 @@ class _ProviderSettingsPageState extends State<ProviderSettingsPage> {
           Divider(
               height: 1,
               indent: ZListRow.padding.horizontal,
-              color: ZInk.hairline(context)),
+              color: ZInk.divider(context)),
         Row(
           children: [
             ReorderableDragStartListener(
@@ -279,7 +280,7 @@ class _ProviderSettingsPageState extends State<ProviderSettingsPage> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                     horizontal: 4, vertical: ZListRow.gap),
-                child: Icon(Icons.drag_indicator,
+                child: Icon(ZSymbols.drag_indicator,
                     size: 18,
                     color: ZInk.ghost(context),
                     semanticLabel:
@@ -296,7 +297,7 @@ class _ProviderSettingsPageState extends State<ProviderSettingsPage> {
   Widget _providerRow(BuildContext context, ProviderEntry p) {
     final usable = p.executable;
     final ink = usable ? ZInk.solid(context) : ZInk.faint(context);
-    return InkWell(
+    return ZPressRow(
       onTap: () => _openDetail(p),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: ZListRow.twoLineHeight),
@@ -325,7 +326,7 @@ class _ProviderSettingsPageState extends State<ProviderSettingsPage> {
               if (p.isAccount && !p.entitled)
                 Text(tr(context, 'providers.notEntitled'),
                     style: ZType.caption.copyWith(color: ZInk.muted(context))),
-              Icon(Icons.chevron_right, size: 18, color: ZInk.ghost(context)),
+              Icon(ZSymbols.chevron_right, size: 18, color: ZInk.ghost(context)),
             ],
           ),
         ),
@@ -478,28 +479,25 @@ class _AddProviderPageState extends State<_AddProviderPage> {
                         ],
                         _label(context, 'providers.sectionOther'),
                         _templateCard(others),
-                        Card(
-                          clipBehavior: Clip.antiAlias,
-                          child: InkWell(
-                            onTap: _createCustom,
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(
-                                  minHeight: ZListRow.singleLineHeight),
-                              child: Padding(
-                                padding: ZListRow.padding,
-                                child: Row(
-                                  children: [
-                                    Icon(Icons.add,
-                                        size: 18, color: ZColors.sky500),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                          tr(context, 'providers.addCustom'),
-                                          style: ZType.body.copyWith(
-                                              color: ZColors.sky500)),
-                                    ),
-                                  ],
-                                ),
+                        ZPressableCard(
+                          onTap: _createCustom,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(
+                                minHeight: ZListRow.singleLineHeight),
+                            child: Padding(
+                              padding: ZListRow.padding,
+                              child: Row(
+                                children: [
+                                  Icon(ZSymbols.add,
+                                      size: 18, color: ZColors.sky500),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                        tr(context, 'providers.addCustom'),
+                                        style: ZType.body.copyWith(
+                                            color: ZColors.sky500)),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -529,8 +527,8 @@ class _AddProviderPageState extends State<_AddProviderPage> {
               Divider(
                   height: 1,
                   indent: ZListRow.padding.horizontal,
-                  color: ZInk.hairline(context)),
-            InkWell(
+                  color: ZInk.divider(context)),
+            ZPressRow(
               onTap: () => _createFromTemplate(t),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(
@@ -551,7 +549,7 @@ class _AddProviderPageState extends State<_AddProviderPage> {
                             child: CircularProgressIndicator(
                                 strokeWidth: 2))
                       else
-                        Icon(Icons.chevron_right,
+                        Icon(ZSymbols.chevron_right,
                             size: 18, color: ZInk.ghost(context)),
                     ],
                   ),
@@ -1132,8 +1130,8 @@ class _ProviderDetailPageState extends State<_ProviderDetailPage> {
                 labelText: tr(context, 'providers.apiKeyField'),
                 suffixIcon: IconButton(
                   icon: Icon(_obscureApiKey
-                      ? Icons.visibility_off_outlined
-                      : Icons.visibility_outlined),
+                      ? ZSymbols.visibility_off
+                      : ZSymbols.visibility),
                   onPressed: () =>
                       setState(() => _obscureApiKey = !_obscureApiKey),
                 ),
@@ -1263,7 +1261,7 @@ class _ProviderDetailPageState extends State<_ProviderDetailPage> {
             child: Padding(
               padding: const EdgeInsets.symmetric(
                   horizontal: 4, vertical: ZListRow.gap),
-              child: Icon(Icons.drag_indicator,
+              child: Icon(ZSymbols.drag_indicator,
                   size: 18, color: ZInk.ghost(context)),
             ),
           ),
@@ -1312,7 +1310,7 @@ class _ProviderDetailPageState extends State<_ProviderDetailPage> {
             ),
           ),
           IconButton(
-            icon: Icon(Icons.network_check,
+            icon: Icon(ZSymbols.network_check,
                 size: 18,
                 color: providerEnabled
                     ? ZInk.muted(context)
@@ -1325,14 +1323,14 @@ class _ProviderDetailPageState extends State<_ProviderDetailPage> {
           ),
           if (editable)
             IconButton(
-              icon: Icon(Icons.edit_outlined,
+              icon: Icon(ZSymbols.edit,
                   size: 18, color: ZInk.muted(context)),
               tooltip: tr(context, 'providers.editModel'),
               onPressed: () => _showModelDialog(model),
             ),
           if (editable)
             IconButton(
-              icon: Icon(Icons.delete_outline,
+              icon: Icon(ZSymbols.delete,
                   size: 18, color: ZInk.dangerTone(context)),
               tooltip: tr(context, 'providers.deleteModel'),
               onPressed: () => _deleteModel(model),
@@ -1378,8 +1376,8 @@ class _ApiFormatField extends StatelessWidget {
                   dense: true,
                   leading: Icon(
                     value == id
-                        ? Icons.radio_button_checked
-                        : Icons.radio_button_off,
+                        ? ZSymbols.radio_button_checked
+                        : ZSymbols.radio_button_unchecked,
                     size: 18,
                     color: value == id
                         ? ZColors.sky500
@@ -1413,7 +1411,7 @@ class _ApiFormatField extends StatelessWidget {
         decoration: InputDecoration(
           labelText: tr(context, 'providers.apiFormat'),
           suffixIcon:
-              const Icon(Icons.arrow_drop_down, size: 20),
+              const Icon(ZSymbols.arrow_drop_down, size: 20),
         ),
         child: Text(
           label ?? value,
@@ -1557,8 +1555,8 @@ class _ModelDialogState extends State<_ModelDialog> {
                   dense: true,
                   leading: Icon(
                     _id.text.trim() == id
-                        ? Icons.radio_button_checked
-                        : Icons.radio_button_off,
+                        ? ZSymbols.radio_button_checked
+                        : ZSymbols.radio_button_unchecked,
                     size: 18,
                     color: _id.text.trim() == id
                         ? ZColors.sky500
@@ -1714,7 +1712,7 @@ class _ModelDialogState extends State<_ModelDialog> {
                       AnimatedRotation(
                         turns: _advOpen ? 0.25 : 0,
                         duration: const Duration(milliseconds: 200),
-                        child: Icon(Icons.chevron_right,
+                        child: Icon(ZSymbols.chevron_right,
                             size: 16, color: ZInk.faint(context)),
                       ),
                     ],
@@ -1812,7 +1810,6 @@ class _ModelDialogState extends State<_ModelDialog> {
                     color: ZInk.tile(context),
                     borderRadius:
                         BorderRadius.circular(ZRadius.field),
-                    border: Border.all(color: ZInk.hairline(context)),
                   ),
                   child: Text(level,
                       style: ZType.body
@@ -1959,7 +1956,7 @@ class _FetchModelsSheetState extends State<_FetchModelsSheet> {
                         style: ZType.heading),
                   ),
                   IconButton(
-                      onPressed: _fetch, icon: const Icon(Icons.refresh)),
+                      onPressed: _fetch, icon: const Icon(ZSymbols.refresh)),
                 ],
               ),
             ),

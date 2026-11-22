@@ -93,7 +93,7 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
                   child: CircularProgressIndicator(strokeWidth: 2)),
             )
           else
-            IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+            IconButton(icon: const Icon(ZSymbols.refresh), onPressed: _load),
         ],
       ),
       body: _loading

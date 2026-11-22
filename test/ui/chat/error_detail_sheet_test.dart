@@ -133,7 +133,7 @@ void main() {
       ]) {
         await tester.pumpWidget(wrap(turnGroup(lastError: error)));
         await tester.pump();
-        expect(find.byIcon(Icons.error_outline), findsOneWidget,
+        expect(find.byIcon(ZSymbols.error), findsOneWidget,
             reason: 'only the pill glyph: error=$error');
       }
     });
@@ -166,10 +166,10 @@ void main() {
       expect(size.width, greaterThanOrEqualTo(zTouchWidth));
       expect(size.height, greaterThanOrEqualTo(zTouchHeight));
       // Only the box grows — the line's glyph stays 12 (the phase pill draws
-      // the same Icons.error_outline at 10, so scope the lookup to the
+      // the same ZSymbols.error at 10, so scope the lookup to the
       // preview's own InkWell).
       final icon = tester.widget<Icon>(
-        find.descendant(of: ink, matching: find.byIcon(Icons.error_outline)),
+        find.descendant(of: ink, matching: find.byIcon(ZSymbols.error)),
       );
       expect(icon.size, 12);
     });

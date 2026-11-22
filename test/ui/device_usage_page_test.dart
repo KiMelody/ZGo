@@ -966,7 +966,7 @@ void main() {
     await tester.pumpWidget(wrap(DeviceUsagePage(session: session)));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.refresh));
+    await tester.tap(find.byIcon(ZSymbols.refresh));
     await tester.pumpAndSettle();
 
     expect(snapshotIds, [

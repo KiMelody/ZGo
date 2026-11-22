@@ -18,16 +18,17 @@ import 'package:zgo/ui/usage/usage_trend_chart.dart';
 ///
 /// 三档宽度 [kOverflowSmokeWidths]（逻辑 dp）逐档渲染已登记页面的公开组件：
 /// 窄档（320/360）断言零 RenderFlex 溢出 —— 溢出走 FlutterError，显式
-/// `takeException()` 兜底让静默通过不可能；384 档再用同一 fixture 断言核心
-/// 内容完整渲染（无 ellipsis 激活），守住「双向」：防窄屏爆版的修复不能把
-/// 宽屏也截了。
+/// `takeException()` 兜底让静默通过不可能；另有一档 412dp 的组件上下文用
+/// 同一 fixture 断言核心内容完整渲染（无 ellipsis 激活），守住「双向」：
+/// 防窄屏爆版的修复不能把宽屏也截了。384 档仍留在零溢出矩阵里；11-21 字阶
+/// 上探后它已容纳不下配额行的完整文案，完整渲染门随之移到 412。
 ///
 /// 维护约定：**新页面 / 新组件手动登记进 [kOverflowSmokeWidths] 与
 /// [_usageSurfaces]** —— 不做自动发现、不做 golden。fixture 一律用真实量级
 /// 长文案（窄屏溢出只发生在长文案上，短文案测不出来），构造方式参考各组件
 /// test/ui/usage/*_test.dart。
 ///
-/// 字体：默认测试字体每个字符都是 1em 方块，宽度约是真机的两倍 —— 384 档
+/// 字体：默认测试字体每个字符都是 1em 方块，宽度约是真机的两倍 —— 412 档
 /// 「不截断」断言只有在仓库内 NotoSansSC 的真实字形度量下才成立（顺带避免
 /// 用方块字测出真机不存在的溢出），故本文件 [setUpAll] 显式加载它。
 void main() {
@@ -46,30 +47,32 @@ void main() {
     });
   }
 
-  // ------------------------------------------- 384dp 完整渲染（修剪过头闸）
+  // ------------------------------------------- 宽档完整渲染（修剪过头闸）
 
   testWidgets(
-      '384dp: the real-magnitude quota row renders whole — title, clock and '
+      '412dp: the real-magnitude quota row renders whole — title, clock and '
       'right caption all untruncated', (tester) async {
     // Natural reference: the same row at a width where both 50% flex caps
     // exceed every run, so each Text renders at its unconstrained width.
     //
-    // Component-context width (bare Card, margin 8 → 344dp inner). On the
-    // real page insets (384 screen → 320 inner) the half-width flex cap
-    // trims one title glyph even though the row would fit — the sanctioned
-    // first sacrifice (user decision A, task 10-16 check P1-1): accepted,
-    // a measured two-pass allocation was ruled out as over-engineering.
+    // Component-context width (bare Card, margin 8 → 372dp inner, 186dp per
+    // flex cap). The 11-21 sub 12→13 lift makes the reported copy need about
+    // 355dp, so the old 384dp component context (344dp inner) can no longer
+    // render it whole. 384dp stays in the zero-overflow matrix; the whole-
+    // render gate moves to 412dp. This is a component-context gate only —
+    // the real page at 384dp has trimmed the title by one glyph since 10-16
+    // (user decision A, task 10-16 check P1-1).
     await pumpAt(tester, 800, _quotaRow());
     final natural = _quotaRowWidths(tester);
 
-    await pumpAt(tester, 384, _quotaRow());
+    await pumpAt(tester, 412, _quotaRow());
     expect(tester.takeException(), isNull);
     final rendered = _quotaRowWidths(tester);
     for (var i = 0; i < kQuotaRowCopy.length; i++) {
       expect(
         rendered[i],
         closeTo(natural[i], 0.01),
-        reason: '「${kQuotaRowCopy[i]}」@384dp 被截断：'
+        reason: '「${kQuotaRowCopy[i]}」@412dp 被截断：'
             '渲染 ${rendered[i]} < 自然 ${natural[i]}',
       );
     }
@@ -89,18 +92,19 @@ void main() {
     // …the clock caption never truncates, and the right value may only
     // lose tail glyph(s), never the whole run — the quantified sacrifice
     // order (check P1-1 decision A). The tolerance covers the 10-24 font
-    // bump (right caption now renders at ZType.sub) plus the 10-25
-    // remaining copy growing two glyphs (「100.0%」 vs the old used
-    // 「0.0%」): measured 28.2dp of tail truncation, still far from the
-    // full caption.
+    // bump (right caption now renders at ZType.sub), the 10-25 remaining
+    // copy growing two glyphs (「100.0%」 vs the old used 「0.0%」), and the
+    // 11-21 sub 12→13 lift: measured 41.7dp of tail truncation (natural
+    // 181.7, rendered 140), still far from the full caption.
     expect(rendered[1], closeTo(natural[1], 0.01));
-    expect(natural[2] - rendered[2], lessThan(32));
+    expect(natural[2] - rendered[2], lessThan(48));
   });
 }
 
 /// Width tiers every registered surface must survive (logical dp, physical
 /// size + dpr 1 recipe). 320 = smallest phone, 360 = PMA110 (the device that
-/// reported the overflow), 384 = xuanyuan (the width the fix must not trim).
+/// reported the overflow), 384 = xuanyuan (zero-overflow tier; the independent
+/// whole-render gate lives at the 412dp component context).
 const List<double> kOverflowSmokeWidths = [320, 360, 384];
 
 /// Loads the bundled app family (regular/medium/semi-bold) so fixture widths

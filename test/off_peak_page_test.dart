@@ -275,11 +275,11 @@ void main() {
     expect(find.text('#3 已暂停'), findsOneWidget); // official paused badge
     expect(find.text('排队第 3 位'), findsNothing);
     // Official idle-task pill: pause icon in violet-600 on violet-50.
-    final pause = tester.widget<Icon>(find.byIcon(Icons.pause));
+    final pause = tester.widget<Icon>(find.byIcon(ZSymbols.pause));
     expect(pause.color, ZColors.violet600);
     expect(pause.size, 16);
     final pill = tester.widget<Container>(find
-        .ancestor(of: find.byIcon(Icons.pause), matching: find.byType(Container))
+        .ancestor(of: find.byIcon(ZSymbols.pause), matching: find.byType(Container))
         .first);
     expect((pill.decoration! as BoxDecoration).color, ZColors.violet50);
     expect((pill.decoration! as BoxDecoration).borderRadius,
@@ -305,11 +305,11 @@ void main() {
 
     expect(find.text('排队第 2 位'), findsOneWidget); // 排队位置徽标
     final moon =
-        tester.widget<Icon>(find.byIcon(Icons.dark_mode_outlined));
+        tester.widget<Icon>(find.byIcon(ZSymbols.dark_mode));
     expect(moon.color, ZColors.violet600);
     final pill = tester.widget<Container>(find
         .ancestor(
-            of: find.byIcon(Icons.dark_mode_outlined),
+            of: find.byIcon(ZSymbols.dark_mode),
             matching: find.byType(Container))
         .first);
     final deco = pill.decoration! as BoxDecoration;
@@ -427,7 +427,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('订阅用户新功能体验'), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.close));
+    await tester.tap(find.byIcon(ZSymbols.close));
     await tester.pumpAndSettle();
     expect(find.textContaining('订阅用户新功能体验'), findsNothing);
   });

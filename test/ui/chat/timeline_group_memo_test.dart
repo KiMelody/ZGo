@@ -221,7 +221,7 @@ void main() {
       onEditSend: onEditSend,
     );
     expect(debugTurnGroupBuilds, 1);
-    expect(find.byIcon(Icons.edit_outlined), findsOneWidget,
+    expect(find.byIcon(ZSymbols.edit), findsOneWidget,
         reason: 'sawRowActions=false keeps the pre-existing edit affordance');
 
     // The desktop establishes its row-action surface: a row OUTSIDE this
@@ -258,7 +258,7 @@ void main() {
     );
     expect(debugTurnGroupBuilds, 2,
         reason: 'sawRowActions is part of the memo fingerprint');
-    expect(find.byIcon(Icons.edit_outlined), findsNothing,
+    expect(find.byIcon(ZSymbols.edit), findsNothing,
         reason: 'the rebuilt subtree re-renders tightened; a cache hit would '
             'leave the stale affordance on screen');
   });
@@ -500,7 +500,7 @@ void main() {
     // The inline nested Agent tile header (innermost ExpansionTile).
     Finder nestedArrow() => find.descendant(
           of: find.byType(ExpansionTile).last,
-          matching: find.byIcon(Icons.chevron_right),
+          matching: find.byIcon(ZSymbols.chevron_right),
         );
     expect(nestedArrow(), findsNothing,
         reason: 'no subagent row yet → no childSessionId → no arrow');

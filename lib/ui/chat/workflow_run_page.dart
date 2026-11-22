@@ -145,11 +145,10 @@ class WorkflowRunPage extends StatelessWidget {
       decoration: BoxDecoration(
         color: tone.withValues(alpha: 0.10),
         borderRadius: BorderRadius.circular(ZRadius.field),
-        border: Border.all(color: ZInk.hairline(context)),
       ),
       child: Row(
         children: [
-          Icon(Icons.history, size: ZTile.iconSize, color: tone),
+          Icon(ZSymbols.history, size: ZTile.iconSize, color: tone),
           const SizedBox(width: 6),
           Expanded(
             child: Text(
@@ -406,7 +405,6 @@ class WorkflowRunPage extends StatelessWidget {
       decoration: BoxDecoration(
         color: ZInk.tile(context),
         borderRadius: BorderRadius.circular(ZRadius.field),
-        border: Border.all(color: ZInk.hairline(context)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

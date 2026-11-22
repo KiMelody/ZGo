@@ -6,9 +6,10 @@ import 'theme.dart';
 /// translucent background in the phase color + small icon + label.
 /// Running phases get a spinner instead of a static icon.
 ///
-/// [solid] matches the mobile list pills: an opaque surface
-/// ([ZInk.pillSuccessBg] / [ZInk.pillRunningBg], theme-branched) with
-/// contrasting text.
+/// [solid] matches the mobile list pills: an opaque container paired with a
+/// contrasting foreground (2026-11-21: deep green / bright mint for done,
+/// the running container pair for running, [ZInk.inset] + [ZInk.soft] for
+/// idle and unknown phases; error keeps the danger 15% wash).
 class PhasePill extends StatelessWidget {
   final String label;
   final String phase;
@@ -23,30 +24,35 @@ class PhasePill extends StatelessWidget {
     final running = phase == 'running' || phase == 'prewarming';
     // Foreground tones go through the ZInk slots so 11px labels stay
     // readable in light mode (the dark-mode-bright constants are washed
-    // out on light surfaces). The solid pill pairs below
-    // (pillSuccessBg/Fg, pillRunningBg/Fg) are untouched.
+    // out on light surfaces). The solid pill pairs are split from these
+    // tones (success container / running container / inset idle).
     final (color, icon) = switch (phase) {
-      'running' || 'prewarming' => (ZColors.sky400, Icons.autorenew),
-      'completedSuccess' => (ZInk.successTone(context), Icons.check),
-      'error' || 'failed' => (ZInk.dangerTone(context), Icons.error_outline),
+      'running' || 'prewarming' => (ZColors.sky400, ZSymbols.autorenew),
+      'completedSuccess' => (ZInk.successTone(context), ZSymbols.check),
+      'error' || 'failed' => (ZInk.dangerTone(context), ZSymbols.error),
       'completedInterrupted' => (
           ZColors.neutral400,
-          Icons.remove_circle_outline
+          ZSymbols.remove_circle
         ),
-      _ => (ZColors.neutral400, Icons.circle_outlined),
+      _ => (ZColors.neutral400, ZSymbols.circle),
     };
     if (solid) {
       final done = phase == 'completedSuccess';
+      final failed = phase == 'error' || phase == 'failed';
       final bg = done
-          ? ZInk.pillSuccessBg(context)
+          ? ZInk.pillSuccessContainerBg(context)
           : running
               ? ZInk.pillRunningBg(context)
-              : color.withValues(alpha: 0.15);
+              : failed
+                  ? color.withValues(alpha: 0.15)
+                  : ZInk.inset(context);
       final fg = done
           ? ZInk.pillSuccessFg(context)
           : running
               ? ZInk.pillRunningFg(context)
-              : color;
+              : failed
+                  ? color
+                  : ZInk.soft(context);
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
         decoration: BoxDecoration(

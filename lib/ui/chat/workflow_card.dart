@@ -27,6 +27,7 @@ import '../../protocol/conversation_state.dart';
 import '../../protocol/workflow_run_display.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
+import '../widgets/pressable.dart';
 
 /// Drill-in to the read-only workflow run page (design 11-03 §6). The page
 /// owns the route; the card holds only this callback. Read-only surfaces
@@ -959,7 +960,6 @@ class _WorkflowToolCardState extends State<WorkflowToolCard> {
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(ZRadius.tile),
-          side: BorderSide(color: ZInk.hairline(context)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1038,7 +1038,7 @@ class _WorkflowToolCardState extends State<WorkflowToolCard> {
                 padding: const EdgeInsets.only(left: 4),
                 child: IconButton(
                   icon: Icon(
-                    Icons.chevron_right,
+                    ZSymbols.chevron_right,
                     size: 18,
                     color: ZInk.faint(context),
                   ),
@@ -1058,9 +1058,14 @@ class _WorkflowToolCardState extends State<WorkflowToolCard> {
       ),
     );
     if (!expandable) return content;
-    return InkWell(
-      onTap: () => setState(() => _expanded = !_expanded),
-      child: content,
+    // InkWell stays inside the highlight: the Theme suppression only reaches
+    // descendants, so an outer InkWell would still fire the global sparkle.
+    return ZPressHighlight(
+      pressColor: ZInk.inset,
+      child: InkWell(
+        onTap: () => setState(() => _expanded = !_expanded),
+        child: content,
+      ),
     );
   }
 
@@ -1298,7 +1303,9 @@ class _WorkflowToolCardState extends State<WorkflowToolCard> {
     );
     final open = widget.openWorkflowRun;
     if (open == null) return content;
-    return InkWell(
+    return ZPressRow(
+      // Run rows sit on the workflow card's tile fill.
+      pressColor: ZInk.inset,
       onTap: () {
         final run = widget.state.workflowRuns.byRunId(item.runId);
         if (run == null) {
@@ -1442,11 +1449,11 @@ class _WorkflowToolCardState extends State<WorkflowToolCard> {
 
   IconData _statusIcon(String status) {
     return switch (status) {
-      'completed' => Icons.check_circle_outline,
-      'errored' => Icons.error_outline,
-      'stopped' || 'superseded' => Icons.cancel_outlined,
-      'running' => Icons.sync,
-      _ => Icons.radio_button_unchecked,
+      'completed' => ZSymbols.check_circle,
+      'errored' => ZSymbols.error,
+      'stopped' || 'superseded' => ZSymbols.cancel,
+      'running' => ZSymbols.sync,
+      _ => ZSymbols.radio_button_unchecked,
     };
   }
 }

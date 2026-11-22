@@ -433,7 +433,7 @@ class _SubagentDetailPageState extends State<SubagentDetailPage> {
             builder: (context, _) => _childRunning()
                 ? IconButton(
                     tooltip: tr(context, 'chat.agents.stop'),
-                    icon: Icon(Icons.stop_circle_outlined,
+                    icon: Icon(ZSymbols.stop_circle,
                         color: ZInk.dangerTone(context)),
                     onPressed: _confirmStop,
                   )
@@ -546,7 +546,7 @@ class _SubagentDetailPageState extends State<SubagentDetailPage> {
                                         child: CircularProgressIndicator(
                                             strokeWidth: 1.5),
                                       )
-                                    : const Icon(Icons.expand_less, size: 16),
+                                    : const Icon(ZSymbols.expand_less, size: 16),
                                 label: Text(tr(context, 'chat.loadOlder')),
                               ),
                             );

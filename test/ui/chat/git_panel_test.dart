@@ -266,10 +266,11 @@ void main() {
         matching: find.byType(Container),
       ).first);
       final decor = container.decoration! as BoxDecoration;
-      // Card tokens (user-directed 10-14): tile radius with the hairline
-      // border kept, head-row height floor and horizontal inset.
+      // Card tokens: tile radius, head-row height floor and horizontal
+      // inset. The 10-14 hairline border is gone — the 2026-11-21
+      // no-stroke ruling covers this cap.
       expect(decor.borderRadius, BorderRadius.circular(ZRadius.tile));
-      expect(decor.border, isNotNull);
+      expect(decor.border, isNull);
       expect(container.constraints!.minHeight, ZTile.headHeight);
       expect(container.padding, ZTile.head);
       // Splash follows the new radius.
@@ -287,7 +288,7 @@ void main() {
       // caption / 13 chip), plus the sibling-card bottom rhythm.
       expect(tester.widget<Text>(find.text('更改')).style!.fontSize,
           ZType.sub.fontSize);
-      expect(tester.widget<Icon>(find.byIcon(Icons.edit_note_outlined)).size,
+      expect(tester.widget<Icon>(find.byIcon(ZSymbols.edit_note)).size,
           ZTile.iconSize);
       expect(
         tester.widget<Padding>(find.byWidgetPredicate((w) =>
@@ -639,11 +640,11 @@ void main() {
       ].where((p) => ChatPreview.dispatchable('/repo/$p')).toList();
       expect(openable, ['lib/a.dart', 'Makefile', '.gitignore']);
       expect(
-        find.byIcon(Icons.visibility_outlined),
+        find.byIcon(ZSymbols.visibility),
         findsNWidgets(openable.length),
       );
 
-      await tester.tap(find.byIcon(Icons.visibility_outlined).first);
+      await tester.tap(find.byIcon(ZSymbols.visibility).first);
       await _flush(tester);
 
       // Row order: the unstaged section renders the changed set as given,
@@ -670,7 +671,7 @@ void main() {
       await tester.pumpWidget(_wrap(GitReviewPanel(controller: c)));
       await _flush(tester);
 
-      expect(find.byIcon(Icons.visibility_outlined), findsNothing);
+      expect(find.byIcon(ZSymbols.visibility), findsNothing);
 
       await tester.tap(find.text('lib/a.dart'));
       await _flush(tester);
@@ -700,7 +701,7 @@ void main() {
       expect(find.byType(FilePreviewPage), findsNothing);
 
       // Back out of the diff, then stage through the button beside the icon.
-      await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.tap(find.byIcon(ZSymbols.arrow_back));
       await _flush(tester);
       await tester.tap(find.widgetWithText(TextButton, '暂存').first);
       await _flush(tester);
@@ -716,7 +717,7 @@ void main() {
       await tester.pumpWidget(_wrap(GitStatusGroup(controller: _controller(fake))));
       await _flush(tester);
 
-      await tester.tap(find.byIcon(Icons.alt_route_outlined));
+      await tester.tap(find.byIcon(ZSymbols.alt_route));
       await _flush(tester);
       expect(find.text('dev'), findsOneWidget);
       await tester.tap(find.text('dev'));
@@ -735,7 +736,7 @@ void main() {
       await tester.pumpWidget(_wrap(GitStatusGroup(controller: _controller(fake))));
       await _flush(tester);
 
-      await tester.tap(find.byIcon(Icons.alt_route_outlined));
+      await tester.tap(find.byIcon(ZSymbols.alt_route));
       await _flush(tester);
       await tester.tap(find.text('dev'));
       await _flush(tester);
@@ -750,7 +751,7 @@ void main() {
       await tester.pumpWidget(_wrap(GitStatusGroup(controller: _controller(fake))));
       await _flush(tester);
 
-      await tester.tap(find.byIcon(Icons.upload_outlined));
+      await tester.tap(find.byIcon(ZSymbols.upload));
       await _flush(tester);
       await tester.tap(find.text('提交'));
       await _flush(tester);
@@ -768,7 +769,7 @@ void main() {
       await tester.pumpWidget(_wrap(GitStatusGroup(controller: _controller(fake))));
       await _flush(tester);
 
-      await tester.tap(find.byIcon(Icons.upload_outlined));
+      await tester.tap(find.byIcon(ZSymbols.upload));
       await _flush(tester);
       await tester.tap(find.text('推送'));
       await _flush(tester);
@@ -793,7 +794,7 @@ void main() {
       await tester.pumpWidget(_wrap(GitStatusGroup(controller: _controller(fake))));
       await _flush(tester);
 
-      await tester.tap(find.byIcon(Icons.upload_outlined));
+      await tester.tap(find.byIcon(ZSymbols.upload));
       await _flush(tester);
       await tester.tap(find.text('提交'));
       await _flush(tester);
@@ -821,7 +822,7 @@ void main() {
       await tester.pumpWidget(_wrap(GitStatusGroup(controller: _controller(fake))));
       await _flush(tester);
 
-      await tester.tap(find.byIcon(Icons.upload_outlined));
+      await tester.tap(find.byIcon(ZSymbols.upload));
       await _flush(tester);
       await tester.tap(find.text('提交'));
       await _flush(tester);

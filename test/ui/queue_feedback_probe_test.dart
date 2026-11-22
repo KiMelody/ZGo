@@ -259,7 +259,7 @@ void main() {
 
       // Same drag the regression test uses: q2 (bottom) dropped above q1.
       final escaped = await _captureEscape(tester, () async {
-        final q2handle = find.byIcon(Icons.drag_indicator).last;
+        final q2handle = find.byIcon(ZSymbols.drag_indicator).last;
         final gesture = await tester.startGesture(tester.getCenter(q2handle));
         await tester.pump();
         for (var i = 0; i < 6; i++) {

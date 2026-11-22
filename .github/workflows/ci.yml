@@ -47,6 +47,11 @@ jobs:
             grep -rn "withOpacity" lib/ui/
             exit 1
           fi
+          if grep -rq "Icons\." lib/ui/; then
+            echo "::error::Material Icons glyph in lib/ui (use ZSymbols)"
+            grep -rn "Icons\." lib/ui/
+            exit 1
+          fi
           if grep -rq "protocol/" lib/ui/remote_page.dart; then
             echo "::error::remote_page.dart imports protocol/ (zero-protocol-dependency contract)"
             grep -rn "protocol/" lib/ui/remote_page.dart

@@ -25,6 +25,7 @@ import 'task_list_page.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
 import 'widgets/device_name.dart';
+import 'widgets/pressable.dart';
 import 'widgets/sheet_scaffold.dart';
 
 /// Home: the device list with live native status. Tap a card to open the
@@ -406,7 +407,7 @@ class _DevicesPageState extends State<DevicesPage>
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              leading: const Icon(Icons.qr_code_scanner),
+              leading: const Icon(ZSymbols.qr_code_scanner),
               title: Text(tr(context, 'devices.add.scan')),
               subtitle: Text(tr(context, 'devices.add.scanHint')),
               onTap: () {
@@ -415,7 +416,7 @@ class _DevicesPageState extends State<DevicesPage>
               },
             ),
             ListTile(
-              leading: const Icon(Icons.link),
+              leading: const Icon(ZSymbols.link),
               title: Text(tr(context, 'devices.add.paste')),
               subtitle: Text(tr(context, 'devices.add.pasteHint')),
               onTap: () {
@@ -679,7 +680,7 @@ class _DevicesPageState extends State<DevicesPage>
                         key: const Key('backup-export-copy-passphrase'),
                         tooltip:
                             tr(dialogCtx, 'devices.export.copyPassphrase'),
-                        icon: const Icon(Icons.copy_outlined, size: 18),
+                        icon: const Icon(ZSymbols.content_copy, size: 18),
                         onPressed: busy
                             ? null
                             : () async {
@@ -952,7 +953,7 @@ class _DevicesPageState extends State<DevicesPage>
                                 syncNeedsPassphrase();
                               },
                         icon:
-                            const Icon(Icons.folder_open_outlined, size: 18),
+                            const Icon(ZSymbols.folder_open, size: 18),
                         label: Text(tr(dialogCtx, 'devices.import.file')),
                       ),
                     ),
@@ -1044,7 +1045,7 @@ class _DevicesPageState extends State<DevicesPage>
         actions: [
           IconButton(
             tooltip: tr(context, 'settings.title'),
-            icon: const Icon(Icons.settings_outlined),
+            icon: const Icon(ZSymbols.settings),
             onPressed: () => Navigator.of(context).push(zRoute(
               (_) => SettingsPage(
                 store: widget.store,
@@ -1082,7 +1083,7 @@ class _DevicesPageState extends State<DevicesPage>
             ? const SizedBox.shrink()
             : FloatingActionButton.extended(
                 onPressed: _showAddSheet,
-                icon: const Icon(Icons.add),
+                icon: const Icon(ZSymbols.add),
                 label: Text(tr(context, 'devices.add')),
               ),
       ),
@@ -1169,7 +1170,7 @@ class _DevicesPageState extends State<DevicesPage>
                 color: ZInk.dangerTone(context).withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(ZRadius.field),
               ),
-              child: Icon(Icons.error_outline,
+              child: Icon(ZSymbols.error,
                   size: 36, color: ZInk.dangerTone(context)),
             ),
             const SizedBox(height: 20),
@@ -1230,7 +1231,7 @@ class _DevicesPageState extends State<DevicesPage>
                             color: ZColors.sky500.withValues(alpha: 0.12),
                             borderRadius: BorderRadius.circular(ZRadius.field),
                           ),
-                          child: const Icon(Icons.devices,
+                          child: const Icon(ZSymbols.devices,
                               size: 36, color: ZColors.sky500),
                         ),
                         const SizedBox(height: 20),
@@ -1250,7 +1251,7 @@ class _DevicesPageState extends State<DevicesPage>
                         // which is fine once the user already knows the flow.
                         FilledButton.icon(
                           onPressed: _addByScan,
-                          icon: const Icon(Icons.qr_code_scanner),
+                          icon: const Icon(ZSymbols.qr_code_scanner),
                           label: Text(tr(context, 'devices.add.scan')),
                         ),
                       ],
@@ -1286,7 +1287,7 @@ class _DevicesPageState extends State<DevicesPage>
             padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
             child: Row(
               children: [
-                Icon(Icons.cloud_outlined,
+                Icon(ZSymbols.cloud,
                     size: ZTile.iconSize, color: ZInk.ghost(context)),
                 const SizedBox(width: 6),
                 Text(
@@ -1319,7 +1320,7 @@ class _DevicesPageState extends State<DevicesPage>
               children: [
                 for (var i = 0; i < entries.length; i++) ...[
                   if (i > 0)
-                    Divider(height: 1, color: ZInk.hairline(context)),
+                    Divider(height: 1, color: ZInk.divider(context)),
                   _cloudRow(context, entries[i]),
                 ],
               ],
@@ -1413,49 +1414,49 @@ class _DevicesPageState extends State<DevicesPage>
     // B-01: the handover to the WebView suspends the native link; while that
     // runs the card is not tappable and shows its progress.
     final busy = _handoverBusyId == device.id;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: busy ? null : () => _open(device),
-        child: Padding(
-          padding: ZListRow.padding,
-          child: ConstrainedBox(
-            constraints:
-                const BoxConstraints(minHeight: ZListRow.twoLineHeight),
-            child: Row(
-              children: [
-                _deviceLeading(context, session, device.pinned),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        deviceDisplayName(context, device.label),
-                        style: ZType.heading,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 2),
-                      // While the handover runs the meta line would still
-                      // read a live status the suspend is tearing down; a
-                      // 2dp spinner in its slot says "working" instead.
-                      if (busy)
-                        const LinearProgressIndicator(minHeight: 2)
-                      else
-                        _deviceMeta(context, session, device),
-                    ],
-                  ),
+    return ZPressableCard(
+      // Reorder card: the long press belongs to the list's drag listener,
+      // so the card only tints — no scale fighting the lift transform.
+      scale: false,
+      onTap: busy ? null : () => _open(device),
+      child: Padding(
+        padding: ZListRow.padding,
+        child: ConstrainedBox(
+          constraints:
+              const BoxConstraints(minHeight: ZListRow.twoLineHeight),
+          child: Row(
+            children: [
+              _deviceLeading(context, session, device.pinned),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      deviceDisplayName(context, device.label),
+                      style: ZType.heading,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    // While the handover runs the meta line would still
+                    // read a live status the suspend is tearing down; a
+                    // 2dp spinner in its slot says "working" instead.
+                    if (busy)
+                      const LinearProgressIndicator(minHeight: 2)
+                    else
+                      _deviceMeta(context, session, device),
+                  ],
                 ),
-                IconButton(
-                  tooltip: tr(context, 'chat.more'),
-                  icon: Icon(Icons.more_vert,
-                      size: ZListRow.leadingIcon, color: ZInk.muted(context)),
-                  onPressed: busy ? null : () => _deviceActions(device),
-                ),
-              ],
-            ),
+              ),
+              IconButton(
+                tooltip: tr(context, 'chat.more'),
+                icon: Icon(ZSymbols.more_vert,
+                    size: ZListRow.leadingIcon, color: ZInk.muted(context)),
+                onPressed: busy ? null : () => _deviceActions(device),
+              ),
+            ],
           ),
         ),
       ),
@@ -1543,12 +1544,12 @@ class _DevicesPageState extends State<DevicesPage>
   }
 
   static IconData _deviceActionIcon(String action) => switch (action) {
-        'pin' => Icons.push_pin_outlined,
-        'rename' => Icons.edit_outlined,
-        'web' => Icons.smartphone,
-        'browser' => Icons.open_in_browser,
-        'copy' => Icons.link,
-        _ => Icons.delete_outline,
+        'pin' => ZSymbols.push_pin,
+        'rename' => ZSymbols.edit,
+        'web' => ZSymbols.smartphone,
+        'browser' => ZSymbols.open_in_browser,
+        'copy' => ZSymbols.link,
+        _ => ZSymbols.delete,
       };
 
   /// Device avatar with a live status dot and a running-task badge.
@@ -1572,7 +1573,7 @@ class _DevicesPageState extends State<DevicesPage>
             borderRadius: BorderRadius.circular(ZRadius.field),
           ),
           child: Icon(
-            pinned ? Icons.push_pin_outlined : Icons.desktop_windows_outlined,
+            pinned ? ZSymbols.push_pin : ZSymbols.desktop_windows,
             size: ZListRow.leadingIcon,
             color: ZColors.sky500,
           ),

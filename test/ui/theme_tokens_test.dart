@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:zgo/ui/phase_pill.dart';
 import 'package:zgo/ui/theme.dart';
 
 /// The 2026-09-19 ZInk slots: every light/dark pair comes from the
@@ -89,32 +90,113 @@ void main() {
 
   testWidgets('status pill surfaces pair with their foregrounds',
       (tester) async {
+    // 2026-11-21 split: opaque container + contrasting ink. The running
+    // pair and the success container pair are independent slots now.
     final (darkRunBg, lightRunBg) =
         await capture(tester, ZInk.pillRunningBg);
-    expect(darkRunBg, const Color(0xFF001D3D));
-    expect(lightRunBg, const Color(0xFFEBF4FF));
+    expect(darkRunBg, const Color(0xFF062A4D));
+    expect(lightRunBg, const Color(0xFFD8E2FF));
 
     final (darkRunFg, lightRunFg) =
         await capture(tester, ZInk.pillRunningFg);
-    expect(darkRunFg, ZColors.neutral200.withValues(alpha: 0.87));
-    expect(lightRunFg, const Color(0xFF0066DD));
+    expect(darkRunFg, const Color(0xFF7CC4FF));
+    expect(lightRunFg, const Color(0xFF0E448E));
 
     final (darkDone, lightDone) =
-        await capture(tester, ZInk.pillSuccessBg);
-    expect(darkDone, const Color(0xFF46BF72));
-    // Interaction-confirmation surface (not the usage-chart green
-    // the old 0xFF1E8A3E value belonged to).
-    expect(lightDone, const Color(0xFFEAF7EE));
+        await capture(tester, ZInk.pillSuccessContainerBg);
+    expect(darkDone, const Color(0xFF024D13));
+    expect(lightDone, const Color(0xFFD5E8CF));
 
     final (darkDoneFg, lightDoneFg) =
         await capture(tester, ZInk.pillSuccessFg);
-    expect(darkDoneFg, Colors.black); // dark pair unchanged
-    expect(lightDoneFg, const Color(0xFF166B32)); // confirmation-foreground
+    expect(darkDoneFg, const Color(0xFF94FA8D));
+    expect(lightDoneFg, const Color(0xFF005313));
 
     final (darkGlyph, lightGlyph) =
         await capture(tester, ZInk.iconNeutral);
     expect(darkGlyph, ZColors.neutral300);
     expect(lightGlyph, ZColors.neutral500);
+  });
+
+  testWidgets('solid PhasePill pairs container and foreground per phase',
+      (tester) async {
+    Future<(Color, Color)> pumpPill(String phase) async {
+      await tester.pumpWidget(Theme(
+        data: buildDarkTheme(),
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(child: PhasePill(label: 'x', phase: phase, solid: true)),
+        ),
+      ));
+      final box = tester.widget<Container>(find.descendant(
+        of: find.byType(PhasePill),
+        matching: find.byType(Container),
+      ));
+      final color = (box.decoration! as BoxDecoration).color!;
+      final label = tester.widget<Text>(find.text('x'));
+      return (color, label.style!.color!);
+    }
+
+    final (doneBg, doneFg) = await pumpPill('completedSuccess');
+    expect(doneBg, const Color(0xFF024D13));
+    expect(doneFg, const Color(0xFF94FA8D));
+
+    final (runBg, runFg) = await pumpPill('running');
+    expect(runBg, const Color(0xFF062A4D));
+    expect(runFg, const Color(0xFF7CC4FF));
+
+    // Idle / unknown phases ride the inset tier with the soft ink.
+    final (idleBg, idleFg) = await pumpPill('completedInterrupted');
+    expect(idleBg, ZColors.darkInset);
+    expect(idleFg, ZColors.neutral300);
+
+    // Error keeps the danger 15% wash.
+    final (errBg, errFg) = await pumpPill('error');
+    expect(errBg, ZColors.danger.withValues(alpha: 0.15));
+    expect(errFg, ZColors.danger);
+  });
+
+  testWidgets('inset tier and divider strength', (tester) async {
+    final (darkInset, lightInset) = await capture(tester, ZInk.inset);
+    expect(darkInset, ZColors.darkInset);
+    expect(lightInset, ZColors.lightInset);
+
+    final (darkDivider, lightDivider) =
+        await capture(tester, ZInk.divider);
+    expect(darkDivider, const Color(0x24E5E5E5)); // onSurface 14%
+    expect(lightDivider, const Color(0x240D0D0D)); // border base 14%
+
+    // Theme-level list dividers: same strength plus the FlClash 14dp insets.
+    final darkTheme = buildDarkTheme();
+    expect(darkTheme.dividerTheme.color, const Color(0x24E5E5E5));
+    expect(darkTheme.dividerTheme.thickness, 1);
+    expect(darkTheme.dividerTheme.space, 1);
+    expect(darkTheme.dividerTheme.indent, 14);
+    expect(darkTheme.dividerTheme.endIndent, 14);
+
+    final lightTheme = buildLightTheme();
+    expect(lightTheme.dividerTheme.color, const Color(0x240D0D0D));
+    expect(lightTheme.dividerTheme.indent, 14);
+    expect(lightTheme.dividerTheme.endIndent, 14);
+  });
+
+  test('card stroke is gone; light keeps one soft shadow', () {
+    final dark = zCardTheme(Brightness.dark);
+    final light = zCardTheme(Brightness.light);
+    final darkShape = dark.shape! as RoundedRectangleBorder;
+    final lightShape = light.shape! as RoundedRectangleBorder;
+    expect(darkShape.side, BorderSide.none);
+    expect(lightShape.side, BorderSide.none);
+    expect(darkShape.borderRadius, BorderRadius.circular(ZRadius.tile));
+    expect(dark.elevation, 0);
+    expect(light.elevation, 1);
+    expect(light.shadowColor, const Color(0x0F000000));
+    expect(light.surfaceTintColor, Colors.transparent);
+
+    // Dialogs ride the Sheet tier.
+    final dialog = zDialogTheme(Brightness.dark).shape!
+        as RoundedRectangleBorder;
+    expect(dialog.borderRadius, BorderRadius.circular(ZRadius.large));
   });
 
   testWidgets('FAB and slider themes ride the brand/ghost pair (B10/B11)',

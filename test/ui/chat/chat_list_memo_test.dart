@@ -274,7 +274,7 @@ void main() {
             'spawned row exists');
     final arrow = find.descendant(
       of: find.byKey(const ValueKey('turn-2')),
-      matching: find.byIcon(Icons.chevron_right),
+      matching: find.byIcon(ZSymbols.chevron_right),
     );
     expect(arrow, findsNothing,
         reason: 'without a childSessionId the drill-in arrow is hidden');

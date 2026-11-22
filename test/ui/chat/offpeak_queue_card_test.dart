@@ -66,7 +66,7 @@ void main() {
 
     expect(find.text('构建报告'), findsOneWidget);
     expect(find.text('排队第 3 位 · 将在本会话中运行'), findsOneWidget);
-    expect(find.byIcon(Icons.dark_mode_outlined), findsOneWidget);
+    expect(find.byIcon(ZSymbols.dark_mode), findsOneWidget);
     expect(find.text('去到闲时任务'), findsOneWidget);
 
     await tester.tap(find.text('去到闲时任务'));

@@ -163,7 +163,7 @@ class _PlanPageState extends State<PlanPage> {
                               bottom: 4),
                           child: Row(
                             children: [
-                              Icon(Icons.warning_amber_outlined,
+                              Icon(ZSymbols.warning_amber,
                                   size: 16,
                                   color: ZInk.warningTone(context)),
                               const SizedBox(width: 6),
@@ -304,7 +304,7 @@ class _SignInCard extends StatelessWidget {
                     ),
                     IconButton(
                       tooltip: tr(context, 'plan.signIn.oauthCopy'),
-                      icon: const Icon(Icons.copy_outlined, size: 18),
+                      icon: const Icon(ZSymbols.content_copy, size: 18),
                       onPressed: onCopyAuthorizeUrl,
                     ),
                   ],
@@ -331,7 +331,7 @@ class _SignInCard extends StatelessWidget {
                 padding: const EdgeInsets.only(top: 8),
                 child: Row(
                   children: [
-                    Icon(Icons.error_outline,
+                    Icon(ZSymbols.error,
                         size: 16, color: ZInk.warningTone(context)),
                     const SizedBox(width: 6),
                     Expanded(
@@ -407,7 +407,7 @@ class _AccountCard extends StatelessWidget {
     final label = controller.accountLabel;
     return Card(
       child: ListTile(
-        leading: const Icon(Icons.person_outline),
+        leading: const Icon(ZSymbols.person),
         title: Text(
           tr(context, 'plan.account'),
           style: ZType.caption.copyWith(color: ZInk.muted(context)),
@@ -624,7 +624,7 @@ class _ErrorRow extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(Icons.cloud_off_outlined,
+              Icon(ZSymbols.cloud_off,
                   size: 16, color: ZInk.muted(context)),
               const SizedBox(width: 6),
               Expanded(

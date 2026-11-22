@@ -70,7 +70,7 @@ Future<FakeChatGateway> _pumpPage(
 Future<void> _send(WidgetTester tester, String text) async {
   await tester.enterText(find.byType(TextField), text);
   await tester.pump();
-  await tester.tap(find.byIcon(Icons.arrow_upward));
+  await tester.tap(find.byIcon(ZSymbols.arrow_upward));
   await tester.pump();
 }
 

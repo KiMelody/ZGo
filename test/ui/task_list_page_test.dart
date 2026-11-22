@@ -981,7 +981,7 @@ void main() {
 
     // Refresh button → the reload RPC hangs on the gate: the window is
     // open and the list ignores pointers.
-    await tester.tap(find.byIcon(Icons.refresh));
+    await tester.tap(find.byIcon(ZSymbols.refresh));
     await tester.pump();
     expect(listGate().ignoring, isTrue);
 
@@ -1032,7 +1032,7 @@ void main() {
     expect(find.byType(LinearProgressIndicator), findsNothing,
         reason: 'idle page — no replace window, no bar');
 
-    await tester.tap(find.byIcon(Icons.refresh));
+    await tester.tap(find.byIcon(ZSymbols.refresh));
     await tester.pump();
     final bars = find.byType(LinearProgressIndicator);
     expect(bars, findsOneWidget);
@@ -1215,7 +1215,7 @@ void main() {
     // Cutout surface: the sidebar header starts below the status strip.
     await pumpPane(cutout: true);
     expect(
-      tester.getRect(find.byIcon(Icons.arrow_back)).top,
+      tester.getRect(find.byIcon(ZSymbols.arrow_back)).top,
       greaterThanOrEqualTo(40),
     );
     final treeInset = tester.getTopLeft(find.text('app')).dx;
@@ -1316,7 +1316,7 @@ void main() {
     await pumpPane(const FakeViewPadding(left: 45, top: 40));
     expect(tester.getRect(sidebarBlock()).left, 0);
     expect(
-      tester.getRect(find.byIcon(Icons.arrow_back)).top,
+      tester.getRect(find.byIcon(ZSymbols.arrow_back)).top,
       greaterThanOrEqualTo(40),
     );
     expect(tester.getRect(card()).right, 853 - 8);
@@ -1491,13 +1491,13 @@ void main() {
     expect(find.text('任务乙'), findsOneWidget);
     expect(
       find.descendant(
-          of: cardOf('alpha'), matching: find.byIcon(Icons.keyboard_arrow_up)),
+          of: cardOf('alpha'), matching: find.byIcon(ZSymbols.keyboard_arrow_up)),
       findsOneWidget,
     );
     // beta is collapsed by default (chevron down, no task rows inside).
     expect(
       find.descendant(
-          of: cardOf('beta'), matching: find.byIcon(Icons.keyboard_arrow_down)),
+          of: cardOf('beta'), matching: find.byIcon(ZSymbols.keyboard_arrow_down)),
       findsOneWidget,
     );
     expect(
@@ -1519,7 +1519,7 @@ void main() {
     expect(find.text('任务甲'), findsNothing);
     expect(
       find.descendant(
-          of: cardOf('alpha'), matching: find.byIcon(Icons.keyboard_arrow_down)),
+          of: cardOf('alpha'), matching: find.byIcon(ZSymbols.keyboard_arrow_down)),
       findsOneWidget,
     );
 
@@ -2490,7 +2490,7 @@ void main() {
     expect(find.text('任务乙'), findsNothing);
     expect(
       find.descendant(
-          of: cardOf('alpha'), matching: find.byIcon(Icons.keyboard_arrow_down)),
+          of: cardOf('alpha'), matching: find.byIcon(ZSymbols.keyboard_arrow_down)),
       findsOneWidget,
     );
 
@@ -2967,7 +2967,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsNothing);
       usage = {'totalTokens': 234567, 'modelRequestCount': 24};
-      await tester.tap(find.byIcon(Icons.refresh));
+      await tester.tap(find.byIcon(ZSymbols.refresh));
       await tester.pumpAndSettle();
 
       // Re-open: a fresh RPC fires and the new value lands on the sheet.
@@ -4380,7 +4380,7 @@ void main() {
       )));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byIcon(Icons.search));
+      await tester.tap(find.byIcon(ZSymbols.search));
       await tester.pumpAndSettle();
 
       expect(find.byType(TaskSearchPage), findsOneWidget);

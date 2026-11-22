@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import '../../i18n/lexicon.dart';
+import '../theme.dart';
 import 'diff_view.dart';
 
 /// Per-tool row semantics for one `kind=='toolCall'` row:
@@ -83,11 +84,11 @@ ToolRowSemantics toolRowSemantics(
   final diffData = diff ?? extractDiff(row);
   final status = row['status'] as String? ?? '';
   final icon = switch (status) {
-    'running' || 'inputStreaming' || 'pendingApproval' => Icons.hourglass_top,
-    'success' => Icons.check,
-    'error' => Icons.error_outline,
-    'cancelled' => Icons.block,
-    _ => Icons.build_outlined,
+    'running' || 'inputStreaming' || 'pendingApproval' => ZSymbols.hourglass_top,
+    'success' => ZSymbols.check,
+    'error' => ZSymbols.error,
+    'cancelled' => ZSymbols.block,
+    _ => ZSymbols.build,
   };
   final toolNameRaw = row['toolName'] as String? ?? 'tool';
   final toolName = toolNameRaw.toLowerCase();

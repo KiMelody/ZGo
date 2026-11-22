@@ -32,7 +32,7 @@ class JumpToBottomButton extends StatelessWidget {
         child: IconButton(
           tooltip: tr(context, 'chat.jumpToBottom'),
           onPressed: onPressed,
-          icon: const Icon(Icons.arrow_downward, size: 20),
+          icon: const Icon(ZSymbols.arrow_downward, size: 20),
           style: IconButton.styleFrom(
             backgroundColor: scheme.surfaceContainerHighest,
             foregroundColor: ZInk.muted(context),

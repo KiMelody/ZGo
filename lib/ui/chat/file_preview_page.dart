@@ -689,7 +689,7 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.cloud_off, size: 48, color: ZInk.ghost(context)),
+            Icon(ZSymbols.cloud_off, size: 48, color: ZInk.ghost(context)),
             const SizedBox(height: 16),
             Text(
               _errorTitle(context),

@@ -23,6 +23,7 @@ import '../../state/device_session.dart';
 import '../phase_pill.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
+import '../widgets/pressable.dart';
 import '../widgets/sheet_scaffold.dart';
 import 'chat_preview.dart';
 import 'confirm_gate.dart';
@@ -161,7 +162,7 @@ class _HookRunsSheet extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(Icons.webhook, size: 18, color: ZInk.muted(context)),
+              Icon(ZSymbols.webhook, size: 18, color: ZInk.muted(context)),
               const SizedBox(width: 8),
               Text(
                 tr(context, 'chat.hooks.label'),
@@ -1400,7 +1401,7 @@ class ChatRow extends StatelessWidget {
                 quoteText.trim().isNotEmpty &&
                 (actions!.quoteEntryAllowed?.call() ?? true))
               ListTile(
-                leading: const Icon(Icons.format_quote, size: 20),
+                leading: const Icon(ZSymbols.format_quote, size: 20),
                 title: Text(tr(context, 'chat.selections.quote')),
                 onTap: () {
                   Navigator.pop(context);
@@ -1416,7 +1417,7 @@ class ChatRow extends StatelessWidget {
                 kind == 'userInput' &&
                 rowActionAllowed(state, row, 'canEdit') != false)
               ListTile(
-                leading: const Icon(Icons.edit_outlined, size: 20),
+                leading: const Icon(ZSymbols.edit, size: 20),
                 title: Text(tr(context, 'chat.action.editResend')),
                 onTap: () {
                   Navigator.pop(context);
@@ -1427,7 +1428,7 @@ class ChatRow extends StatelessWidget {
               ),
             if (!sideChat)
               ListTile(
-                leading: const Icon(Icons.replay, size: 20),
+                leading: const Icon(ZSymbols.replay, size: 20),
                 title: Text(tr(context, 'chat.action.retry')),
                 onTap: () {
                   Navigator.pop(context);
@@ -1442,7 +1443,7 @@ class ChatRow extends StatelessWidget {
                 actions?.fork != null &&
                 rowActionAllowed(state, row, 'canFork') != false)
               ListTile(
-                leading: const Icon(Icons.fork_right, size: 20),
+                leading: const Icon(ZSymbols.fork_right, size: 20),
                 title: Text(tr(context, 'chat.action.fork')),
                 onTap: () {
                   Navigator.pop(context);
@@ -1451,7 +1452,7 @@ class ChatRow extends StatelessWidget {
               ),
             if (!sideChat && actions?.askInSideChat != null)
               ListTile(
-                leading: const Icon(Icons.forum_outlined, size: 20),
+                leading: const Icon(ZSymbols.forum, size: 20),
                 title: Text(tr(context, 'chat.selections.askInSideChat')),
                 onTap: () {
                   Navigator.pop(context);
@@ -1467,7 +1468,7 @@ class ChatRow extends StatelessWidget {
             // the pre-existing rendering.
             if (!state.sawRowActions)
               ListTile(
-                leading: const Icon(Icons.history, size: 20),
+                leading: const Icon(ZSymbols.history, size: 20),
                 title: Text(tr(context, 'chat.action.rewind')),
                 onTap: () {
                   Navigator.pop(context);
@@ -1475,7 +1476,7 @@ class ChatRow extends StatelessWidget {
                 },
               ),
             ListTile(
-              leading: const Icon(Icons.difference_outlined, size: 20),
+              leading: const Icon(ZSymbols.difference, size: 20),
               title: Text(tr(context, 'chat.action.fileChanges')),
               onTap: () {
                 Navigator.pop(context);
@@ -1827,7 +1828,7 @@ class _UserBubbleState extends State<_UserBubble> {
           mainAxisSize: MainAxisSize.min,
           children: [
             _MiniAction(
-              icon: Icons.copy_outlined,
+              icon: ZSymbols.content_copy,
               tooltip: tr(context, 'chat.copy'),
               onTap: () {
                 Clipboard.setData(ClipboardData(text: text));
@@ -1843,7 +1844,7 @@ class _UserBubbleState extends State<_UserBubble> {
                 widget.onEditSend != null &&
                 widget.editAllowed != false)
               _MiniAction(
-                icon: Icons.edit_outlined,
+                icon: ZSymbols.edit,
                 tooltip: tr(context, 'chat.action.editResend'),
                 onTap: () =>
                     widget.editingRowId!.value = '${widget.row['rowId']}',
@@ -2076,7 +2077,7 @@ class _AttachmentViewState extends State<_AttachmentView> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              Icons.insert_drive_file_outlined,
+              ZSymbols.insert_drive_file,
               size: 16,
               color: ZInk.muted(context),
             ),
@@ -2276,14 +2277,14 @@ class _AssistantBubble extends StatelessWidget {
                 else ...[
                   _CopyFeedbackButton(text: text),
                   _FeedbackButton(
-                    icon: Icons.thumb_up_alt_outlined,
+                    icon: ZSymbols.thumb_up_alt,
                     tooltip: tr(context, 'chat.feedback.like'),
                     active: feedback == 'like',
                     onTap: () =>
                         _setFeedback(context, feedback == 'like' ? null : 'like'),
                   ),
                   _FeedbackButton(
-                    icon: Icons.thumb_down_alt_outlined,
+                    icon: ZSymbols.thumb_down_alt,
                     tooltip: tr(context, 'chat.feedback.dislike'),
                     active: feedback == 'dislike',
                     onTap: () =>
@@ -2293,7 +2294,7 @@ class _AssistantBubble extends StatelessWidget {
                       actions?.fork != null &&
                       rowActionAllowed(state, row, 'canFork') != false)
                     _FeedbackButton(
-                      icon: Icons.fork_right,
+                      icon: ZSymbols.fork_right,
                       tooltip: tr(context, 'chat.feedback.fork'),
                       active: false,
                       onTap: () => actions!.fork!(context, sessionId, {
@@ -2304,7 +2305,7 @@ class _AssistantBubble extends StatelessWidget {
                     ),
                   if (hookRows.isNotEmpty)
                     _FeedbackButton(
-                      icon: Icons.webhook,
+                      icon: ZSymbols.webhook,
                       tooltip: tr(context, 'chat.feedback.hooks'),
                       active: false,
                       onTap: () => _showHookRuns(context),
@@ -2402,7 +2403,7 @@ class _CopyFeedbackButtonState extends State<_CopyFeedbackButton> {
   Widget build(BuildContext context) {
     return IconButton(
       icon: Icon(
-        _copied ? Icons.check : Icons.copy_outlined,
+        _copied ? ZSymbols.check : ZSymbols.content_copy,
         size: 15,
         color: ZInk.ghost(context),
       ),
@@ -2431,35 +2432,37 @@ class _ReasoningTile extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(ZRadius.tile),
-          side: BorderSide(color: ZInk.hairline(context)),
         ),
-        child: ExpansionTile(
-          dense: true,
-          minTileHeight: ZTile.headHeight,
-          onExpansionChanged: (_) => HapticFeedback.lightImpact(),
-          tilePadding: ZTile.head,
-          title: Row(
+        child: ZPressHighlight(
+          pressColor: ZInk.inset,
+          child: ExpansionTile(
+            dense: true,
+            minTileHeight: ZTile.headHeight,
+            onExpansionChanged: (_) => HapticFeedback.lightImpact(),
+            tilePadding: ZTile.head,
+            title: Row(
+              children: [
+                Icon(
+                  ZSymbols.psychology,
+                  size: ZTile.iconSize,
+                  color: streaming ? ZColors.sky400 : ZInk.faint(context),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  streaming
+                      ? tr(context, 'chat.reasoning.thinking')
+                      : tr(context, 'chat.reasoning'),
+                  style: ZType.sub.copyWith(color: ZInk.muted(context)),
+                ),
+              ],
+            ),
             children: [
-              Icon(
-                Icons.psychology_outlined,
-                size: ZTile.iconSize,
-                color: streaming ? ZColors.sky400 : ZInk.faint(context),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                streaming
-                    ? tr(context, 'chat.reasoning.thinking')
-                    : tr(context, 'chat.reasoning'),
-                style: ZType.sub.copyWith(color: ZInk.muted(context)),
+              Padding(
+                padding: ZTile.body,
+                child: AppMarkdown(text, bodyStyle: ZType.sub),
               ),
             ],
           ),
-          children: [
-            Padding(
-              padding: ZTile.body,
-              child: AppMarkdown(text, bodyStyle: ZType.sub),
-            ),
-          ],
         ),
       ),
     );
@@ -2638,7 +2641,7 @@ class _ToolCallTileState extends State<_ToolCallTile> {
                     status == 'pending',
               ),
               child: Icon(
-                Icons.chevron_right,
+                ZSymbols.chevron_right,
                 size: 18,
                 color: ZInk.faint(context),
               ),
@@ -2666,109 +2669,111 @@ class _ToolCallTileState extends State<_ToolCallTile> {
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(ZRadius.tile),
-          side: BorderSide(color: ZInk.hairline(context)),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // ListTile's defaults (40px leading box + 16px gap) would push the
-            // title 36px further right than the other two tiles' headers.
-            ListTileTheme.merge(
-              horizontalTitleGap: 8,
-              minLeadingWidth: ZTile.iconSize,
-              child: ExpansionTile(
-                dense: true,
-                minTileHeight: ZTile.headHeight,
-                onExpansionChanged: (value) {
-                  HapticFeedback.lightImpact();
-                  setState(() => _expanded = value);
-                },
-                tilePadding: ZTile.head,
-                leading: Icon(summary.icon, size: ZTile.iconSize, color: color),
-                title: title,
-                subtitle: subtitle,
-                // The body is skipped while collapsed (task 11-19 step 3):
-                // the SDK builds ExpansionTile children even offstage, so
-                // extractDiff/_kv/DiffView/decode work ran for invisible
-                // content on every streaming rebuild.
-                children: _expanded
-                    ? [
-                  // File edits show only the diff: the raw input/output JSON
-                  // of a write/edit call is noise the web omits too.
-                  // Agent rows expand to the dispatched prompt (web
-                  // chat.toolCall.agent.prompt) instead of the raw JSON.
-                  if (agentPrompt != null)
-                    _kv(
-                      context,
-                      tr(context, 'chat.tool.agent.prompt'),
-                      agentPrompt,
-                    )
-                  else if (diff == null && inputText.isNotEmpty)
-                    _kv(
-                      context,
-                      tr(context, 'chat.tool.input'),
-                      inputText,
-                      openPath: toolFilePath(inputText),
-                    ),
-                  // Bash tail preview (3.17.2 `outputPreview`, mock A3): the
-                  // running row's last lines, directly under the input block
-                  // (design §2 position) and above the live progress row
-                  // outside the expansion. Mutually exclusive with the full
-                  // output by direct condition swap — no AnimatedSwitcher:
-                  // the runtime strips `outputPreview` on settle, so the
-                  // preview condition stops matching in the same upsert that
-                  // makes the output kv non-empty.
-                  if (diff == null &&
-                      outputText.isEmpty &&
-                      outputPreview is Map)
-                    Padding(
-                      padding: ZTile.body,
-                      child: _BashOutputPreview(preview: outputPreview),
-                    ),
-                  if (diff == null && outputText.isNotEmpty)
-                    _kv(
-                      context,
-                      tr(context, 'chat.tool.output'),
-                      outputText,
-                      openPath: toolFilePath(outputText),
-                    ),
-                  if (error is Map)
-                    _kv(
-                      context,
-                      tr(context, 'chat.tool.error'),
-                      '${error['code'] ?? ''} ${error['message'] ?? ''}',
-                    ),
-                  // Diff/images live INSIDE the expansion so a collapsed
-                  // tool call shows only the "已写入 file +N" summary line.
-                  if (diff != null)
-                    Padding(
-                      padding: ZTile.body,
-                      child: DiffView(diff: diff),
-                    ),
-                  for (final image in images)
-                    if (image is Map && image['base64'] is String)
-                      _toolImage(context, image['base64'] as String),
-                  // Inline child transcript (web childToolCalls):
-                  // mounted only while expanded so the pooled child
-                  // subscription follows the expansion.
-                  if (_expanded &&
-                      widget.feed != null &&
-                      widget.conversation != null &&
-                      (childSessionId ?? '').isNotEmpty)
-                    _AgentChildTimeline(
-                      feed: widget.feed!,
-                      childSessionId: childSessionId!,
-                      conversation: widget.conversation!,
-                      preview: widget.preview,
-                      actions: widget.actions,
-                    ),
-                ]
-                    : const <Widget>[],
+        child: ZPressHighlight(
+          pressColor: ZInk.inset,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // ListTile's defaults (40px leading box + 16px gap) would push the
+              // title 36px further right than the other two tiles' headers.
+              ListTileTheme.merge(
+                horizontalTitleGap: 8,
+                minLeadingWidth: ZTile.iconSize,
+                child: ExpansionTile(
+                  dense: true,
+                  minTileHeight: ZTile.headHeight,
+                  onExpansionChanged: (value) {
+                    HapticFeedback.lightImpact();
+                    setState(() => _expanded = value);
+                  },
+                  tilePadding: ZTile.head,
+                  leading: Icon(summary.icon, size: ZTile.iconSize, color: color),
+                  title: title,
+                  subtitle: subtitle,
+                  // The body is skipped while collapsed (task 11-19 step 3):
+                  // the SDK builds ExpansionTile children even offstage, so
+                  // extractDiff/_kv/DiffView/decode work ran for invisible
+                  // content on every streaming rebuild.
+                  children: _expanded
+                      ? [
+                    // File edits show only the diff: the raw input/output JSON
+                    // of a write/edit call is noise the web omits too.
+                    // Agent rows expand to the dispatched prompt (web
+                    // chat.toolCall.agent.prompt) instead of the raw JSON.
+                    if (agentPrompt != null)
+                      _kv(
+                        context,
+                        tr(context, 'chat.tool.agent.prompt'),
+                        agentPrompt,
+                      )
+                    else if (diff == null && inputText.isNotEmpty)
+                      _kv(
+                        context,
+                        tr(context, 'chat.tool.input'),
+                        inputText,
+                        openPath: toolFilePath(inputText),
+                      ),
+                    // Bash tail preview (3.17.2 `outputPreview`, mock A3): the
+                    // running row's last lines, directly under the input block
+                    // (design §2 position) and above the live progress row
+                    // outside the expansion. Mutually exclusive with the full
+                    // output by direct condition swap — no AnimatedSwitcher:
+                    // the runtime strips `outputPreview` on settle, so the
+                    // preview condition stops matching in the same upsert that
+                    // makes the output kv non-empty.
+                    if (diff == null &&
+                        outputText.isEmpty &&
+                        outputPreview is Map)
+                      Padding(
+                        padding: ZTile.body,
+                        child: _BashOutputPreview(preview: outputPreview),
+                      ),
+                    if (diff == null && outputText.isNotEmpty)
+                      _kv(
+                        context,
+                        tr(context, 'chat.tool.output'),
+                        outputText,
+                        openPath: toolFilePath(outputText),
+                      ),
+                    if (error is Map)
+                      _kv(
+                        context,
+                        tr(context, 'chat.tool.error'),
+                        '${error['code'] ?? ''} ${error['message'] ?? ''}',
+                      ),
+                    // Diff/images live INSIDE the expansion so a collapsed
+                    // tool call shows only the "已写入 file +N" summary line.
+                    if (diff != null)
+                      Padding(
+                        padding: ZTile.body,
+                        child: DiffView(diff: diff),
+                      ),
+                    for (final image in images)
+                      if (image is Map && image['base64'] is String)
+                        _toolImage(context, image['base64'] as String),
+                    // Inline child transcript (web childToolCalls):
+                    // mounted only while expanded so the pooled child
+                    // subscription follows the expansion.
+                    if (_expanded &&
+                        widget.feed != null &&
+                        widget.conversation != null &&
+                        (childSessionId ?? '').isNotEmpty)
+                      _AgentChildTimeline(
+                        feed: widget.feed!,
+                        childSessionId: childSessionId!,
+                        conversation: widget.conversation!,
+                        preview: widget.preview,
+                        actions: widget.actions,
+                      ),
+                  ]
+                      : const <Widget>[],
+                ),
               ),
-            ),
-            // Live progress stays visible while collapsed.
-            if (progress is Map) _ProgressRow(progress: progress),
-          ],
+              // Live progress stays visible while collapsed.
+              if (progress is Map) _ProgressRow(progress: progress),
+            ],
+          ),
         ),
       ),
     );
@@ -2901,7 +2906,7 @@ class _ToolCallTileState extends State<_ToolCallTile> {
                     Tooltip(
                       message: tr(context, 'chat.preview.openFile'),
                       child: Icon(
-                        Icons.open_in_new,
+                        ZSymbols.open_in_new,
                         size: 12,
                         color: ZColors.sky500,
                       ),
@@ -3352,7 +3357,7 @@ class _BashOutputPreviewState extends State<_BashOutputPreview> {
               child: Container(
                 decoration: BoxDecoration(
                   border: Border(
-                    top: BorderSide(color: ZInk.hairline(context)),
+                    top: BorderSide(color: ZInk.divider(context)),
                   ),
                 ),
                 child: Semantics(
@@ -3383,8 +3388,8 @@ class _BashOutputPreviewState extends State<_BashOutputPreview> {
                             const SizedBox(width: 6),
                             Icon(
                               _expanded
-                                  ? Icons.keyboard_arrow_up
-                                  : Icons.keyboard_arrow_down,
+                                  ? ZSymbols.keyboard_arrow_up
+                                  : ZSymbols.keyboard_arrow_down,
                               size: 12,
                               color: ZInk.faint(context),
                             ),
@@ -3555,8 +3560,8 @@ class _TurnHeaderState extends State<_TurnHeader> {
                 child: Center(
                   child: Icon(
                     widget.expanded
-                        ? Icons.keyboard_arrow_up
-                        : Icons.keyboard_arrow_down,
+                        ? ZSymbols.keyboard_arrow_up
+                        : ZSymbols.keyboard_arrow_down,
                     size: 16,
                     color: ZInk.ghost(context),
                   ),
@@ -3609,7 +3614,7 @@ class _TurnErrorLine extends StatelessWidget {
             padding: const EdgeInsets.only(right: 8),
             child: Row(
               children: [
-                Icon(Icons.error_outline, size: 12, color: danger),
+                Icon(ZSymbols.error, size: 12, color: danger),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
@@ -3669,7 +3674,6 @@ class _FileChangesBar extends StatelessWidget {
       decoration: BoxDecoration(
         color: ZInk.tile(context),
         borderRadius: BorderRadius.circular(ZRadius.field),
-        border: Border.all(color: ZInk.hairline(context)),
       ),
       child: Row(
         children: [
@@ -3836,7 +3840,7 @@ class _TimelineMarkerWidget extends StatelessWidget {
 
     final (icon, text, color) = switch (type) {
       'compact' => (
-        Icons.compress,
+        ZSymbols.compress,
         trP(context, 'chat.marker.compact', [
           '${marker['status'] ?? ''}',
           if (marker['tokensBefore'] != null)
@@ -3850,17 +3854,17 @@ class _TimelineMarkerWidget extends StatelessWidget {
         ZColors.sky500,
       ),
       'forkNotice' => (
-        Icons.fork_right,
+        ZSymbols.fork_right,
         tr(context, 'chat.marker.forkNotice'),
         ZInk.faint(context),
       ),
       'forkCreated' => (
-        Icons.fork_right,
+        ZSymbols.fork_right,
         tr(context, 'chat.marker.forkCreated'),
         ZInk.faint(context),
       ),
       'modelChange' => (
-        Icons.swap_horiz,
+        ZSymbols.swap_horiz,
         trP(context, 'chat.marker.modelChange', [
           '${marker['fromModel'] ?? ''}',
           '${marker['toModel'] ?? ''}',
@@ -3868,12 +3872,12 @@ class _TimelineMarkerWidget extends StatelessWidget {
         ZInk.warningTone(context),
       ),
       'goalSet' => (
-        Icons.flag_outlined,
+        ZSymbols.flag,
         trP(context, 'chat.marker.goalSet', ['${marker['objective'] ?? ''}']),
         ZInk.successTone(context),
       ),
       'goalVerify' => (
-        Icons.fact_check_outlined,
+        ZSymbols.fact_check,
         trP(context, 'chat.marker.goalVerify', [
           '${marker['iteration'] ?? '?'}',
           '${marker['outcome'] ?? ''}',
@@ -3881,7 +3885,7 @@ class _TimelineMarkerWidget extends StatelessWidget {
         ZInk.successTone(context),
       ),
       'retryNotice' => (
-        Icons.refresh,
+        ZSymbols.refresh,
         trP(context, 'chat.marker.retryNotice', [
           '${marker['attempt'] ?? '?'}',
           '${marker['reasonCode'] ?? ''}',
@@ -3889,11 +3893,11 @@ class _TimelineMarkerWidget extends StatelessWidget {
         ZInk.warningTone(context),
       ),
       'checkpointRestored' => (
-        Icons.restore,
+        ZSymbols.restore,
         tr(context, 'chat.marker.checkpointRestored'),
         ZInk.faint(context),
       ),
-      _ => (Icons.info_outline, type, ZInk.faint(context)),
+      _ => (ZSymbols.info, type, ZInk.faint(context)),
     };
 
     return Center(
@@ -3963,57 +3967,67 @@ class _SubagentTile extends StatelessWidget {
         ) ??
         rawStatus;
     final pooledFeed = feed;
-    return InkWell(
-      // Whole tile opens the read-only child-session detail page.
-      onTap: pooledFeed == null || actions?.openSubagent == null
-          ? null
-          : () => actions!.openSubagent!(
-                context,
-                pooledFeed,
-                childSessionId: row['childSessionId'] as String?,
-                subagentType: row['subagentType'] as String?,
-                workId: row['workId'] as String?,
-                parentSessionId: sessionId,
-                running: status == 'running',
-              ),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: ZTile.seam),
-        padding: const EdgeInsets.all(ZTile.headPadding),
-        decoration: BoxDecoration(
-          color: ZInk.tile(context),
+    final VoidCallback? open = pooledFeed == null || actions?.openSubagent == null
+        ? null
+        : () => actions!.openSubagent!(
+              context,
+              pooledFeed,
+              childSessionId: row['childSessionId'] as String?,
+              subagentType: row['subagentType'] as String?,
+              workId: row['workId'] as String?,
+              parentSessionId: sessionId,
+              running: status == 'running',
+            );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: ZTile.seam),
+      child: Material(
+        color: ZInk.tile(context),
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(ZRadius.tile),
-          border: Border.all(color: ZInk.hairline(context)),
         ),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: ZTile.headHeight),
-          child: Row(
-            children: [
-              Icon(Icons.smart_toy_outlined,
-                  size: ZTile.iconSize, color: ZInk.muted(context)),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
+        child: ZPressHighlight(
+          pressColor: ZInk.inset,
+          enabled: open != null,
+          child: InkWell(
+            // Whole tile opens the read-only child-session detail page.
+            onTap: open,
+            child: Padding(
+              padding: const EdgeInsets.all(ZTile.headPadding),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: ZTile.headHeight),
+                child: Row(
                   children: [
-                    Text(
-                      trP(context, 'chat.subagent', [
-                        '${row['subagentType'] ?? ''}',
-                      ]),
-                      style: ZType.sub.copyWith(color: ZInk.soft(context)),
+                    Icon(ZSymbols.smart_toy,
+                        size: ZTile.iconSize, color: ZInk.muted(context)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            trP(context, 'chat.subagent', [
+                              '${row['subagentType'] ?? ''}',
+                            ]),
+                            style: ZType.sub.copyWith(color: ZInk.soft(context)),
+                          ),
+                          Text(
+                            '${_subagentStatusWord(context, status)}  ${row['summaryText'] ?? ''}',
+                            style:
+                                ZType.caption.copyWith(color: ZInk.faint(context)),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
                     ),
-                    Text(
-                      '${_subagentStatusWord(context, status)}  ${row['summaryText'] ?? ''}',
-                      style: ZType.caption.copyWith(color: ZInk.faint(context)),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    Icon(ZSymbols.chevron_right,
+                        size: ZTile.iconSize, color: ZInk.ghost(context)),
                   ],
                 ),
               ),
-              Icon(Icons.chevron_right,
-                  size: ZTile.iconSize, color: ZInk.ghost(context)),
-            ],
+            ),
           ),
         ),
       ),
@@ -4155,7 +4169,6 @@ class _ToolGroupCardState extends State<ToolGroupCard> {
       decoration: BoxDecoration(
         color: ZInk.tile(context),
         borderRadius: BorderRadius.circular(ZRadius.field),
-        border: Border.all(color: ZInk.hairline(context)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -4163,48 +4176,52 @@ class _ToolGroupCardState extends State<ToolGroupCard> {
           Semantics(
             button: true,
             expanded: layer != 0,
-            child: InkWell(
+            child: ZPressHighlight(
               borderRadius: BorderRadius.circular(ZRadius.field),
-              onTap: () {
-                HapticFeedback.lightImpact();
-                // Head owns ①⇄② only (③ goes straight back to ① — 全收起).
-                // Without a tail hint the detail is the only layer worth
-                // showing, so ① opens it directly.
-                setState(() {
-                  _layer = switch (layer) {
-                    0 => tailLine == null ? 2 : 1,
-                    1 => 0,
-                    _ => 0,
-                  };
-                });
-              },
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: zTouchHeight),
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  child: Row(
-                    children: [
-                      Icon(Icons.terminal,
-                          size: 14, color: ZInk.muted(context)),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '${tr(context, 'chat.tool.group.terminal')} · $bits'
-                          '${lastCmd.isEmpty ? '' : '  ·  $lastCmd'}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: ZType.sub.copyWith(color: ZInk.soft(context)),
+              pressColor: ZInk.inset,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(ZRadius.field),
+                onTap: () {
+                  HapticFeedback.lightImpact();
+                  // Head owns ①⇄② only (③ goes straight back to ① — 全收起).
+                  // Without a tail hint the detail is the only layer worth
+                  // showing, so ① opens it directly.
+                  setState(() {
+                    _layer = switch (layer) {
+                      0 => tailLine == null ? 2 : 1,
+                      1 => 0,
+                      _ => 0,
+                    };
+                  });
+                },
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: zTouchHeight),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    child: Row(
+                      children: [
+                        Icon(ZSymbols.terminal,
+                            size: 14, color: ZInk.muted(context)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${tr(context, 'chat.tool.group.terminal')} · $bits'
+                            '${lastCmd.isEmpty ? '' : '  ·  $lastCmd'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: ZType.sub.copyWith(color: ZInk.soft(context)),
+                          ),
                         ),
-                      ),
-                      Icon(
-                        layer == 0
-                            ? Icons.keyboard_arrow_down
-                            : Icons.keyboard_arrow_up,
-                        size: 16,
-                        color: ZInk.ghost(context),
-                      ),
-                    ],
+                        Icon(
+                          layer == 0
+                              ? ZSymbols.keyboard_arrow_down
+                              : ZSymbols.keyboard_arrow_up,
+                          size: 16,
+                          color: ZInk.ghost(context),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -4241,7 +4258,7 @@ class _ToolGroupCardState extends State<ToolGroupCard> {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        Icon(Icons.chevron_right,
+                        Icon(ZSymbols.chevron_right,
                             size: 14, color: ZInk.ghost(context)),
                       ],
                     ),
@@ -4302,7 +4319,7 @@ class _ToolGroupCardState extends State<ToolGroupCard> {
                                     ),
                                   ),
                                   const SizedBox(width: 6),
-                                  Icon(Icons.keyboard_arrow_up,
+                                  Icon(ZSymbols.keyboard_arrow_up,
                                       size: 12, color: ZInk.ghost(context)),
                                 ],
                               ),
@@ -4468,7 +4485,7 @@ class _FileChangesSheet extends StatelessWidget {
                             child: Row(
                               children: [
                                 Icon(
-                                  Icons.insert_drive_file_outlined,
+                                  ZSymbols.insert_drive_file,
                                   size: 16,
                                   color: ZInk.muted(context),
                                 ),

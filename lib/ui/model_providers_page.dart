@@ -182,7 +182,7 @@ class _LegacyModelProvidersPageState extends State<_LegacyModelProvidersPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.cloud_off, size: 44, color: ZInk.ghost(context)),
+            Icon(ZSymbols.cloud_off, size: 44, color: ZInk.ghost(context)),
             const SizedBox(height: 16),
             Text(
               tr(context, 'providers.channelUnavailable.title'),
@@ -303,12 +303,12 @@ class _LegacyModelProvidersPageState extends State<_LegacyModelProvidersPage> {
       appBar: AppBar(
         title: Text(tr(context, 'providers.title')),
         actions: [
-          IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
+          IconButton(icon: const Icon(ZSymbols.refresh), onPressed: _load),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _showAddSheet,
-        icon: const Icon(Icons.add),
+        icon: const Icon(ZSymbols.add),
         label: Text(tr(context, 'providers.add')),
       ),
       body: _loading
@@ -385,7 +385,7 @@ class _LegacyModelProvidersPageState extends State<_LegacyModelProvidersPage> {
                                     onChanged: (v) => _toggle(p, v),
                                   ),
                                   IconButton(
-                                    icon: Icon(Icons.delete_outline,
+                                    icon: Icon(ZSymbols.delete,
                                         size: 18, color: ZInk.faint(context)),
                                     onPressed: () => _delete(p),
                                   ),
@@ -563,7 +563,7 @@ class _AddProviderSheetState extends State<_AddProviderSheet> {
               labelText: tr(context, 'providers.baseUrl'),
               hintText: 'https://api.example.com/api/anthropic',
               suffixIcon: IconButton(
-                icon: const Icon(Icons.auto_awesome, size: 18),
+                icon: const Icon(ZSymbols.auto_awesome, size: 18),
                 tooltip: tr(context, 'providers.suggest'),
                 onPressed: _suggestEndpoints,
               ),

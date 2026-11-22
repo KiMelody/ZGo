@@ -249,7 +249,7 @@ void main() {
     expect(find.byType(TextField), findsNothing);
     // read-only boundary (D2): the shared renderer's send-shaped
     // affordances stay hidden — feedback row and the file-changes undo.
-    expect(find.byIcon(Icons.thumb_up_alt_outlined), findsNothing);
+    expect(find.byIcon(ZSymbols.thumb_up_alt), findsNothing);
     expect(find.text('撤销'), findsNothing);
   });
 
@@ -1084,7 +1084,7 @@ void main() {
     // row joins the later turn's group (turn-5).
     final arrow = find.descendant(
       of: find.byKey(const ValueKey('turn-2')),
-      matching: find.byIcon(Icons.chevron_right),
+      matching: find.byIcon(ZSymbols.chevron_right),
     );
     expect(arrow, findsNothing);
 

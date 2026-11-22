@@ -109,7 +109,7 @@ class _AutomationsPageState extends State<AutomationsPage> {
       value: _deviceId,
       decoration: InputDecoration(
         labelText: tr(context, 'sched.device'),
-        suffixIcon: const Icon(Icons.desktop_windows_outlined, size: 18),
+        suffixIcon: const Icon(ZSymbols.desktop_windows, size: 18),
       ),
       items: [
         for (final d in devices)
@@ -351,12 +351,12 @@ class _AutomationsPaneState extends State<AutomationsPane> {
             const SizedBox(height: 12),
             FilledButton.tonalIcon(
               onPressed: () => _showSheet(),
-              icon: const Icon(Icons.add, size: 18),
+              icon: const Icon(ZSymbols.add, size: 18),
               label: Text(tr(context, 'auto.createManually')),
             ),
             TextButton.icon(
               onPressed: () => _pickTemplate(),
-              icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+              icon: const Icon(ZSymbols.auto_awesome, size: 16),
               label: Text(tr(context, 'auto.templates')),
             ),
           ],
@@ -388,7 +388,7 @@ class _AutomationsPaneState extends State<AutomationsPane> {
         alignment: Alignment.centerLeft,
         child: TextButton.icon(
           onPressed: () => _showSheet(),
-          icon: const Icon(Icons.add, size: 18),
+          icon: const Icon(ZSymbols.add, size: 18),
           label: Text(tr(context, 'auto.add')),
         ),
       );
@@ -428,7 +428,7 @@ Future<void> _pickTemplate() async {
                         style: ZType.caption.copyWith(color: ZInk.muted(sheetCtx))),
                   ],
                 ),
-                trailing: Icon(Icons.arrow_forward_ios,
+                trailing: Icon(ZSymbols.arrow_forward_ios,
                     size: 14, color: ZInk.ghost(sheetCtx)),
                 onTap: () => Navigator.pop(sheetCtx, idea),
               ),
@@ -467,7 +467,7 @@ Future<void> _pickTemplate() async {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.cloud_off, size: 44, color: ZInk.ghost(context)),
+            Icon(ZSymbols.cloud_off, size: 44, color: ZInk.ghost(context)),
             const SizedBox(height: 16),
             Text(
               tr(context, 'auto.unavailable.title'),
@@ -655,7 +655,7 @@ Future<void> _pickTemplate() async {
                   value: 'run-now',
                   child: Row(
                     children: [
-                      const Icon(Icons.play_arrow_outlined, size: 18),
+                      const Icon(ZSymbols.play_arrow, size: 18),
                       const SizedBox(width: 8),
                       Text(tr(context, 'auto.runNow')),
                     ],
@@ -665,7 +665,7 @@ Future<void> _pickTemplate() async {
                   value: 'edit',
                   child: Row(
                     children: [
-                      const Icon(Icons.edit_outlined, size: 18),
+                      const Icon(ZSymbols.edit, size: 18),
                       const SizedBox(width: 8),
                       Text(tr(context, 'auto.edit')),
                     ],
@@ -675,7 +675,7 @@ Future<void> _pickTemplate() async {
                   value: 'delete',
                   child: Row(
                     children: [
-                      const Icon(Icons.delete_outline, size: 18),
+                      const Icon(ZSymbols.delete, size: 18),
                       const SizedBox(width: 8),
                       Text(tr(context, 'devices.menu.delete'),
                           style:
@@ -1319,7 +1319,7 @@ class _CustomRepeatDialogState extends State<CustomRepeatDialog> {
         contentPadding: EdgeInsets.zero,
         visualDensity: VisualDensity.compact,
         leading: Icon(
-          selected == value ? Icons.radio_button_checked : Icons.radio_button_off,
+          selected == value ? ZSymbols.radio_button_checked : ZSymbols.radio_button_unchecked,
           size: 18,
           color: selected == value ? ZColors.sky500 : ZInk.ghost(context),
         ),
