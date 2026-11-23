@@ -1,76 +1,91 @@
 import 'channel_client.dart';
+import 'conversation_state.dart';
 import 'method_probe.dart';
 
-/// Remote extension catalog of the connected desktop: MCP server statuses,
-/// plugins, project memories, hooks and output styles. One port owns all five
-/// channels (unlike the single-channel [AutomationPort]); every operation
-/// passes its channel explicitly to [call].
+/// Remote extension catalog of the connected desktop: MCP servers, plugins,
+/// skills, hooks and output styles. One port owns all five channels (unlike
+/// the single-channel [AutomationPort]); every operation passes its channel
+/// explicitly to [call].
 ///
-/// Method-name status (2026-11-22, live-probed desktop 3.19.1 — see
-/// `.trellis/tasks/11-21-extension-panels/research/probe-hooks-output-style.md`):
-/// - `listWorkspaceMcpServerStatuses` / `listPlugins` / `listProjectMemories` /
+/// Method-name status (2026-11-23, live-probed desktop 4.0.0 — Gate 0 records
+/// in `.trellis/tasks/11-23-extension-management/research/`: `write-probe.md`,
+/// `mcp-scope.md`, `hook-identity.md`; earlier probes stay historical):
+/// - Reads `listWorkspaceMcpServerStatuses` / `listPlugins` / `skills.list` /
 ///   `loadHooks` / `listStyles` are CONFIRMED reachable.
-/// - `getHooks` / `listHooks` / `getStyles` do NOT exist (live "Method not
-///   found"), so they stay out of the candidate tables (ADR-0003: a candidate
-///   table lists real alternatives, never invented fallbacks).
-/// - `getUserStylesDirectory` exists but is out of scope (no display need).
+/// - Writes `setWorkspaceMcpTrust` / `setPluginEnabled` / `skills.setEnabled` /
+///   `setActiveStyle` were exercised live (write → re-read → restore).
+///   `grantWorkspaceHookTrust` (Wave 4 trust probe, 2026-11-23) and `saveHooks`
+///   (final-check switch probe, 2026-11-24) were also exercised live on 4.0.0;
+///   both records live in the task `research/` directory.
+/// - The previously guessed hook/style read aliases do NOT exist (live
+///   "Method not found"), so they stay out of the candidate tables (ADR-0003:
+///   a candidate table lists real alternatives, never invented fallbacks).
+/// - The memory domain was removed from the extension surface; project
+///   memories are not part of this task.
 ///
-/// Wire schema of the five payloads (zod-style, from
-/// `.local-archive/asar3182/host/chunk-IEBWXNOE.js` + the 3.19.1 live probe):
+/// Wire schema (flat workspace scope; the nested `{workspace: {...}}` object is
+/// the desktop-internal service schema and is rejected by the channel):
 /// ```text
-/// // The remote channel takes the workspace scope FLATTENED on the payload
-/// // (the nested `{workspace: {...}}` object is the desktop-internal service
-/// // schema and is rejected by the channel handler). The client never sends
-/// // `workspaceKey`; the desktop resolves it from `workspacePath`.
 /// workspaceScope = { workspacePath: string, workspaceIdentity?: string }
 ///
-/// mcpStatuses(workspaceScope) -> {
+/// mcpStatuses({...workspaceScope, mode: 'status'}) -> {
 ///   statuses: record<serverName, {
 ///     status: 'connecting'|'connected'|'disabled'|'disconnected'|'failed'|'untrusted',
-///     workspaceTrust?: string,
+///     workspaceTrust?: {              // only project-declared, distinct servers
+///       declarationDigest: string,    // empty = no switch, "missing digest"
+///       sourcePaths: list<string>,    // files declaring the server; empty = read-only
+///       display: string, trusted: bool, configuredEnabled: bool,
+///       transport?: 'stdio'|'http'|'sse',
+///     },
 ///     transport: 'stdio'|'http'|'sse',
 ///     toolCount: number(int >= 0),
 ///     updatedAt: string,
 ///     error?: string, failureKind?: string,
-///     protocolEra?: string,          // 3.19.1 addition, not consumed
+///     scope?: 'user'|'workspace',     // NOT emitted by 4.0.0; compat parse only
 ///   }>,
 /// }
 ///
-/// plugins({...workspaceScope, configScope: 'workspace'}) -> {
-///   plugins: list<{
-///     id: string, name: string, version?: string, description?: string,
-///     enabled: boolean,
-///     enabledSource?: 'user'|'workspace',  // missing = inherited default
-///     packageStatus?: string,
-///     // author / rootPath / skillCount / marketplace / components … not consumed
-///   }>,
-///   diagnostics: list<{code, message, pluginId, severity}>,
-/// }
+/// setMcpTrust({...workspaceScope, serverName, declarationDigest, trusted})
+///   -> { accepted: bool, reasonCode?: string }
 ///
-/// setPluginEnabled({...workspaceScope, pluginId, enabled, scope: 'workspace'})
-///   -> { plugin?: pluginItem, enabled?: boolean }
+/// plugins({...workspaceScope, configScope: 'user'}) -> {plugins, diagnostics}
+/// setPluginEnabled({...workspaceScope, pluginId, enabled, scope: 'user'})
+///   -> { plugin?: pluginItem, enabled?: bool }
 ///
-/// projectMemories() -> list<{
-///   id: string, label: string, updatedAt: string,
-///   files: list<{name, path, kind, size, updatedAt}>,
-/// }>
+/// skills({...workspaceScope, provider: 'glm'})
+///   -> { skills: list<skillItem>, capability?, diagnostics? }  // or a bare list
+/// setSkillEnabled({...workspaceScope, provider: 'glm', scope?, skillId, enabled})
+///   -> any, ignored
 ///
-/// hooks({workspacePath}) -> {
+/// hooks({...workspaceScope, workspaceIdentity}) -> {
 ///   hooks: list<{id, event, command, matcher?, enabled, editable,
-///                configuredState, location, timeout?, type?, workspaceHook?}>,
-///   hooksEnabled?: boolean,
-///   workspaceHookSnapshot?: map,     // first version does not consume it
+///                configuredState, location?, workspaceHook?, timeout?, type?}>,
+///   hooksEnabled?: bool,
+///   workspaceHookSnapshot?: map,
 /// }
+/// saveHooks({...workspaceScope, hooks: list<hookItem>}) -> any, ignored
+/// grantHookTrust({...workspaceScope, bundleDigest, hookDeclarationDigest})
+///   -> { accepted: bool, reasonCode?: string }
 ///
-/// outputStyles() -> {
-///   styles: list<{id, name, description, content, enabled, isBuiltIn}>,
-/// }
+/// outputStyles() -> {styles: list<styleItem>}
+/// setActiveStyle({styleId}) -> any, ignored
 /// ```
 ///
-/// `configScope` / `scope` are constants folded into the payload here: the
-/// first version only ever shows the workspace-effective view, so the list and
-/// the toggle cannot disagree (live evidence: `workspace` = workspace-effective
-/// state, `user` = user-level raw state).
+/// Gate 0 findings folded into this port:
+/// - MCP reads always send `mode: 'status'` (status only, never connect).
+///   4.0.0 emits no `scope`; user-level and same-name-merged entries carry no
+///   `workspaceTrust`, so trust presence is the project signal. The switch
+///   decision still fails closed on empty `sourcePaths` and on paths outside
+///   the current project ([mcpTrustActionable]).
+/// - Hook identity is request echo, not authority: 4.0.0 bootstraps report
+///   `workspaceIdentity: null`, and `loadHooks` echoes whatever was sent.
+///   The port backfills the real workspace path and sends the same value to
+///   reads, `saveHooks` and `grantHookTrust`; comparisons use
+///   [HookEntry.canTrustIn] against the real path.
+/// - Plugin list/toggle are user-scope: `configScope: 'user'` and
+///   `scope: 'user'` keep the list and the switch on the same view.
+/// - `skills.list` returns a large `body` per entry; [skills] keeps only the
+///   fields [SkillEntry] models.
 class ExtensionCatalogPort {
   /// Binds one channel RPC; the channel varies per operation.
   final Future<dynamic> Function(
@@ -86,63 +101,95 @@ class ExtensionCatalogPort {
   /// channels).
   static const Map<String, String> opChannels = {
     'mcpStatuses': Channels.mcpSync,
+    'setMcpTrust': Channels.mcpSync,
     'plugins': Channels.pluginManagement,
     'setPluginEnabled': Channels.pluginManagement,
-    'projectMemories': Channels.memory,
+    'skills': Channels.skills,
+    'setSkillEnabled': Channels.skills,
     'hooks': Channels.hooks,
+    'saveHooks': Channels.hooks,
+    'grantHookTrust': Channels.hooks,
     'outputStyles': Channels.outputStyle,
+    'setOutputStyle': Channels.outputStyle,
   };
 
-  /// Operation → candidate method names (live-confirmed name first). The read
-  /// operations carry no write method name; the single write operation
-  /// (`setPluginEnabled`) carries only its own method.
+  /// Operation → candidate method names (live-confirmed name first). Read
+  /// operations carry no write method name; every write operation carries
+  /// exactly its own method.
   static const Map<String, List<String>> opCandidates = {
     'mcpStatuses': ['listWorkspaceMcpServerStatuses'],
+    'setMcpTrust': ['setWorkspaceMcpTrust'],
     'plugins': ['listPlugins'],
     'setPluginEnabled': ['setPluginEnabled'],
-    'projectMemories': ['listProjectMemories'],
+    'skills': ['list'],
+    'setSkillEnabled': ['setEnabled'],
     'hooks': ['loadHooks'],
+    'saveHooks': ['saveHooks'],
+    'grantHookTrust': ['grantWorkspaceHookTrust'],
     'outputStyles': ['listStyles'],
+    'setOutputStyle': ['setActiveStyle'],
   };
 
   /// Read-only operations (their candidate tables must stay write-free).
   static const List<String> readOps = [
     'mcpStatuses',
     'plugins',
-    'projectMemories',
+    'skills',
     'hooks',
     'outputStyles',
   ];
 
-  /// Write operations of this port (the only one is the plugin toggle).
-  static const List<String> writeOps = ['setPluginEnabled'];
+  /// Write operations of this port.
+  static const List<String> writeOps = [
+    'setMcpTrust',
+    'setPluginEnabled',
+    'setSkillEnabled',
+    'saveHooks',
+    'grantHookTrust',
+    'setOutputStyle',
+  ];
 
   late final Map<String, MethodProbe> _probes = {
     for (final channel in opChannels.values.toSet())
       channel: MethodProbe((method, args) => call(channel, method, args)),
   };
 
-  Future<dynamic> _run(String op, Map<String, dynamic>? payload) {
+  Future<dynamic> _run(String op, Map<String, dynamic>? payload) async {
     final channel = opChannels[op];
     final candidates = opCandidates[op];
     if (channel == null || candidates == null) {
       throw ArgumentError.value(op, 'op', 'unknown extension catalog op');
     }
-    return _probes[channel]!.run(
-      op,
-      candidates,
-      argsOf: payload == null ? null : (_) => <Object?>[payload],
-    );
+    try {
+      return await _probes[channel]!.run(
+        op,
+        candidates,
+        argsOf: payload == null ? null : (_) => <Object?>[payload],
+      );
+    } on ChannelRpcError catch (e) {
+      // Old desktops: the whole classification is unsupported, not a
+      // transient failure. Other RPC errors (validation / transport) keep
+      // their original type so the page can offer a retry.
+      if (MethodProbe.missingMethod(e.message)) {
+        throw ExtensionUnsupportedException(op, channel, e.message);
+      }
+      rethrow;
+    }
   }
 
   // ------------------------------------------------------------------- MCP
 
-  /// MCP server statuses of [workspace] (read-only). The desktop answers a
-  /// record keyed by server name; this normalizes it to a list.
+  /// MCP server statuses of [workspace]. Always sends `mode: 'status'`: the
+  /// extension UI only reads state and must never make the desktop connect
+  /// idle servers. The desktop answers a record keyed by server name; this
+  /// normalizes it to a list.
   Future<List<McpServerStatus>> mcpStatuses({
     required Map<String, dynamic> workspace,
   }) async {
-    final res = await _run('mcpStatuses', {...workspace});
+    final res = await _run('mcpStatuses', {
+      ...workspace,
+      'mode': 'status',
+    });
     if (res is! Map) return const [];
     final statuses = res['statuses'];
     if (statuses is! Map) return const [];
@@ -158,16 +205,35 @@ class ExtensionCatalogPort {
     ];
   }
 
+  /// Grants or revokes trust for one project-declared MCP server. The digest
+  /// comes from the last [mcpStatuses] answer; the desktop rejects a stale
+  /// one with `accepted: false` + a reason code.
+  Future<McpTrustResult> setMcpTrust({
+    required Map<String, dynamic> workspace,
+    required String serverName,
+    required String declarationDigest,
+    required bool trusted,
+  }) async {
+    final res = await _run('setMcpTrust', {
+      ...workspace,
+      'serverName': serverName,
+      'declarationDigest': declarationDigest,
+      'trusted': trusted,
+    });
+    if (res is! Map) return const McpTrustResult(accepted: false);
+    return McpTrustResult.fromMap(Map<String, dynamic>.from(res));
+  }
+
   // --------------------------------------------------------------- plugins
 
-  /// Plugin list of [workspace] (`configScope: 'workspace'` = the effective
-  /// workspace view).
+  /// Plugin list of [workspace] in the user scope: the switch is user-wide,
+  /// so the list must show the same user-level state it toggles.
   Future<PluginCatalog> plugins({
     required Map<String, dynamic> workspace,
   }) async {
     final res = await _run('plugins', {
       ...workspace,
-      'configScope': 'workspace',
+      'configScope': 'user',
     });
     if (res is! Map) return const PluginCatalog();
     final list = res['plugins'];
@@ -189,9 +255,9 @@ class ExtensionCatalogPort {
     );
   }
 
-  /// Enables/disables one plugin (`scope: 'workspace'`, same view as the
-  /// list). The response is echoed back for the row backfill; missing fields
-  /// stay null so the UI can fall back to the submitted value.
+  /// Enables/disables one plugin (`scope: 'user'`, same view as the list).
+  /// The response is echoed back for the row backfill; missing fields stay
+  /// null so the UI can fall back to the submitted value.
   Future<PluginToggleResult> setPluginEnabled({
     required Map<String, dynamic> workspace,
     required String pluginId,
@@ -201,7 +267,7 @@ class ExtensionCatalogPort {
       ...workspace,
       'pluginId': pluginId,
       'enabled': enabled,
-      'scope': 'workspace',
+      'scope': 'user',
     });
     if (res is! Map) return const PluginToggleResult();
     final plugin = res['plugin'];
@@ -214,49 +280,124 @@ class ExtensionCatalogPort {
     );
   }
 
-  // -------------------------------------------------------------- memories
+  // ---------------------------------------------------------------- skills
 
-  /// Project memory directories (no workspace argument on the wire).
-  Future<List<MemoryDirectoryEntry>> projectMemories() async {
-    final res = await _run('projectMemories', null);
-    if (res is! List) return const [];
+  /// Skills of [workspace]. Accepts both the 4.0.0 envelope
+  /// `{skills, capability, diagnostics}` and a bare list; only the entries'
+  /// consumed fields are kept (`capability`, `diagnostics` and each entry's
+  /// large `body` are ignored).
+  Future<List<SkillEntry>> skills({
+    required Map<String, dynamic> workspace,
+  }) async {
+    final res = await _run('skills', {
+      ...workspace,
+      'provider': 'glm',
+    });
+    final raw = res is List ? res : (res is Map ? res['skills'] : null);
+    if (raw is! List) return const [];
     return [
-      for (final item in res)
-        if (item is Map)
-          if ('${item['id'] ?? ''}'.isNotEmpty)
-            MemoryDirectoryEntry.fromMap(Map<String, dynamic>.from(item)),
-    ];
+      for (final item in raw)
+        if (item is Map) SkillEntry(Map<String, dynamic>.from(item)),
+    ].where((s) => s.name.isNotEmpty).toList();
+  }
+
+  /// Enables/disables one non-plugin skill. [projectScope] is the
+  /// `{workspacePath, workspaceIdentity?}` of the selected project;
+  /// [entryScope] is the skill's own `workspace` / `user` scope. Plugin
+  /// skills are not writable and must not call this.
+  Future<void> setSkillEnabled({
+    required Map<String, dynamic> projectScope,
+    String provider = 'glm',
+    required String skillId,
+    required bool enabled,
+    String? entryScope,
+  }) async {
+    await _run('setSkillEnabled', {
+      ...projectScope,
+      'provider': provider,
+      if (entryScope != null && entryScope.isNotEmpty) 'scope': entryScope,
+      'skillId': skillId,
+      'enabled': enabled,
+    });
   }
 
   // ----------------------------------------------------------------- hooks
 
-  /// Hooks of [workspace] (read-only). The payload carries ONLY
-  /// `workspacePath` — the 3.19.1 probe sent exactly that and the identity
-  /// tolerance is unverified, so no extra key rides along.
+  /// Hooks of [workspace]. The payload carries the real workspace path as
+  /// `workspaceIdentity` (backfilled when the caller has none) because
+  /// 4.0.0 only echoes identity and never validates it.
   Future<HooksSnapshot> hooks({
     required Map<String, dynamic> workspace,
   }) async {
-    final res = await _run('hooks', {
-      'workspacePath': workspace['workspacePath'],
+    final res = await _run('hooks', _hookScope(workspace));
+    if (res is! Map) return const HooksSnapshot(complete: false);
+    return HooksSnapshot.fromMap(Map<String, dynamic>.from(res));
+  }
+
+  /// Saves the full hook list from a complete [snapshot], changing only the
+  /// `enabled` flag of [hookId]. The desktop rebuilds its event table from
+  /// the submitted list, so a partial list would delete configuration; an
+  /// incomplete snapshot or an unknown target is refused here.
+  Future<void> saveHooks({
+    required Map<String, dynamic> workspace,
+    required HooksSnapshot snapshot,
+    required String hookId,
+    required bool enabled,
+  }) async {
+    if (!snapshot.complete) {
+      throw StateError('cannot save an incomplete hooks snapshot');
+    }
+    var found = false;
+    final hooks = <Map<String, dynamic>>[];
+    for (final hook in snapshot.hooks) {
+      final target = hook.id == hookId;
+      if (target) found = true;
+      hooks.add(hook.toSaveJson(enabled: target ? enabled : null));
+    }
+    if (!found) {
+      throw ArgumentError.value(hookId, 'hookId', 'not in the hooks snapshot');
+    }
+    assert(hooks.length == snapshot.hooks.length);
+    await _run('saveHooks', {
+      ..._hookScope(workspace),
+      'hooks': hooks,
     });
-    if (res is! Map) return const HooksSnapshot();
-    final list = res['hooks'];
-    final enabled = res['hooksEnabled'];
-    return HooksSnapshot(
-      hooks: [
-        if (list is List)
-          for (final item in list)
-            if (item is Map)
-              if ('${item['id'] ?? ''}'.isNotEmpty)
-                HookEntry.fromMap(Map<String, dynamic>.from(item)),
-      ],
-      hooksEnabled: enabled is bool ? enabled : null,
-    );
+  }
+
+  /// Grants persistent trust for the project hook declaration identified by
+  /// the digests of the last [hooks] answer.
+  Future<HookTrustResult> grantHookTrust({
+    required Map<String, dynamic> workspace,
+    required String bundleDigest,
+    required String hookDeclarationDigest,
+  }) async {
+    final res = await _run('grantHookTrust', {
+      ..._hookScope(workspace),
+      'bundleDigest': bundleDigest,
+      'hookDeclarationDigest': hookDeclarationDigest,
+    });
+    if (res is! Map) return const HookTrustResult(accepted: false);
+    return HookTrustResult.fromMap(Map<String, dynamic>.from(res));
+  }
+
+  /// Read and write hooks payloads carry the same identity: the explicit one
+  /// when present, otherwise the real workspace path. 4.0.0 ignores
+  /// validation and echoes the request value, so both sides must agree.
+  static Map<String, dynamic> _hookScope(Map<String, dynamic> workspace) {
+    final scope = <String, dynamic>{...workspace};
+    final path = scope['workspacePath'];
+    final identity = scope['workspaceIdentity'];
+    if ((identity is! String || identity.isEmpty) &&
+        path is String &&
+        path.isNotEmpty) {
+      scope['workspaceIdentity'] = path;
+    }
+    return scope;
   }
 
   // ----------------------------------------------------------- output styles
 
-  /// Output styles (no arguments on the wire; read-only).
+  /// Output styles (no arguments on the wire).
   Future<List<OutputStyleEntry>> outputStyles() async {
     final res = await _run('outputStyles', null);
     if (res is! Map) return const [];
@@ -269,6 +410,26 @@ class ExtensionCatalogPort {
             OutputStyleEntry.fromMap(Map<String, dynamic>.from(item)),
     ];
   }
+
+  /// Activates one output style. The desktop writes the user-level setting;
+  /// the response is ignored and the page re-reads the list.
+  Future<void> setActiveStyle({required String styleId}) async {
+    await _run('setOutputStyle', {'styleId': styleId});
+  }
+}
+
+/// The desktop does not expose one of the methods this port needs: the
+/// extension classification is unsupported on that build. Distinct from
+/// transport / validation failures, which stay retryable.
+class ExtensionUnsupportedException implements Exception {
+  final String op;
+  final String channel;
+  final String message;
+
+  const ExtensionUnsupportedException(this.op, this.channel, this.message);
+
+  @override
+  String toString() => 'ExtensionUnsupportedException: $channel.$op: $message';
 }
 
 /// One MCP server entry, normalized from the `statuses` record.
@@ -281,6 +442,14 @@ class McpServerStatus {
   final String? error;
   final String? failureKind;
 
+  /// 4.0.0 does not emit `scope`; parsed only for older-desktop
+  /// compatibility and never used as the primary project signal.
+  final String? scope;
+
+  /// Project-declaration trust block; null for user-level, plugin-bundled
+  /// and same-name-merged entries.
+  final McpWorkspaceTrust? workspaceTrust;
+
   const McpServerStatus({
     required this.name,
     required this.status,
@@ -289,10 +458,12 @@ class McpServerStatus {
     this.updatedAt,
     this.error,
     this.failureKind,
+    this.scope,
+    this.workspaceTrust,
   });
 
-  /// Status vocabulary of the desktop schema (`ML` in 3.18.2). `error` is a
-  /// FIELD, not a status value.
+  /// Status vocabulary of the 4.0.0 desktop schema. `error` is a FIELD, not
+  /// a status value.
   static const knownStatuses = [
     'connecting',
     'connected',
@@ -304,20 +475,85 @@ class McpServerStatus {
 
   bool get isKnownStatus => knownStatuses.contains(status);
 
-  factory McpServerStatus.fromEntry(String name, Map<String, dynamic> raw) =>
-      McpServerStatus(
-        name: name,
-        status: '${raw['status'] ?? ''}',
+  factory McpServerStatus.fromEntry(String name, Map<String, dynamic> raw) {
+    final trust = raw['workspaceTrust'];
+    return McpServerStatus(
+      name: name,
+      status: '${raw['status'] ?? ''}',
+      transport: _text(raw['transport']),
+      toolCount: (raw['toolCount'] as num?)?.toInt(),
+      updatedAt: _text(raw['updatedAt']),
+      error: _text(raw['error']),
+      failureKind: _text(raw['failureKind']),
+      scope: _text(raw['scope']),
+      workspaceTrust: trust is Map
+          ? McpWorkspaceTrust.fromMap(Map<String, dynamic>.from(trust))
+          : null,
+    );
+  }
+}
+
+/// The `workspaceTrust` block of a project-declared MCP server. Missing
+/// fields fail closed: an empty digest hides the switch, and empty
+/// [sourcePaths] keeps the row read-only.
+class McpWorkspaceTrust {
+  /// Empty string when the desktop omits it; [hasDigest] is then false.
+  final String declarationDigest;
+
+  /// Files that declared the server (absolute paths). Used to prove the
+  /// trust belongs to the selected project; empty = fail-closed.
+  final List<String> sourcePaths;
+
+  final String display;
+  final bool trusted;
+
+  /// Missing field defaults to true (the desktop's own default); an explicit
+  /// false means the server is disabled at declaration level.
+  final bool configuredEnabled;
+  final String? transport;
+
+  const McpWorkspaceTrust({
+    this.declarationDigest = '',
+    this.sourcePaths = const [],
+    this.display = '',
+    this.trusted = false,
+    this.configuredEnabled = true,
+    this.transport,
+  });
+
+  bool get hasDigest => declarationDigest.isNotEmpty;
+
+  factory McpWorkspaceTrust.fromMap(Map<String, dynamic> raw) =>
+      McpWorkspaceTrust(
+        declarationDigest: _text(raw['declarationDigest']) ?? '',
+        sourcePaths: [
+          if (raw['sourcePaths'] is List)
+            for (final path in raw['sourcePaths'] as List)
+              if (path is String && path.isNotEmpty) path,
+        ],
+        display: _text(raw['display']) ?? '',
+        trusted: raw['trusted'] == true,
+        configuredEnabled: raw['configuredEnabled'] != false,
         transport: _text(raw['transport']),
-        toolCount: (raw['toolCount'] as num?)?.toInt(),
-        updatedAt: _text(raw['updatedAt']),
-        error: _text(raw['error']),
-        failureKind: _text(raw['failureKind']),
+      );
+}
+
+/// The `{accepted, reasonCode?}` answer of `setWorkspaceMcpTrust`.
+class McpTrustResult {
+  final bool accepted;
+  final String? reasonCode;
+
+  const McpTrustResult({required this.accepted, this.reasonCode});
+
+  factory McpTrustResult.fromMap(Map<String, dynamic> raw) => McpTrustResult(
+        accepted: raw['accepted'] == true,
+        reasonCode: _text(raw['reasonCode']),
       );
 }
 
 /// One plugin row. `enabledSource` is the optional origin
-/// (`user`/`workspace`); a missing field means the inherited default.
+/// (`user`/`workspace`); a missing field means the inherited default. The
+/// extension page reads it as a subtitle only, never as a scope gate.
 class PluginEntry {
   final String id;
   final String name;
@@ -402,73 +638,65 @@ class PluginToggleResult {
   const PluginToggleResult({this.plugin, this.enabled});
 }
 
-/// One project-memory directory (group + file members).
-class MemoryDirectoryEntry {
-  final String id;
-  final String label;
-  final String? updatedAt;
-  final List<MemoryFile> files;
+/// Structured `location` of one hook. A legacy string location is NOT
+/// converted: [HookEntry.location] stays null and the raw string remains in
+/// [HookEntry.raw].
+class HookLocation {
+  final String? source;
+  final String? scope;
+  final String? directoryPath;
+  final String? projectPath;
 
-  const MemoryDirectoryEntry({
-    required this.id,
-    required this.label,
-    this.updatedAt,
-    this.files = const [],
+  const HookLocation({
+    this.source,
+    this.scope,
+    this.directoryPath,
+    this.projectPath,
   });
 
-  factory MemoryDirectoryEntry.fromMap(Map<String, dynamic> raw) {
-    final files = raw['files'];
-    return MemoryDirectoryEntry(
-      id: '${raw['id'] ?? ''}',
-      label: '${raw['label'] ?? ''}',
-      updatedAt: _text(raw['updatedAt']),
-      files: [
-        if (files is List)
-          for (final item in files)
-            if (item is Map)
-              MemoryFile.fromMap(Map<String, dynamic>.from(item)),
-      ],
-    );
-  }
-}
-
-/// One file member of a project-memory directory.
-class MemoryFile {
-  final String name;
-  final String path;
-  final String? kind;
-  final int? size;
-  final String? updatedAt;
-
-  const MemoryFile({
-    required this.name,
-    required this.path,
-    this.kind,
-    this.size,
-    this.updatedAt,
-  });
-
-  factory MemoryFile.fromMap(Map<String, dynamic> raw) => MemoryFile(
-        name: '${raw['name'] ?? ''}',
-        path: '${raw['path'] ?? ''}',
-        kind: _text(raw['kind']),
-        size: (raw['size'] as num?)?.toInt(),
-        updatedAt: _text(raw['updatedAt']),
+  factory HookLocation.fromMap(Map<String, dynamic> raw) => HookLocation(
+        source: _text(raw['source']),
+        scope: _text(raw['scope']),
+        directoryPath: _text(raw['directoryPath']),
+        projectPath: _text(raw['projectPath']),
       );
 }
 
-/// The `{hooks, hooksEnabled?}` envelope of `loadHooks`.
-class HooksSnapshot {
-  final List<HookEntry> hooks;
+/// The `workspaceHook` block of a project hook. `scriptUnavailable` is not
+/// parsed: 4.0.0 has no source for it and the page never consumes it.
+class HookWorkspaceRef {
+  final String? workspaceIdentity;
+  final String? bundleDigest;
+  final String? hookDeclarationDigest;
+  final String? reviewItemId;
+  final int? sourceFileIndex;
 
-  /// Global hooks switch; null when the desktop omits the field (the header
-  /// row is then hidden instead of guessed).
-  final bool? hooksEnabled;
+  /// `not_applicable` / `pending_trust` / `trusted_persistent` /
+  /// `blocked_untrusted` / `blocked_policy` / `revoked` / `stale_digest`.
+  final String? trustState;
 
-  const HooksSnapshot({this.hooks = const [], this.hooksEnabled});
+  const HookWorkspaceRef({
+    this.workspaceIdentity,
+    this.bundleDigest,
+    this.hookDeclarationDigest,
+    this.reviewItemId,
+    this.sourceFileIndex,
+    this.trustState,
+  });
+
+  factory HookWorkspaceRef.fromMap(Map<String, dynamic> raw) =>
+      HookWorkspaceRef(
+        workspaceIdentity: _text(raw['workspaceIdentity']),
+        bundleDigest: _text(raw['bundleDigest']),
+        hookDeclarationDigest: _text(raw['hookDeclarationDigest']),
+        reviewItemId: _text(raw['reviewItemId']),
+        sourceFileIndex: (raw['sourceFileIndex'] as num?)?.toInt(),
+        trustState: _text(raw['trustState']),
+      );
 }
 
-/// One hook row (read-only).
+/// One hook row. [raw] keeps the original wire map so `saveHooks` can send
+/// the complete list back without losing fields this model does not consume.
 class HookEntry {
   final String id;
   final String event;
@@ -477,9 +705,11 @@ class HookEntry {
   final bool enabled;
   final bool editable;
   final String? configuredState;
-  final String? location;
+  final HookLocation? location;
   final int? timeout;
   final String? type;
+  final HookWorkspaceRef? workspaceHook;
+  final Map<String, dynamic> raw;
 
   const HookEntry({
     required this.id,
@@ -492,23 +722,156 @@ class HookEntry {
     this.location,
     this.timeout,
     this.type,
+    this.workspaceHook,
+    required this.raw,
   });
 
-  factory HookEntry.fromMap(Map<String, dynamic> raw) => HookEntry(
-        id: '${raw['id'] ?? ''}',
-        event: '${raw['event'] ?? ''}',
-        command: '${raw['command'] ?? ''}',
-        matcher: _text(raw['matcher']),
-        enabled: raw['enabled'] == true,
-        editable: raw['editable'] == true,
-        configuredState: _text(raw['configuredState']),
-        location: _text(raw['location']),
-        timeout: (raw['timeout'] as num?)?.toInt(),
-        type: _text(raw['type']),
+  factory HookEntry.fromMap(Map<String, dynamic> raw) {
+    final rawLocation = raw['location'];
+    final location = rawLocation is Map
+        ? HookLocation.fromMap(Map<String, dynamic>.from(rawLocation))
+        : null;
+    final rawWorkspace = raw['workspaceHook'];
+    final workspaceHook = rawWorkspace is Map
+        ? HookWorkspaceRef.fromMap(Map<String, dynamic>.from(rawWorkspace))
+        : null;
+    final explicitEditable = raw['editable'];
+    return HookEntry(
+      id: '${raw['id'] ?? ''}',
+      event: '${raw['event'] ?? ''}',
+      command: '${raw['command'] ?? ''}',
+      matcher: _text(raw['matcher']),
+      enabled: raw['enabled'] == true,
+      // Desktop default: no location or a zcode source is editable; a
+      // legacy string location (or claude/agents/plugin) is read-only
+      // unless the payload explicitly says editable.
+      editable: explicitEditable is bool
+          ? explicitEditable
+          : rawLocation == null || location?.source == 'zcode',
+      configuredState: _text(raw['configuredState']),
+      location: location,
+      timeout: (raw['timeout'] as num?)?.toInt(),
+      type: _text(raw['type']),
+      workspaceHook: workspaceHook,
+      raw: Map<String, dynamic>.from(raw),
+    );
+  }
+
+  bool get isProject => location?.scope == 'project';
+
+  /// zcode-sourced (or no location block at all). Only these rows get a
+  /// toggle; plugin/agents/claude hooks are read-only in this page.
+  bool get isZcode =>
+      location?.source == 'zcode' ||
+      (location == null && raw['location'] == null);
+
+  bool get needsTrust =>
+      workspaceHook != null &&
+      workspaceHook!.trustState != 'trusted_persistent';
+
+  bool get hasTrustDigests =>
+      (workspaceHook?.bundleDigest?.isNotEmpty ?? false) &&
+      (workspaceHook?.hookDeclarationDigest?.isNotEmpty ?? false);
+
+  bool get canTrust {
+    final state = workspaceHook?.trustState;
+    return needsTrust &&
+        hasTrustDigests &&
+        (state == 'pending_trust' ||
+            state == 'revoked' ||
+            state == 'stale_digest');
+  }
+
+  /// Trust button gate: the trust state must allow it and the identity, when
+  /// present, must equal the real selected project path. 4.0.0 only echoes
+  /// identity, so a null identity is allowed (the desktop resolves by path).
+  bool canTrustIn(Map<String, dynamic> scope) {
+    if (!canTrust) return false;
+    final identity = workspaceHook?.workspaceIdentity;
+    return identity == null || _samePath(identity, scope['workspacePath']);
+  }
+
+  bool get canToggle => editable && !needsTrust && isZcode;
+
+  /// The entry as `saveHooks` expects it: the original wire map with only
+  /// the requested `enabled` override applied.
+  Map<String, dynamic> toSaveJson({bool? enabled}) => {
+        ...raw,
+        if (enabled != null) 'enabled': enabled,
+      };
+}
+
+/// The `{hooks, hooksEnabled?, workspaceHookSnapshot?}` envelope of
+/// `loadHooks`. [complete] is false when the payload or any entry cannot be
+/// fully read; [saveHooks] refuses to write then.
+class HooksSnapshot {
+  final List<HookEntry> hooks;
+
+  /// Global hooks switch; null when the desktop omits the field (the header
+  /// row is then hidden instead of guessed).
+  final bool? hooksEnabled;
+
+  /// First version does not consume it; kept for the wire contract.
+  final Map<String, dynamic>? workspaceHookSnapshot;
+
+  final bool complete;
+
+  const HooksSnapshot({
+    this.hooks = const [],
+    this.hooksEnabled,
+    this.workspaceHookSnapshot,
+    this.complete = true,
+  });
+
+  factory HooksSnapshot.fromMap(Map<String, dynamic> raw) {
+    var complete = true;
+    final hooks = <HookEntry>[];
+    final list = raw['hooks'];
+    if (list is List) {
+      for (final item in list) {
+        if (item is! Map) {
+          complete = false;
+          continue;
+        }
+        final map = Map<String, dynamic>.from(item);
+        final id = map['id'];
+        if (id is! String || id.isEmpty) {
+          complete = false;
+          continue;
+        }
+        hooks.add(HookEntry.fromMap(map));
+      }
+    } else {
+      // A successful answer always carries the list; its absence must not
+      // turn into an empty save that wipes the desktop config.
+      complete = false;
+    }
+    final snapshot = raw['workspaceHookSnapshot'];
+    final enabled = raw['hooksEnabled'];
+    return HooksSnapshot(
+      hooks: hooks,
+      hooksEnabled: enabled is bool ? enabled : null,
+      workspaceHookSnapshot:
+          snapshot is Map ? Map<String, dynamic>.from(snapshot) : null,
+      complete: complete,
+    );
+  }
+}
+
+/// The `{accepted, reasonCode?}` answer of `grantWorkspaceHookTrust`.
+class HookTrustResult {
+  final bool accepted;
+  final String? reasonCode;
+
+  const HookTrustResult({required this.accepted, this.reasonCode});
+
+  factory HookTrustResult.fromMap(Map<String, dynamic> raw) => HookTrustResult(
+        accepted: raw['accepted'] == true,
+        reasonCode: _text(raw['reasonCode']),
       );
 }
 
-/// One output-style row (read-only).
+/// One output-style row.
 class OutputStyleEntry {
   final String id;
   final String name;
@@ -535,6 +898,60 @@ class OutputStyleEntry {
         enabled: raw['enabled'] == true,
         isBuiltIn: raw['isBuiltIn'] == true,
       );
+}
+
+/// Whether the MCP trust switch is actionable for [project].
+///
+/// Order matters and mirrors the row rendering: disabled / declaration
+/// disabled first, then trust presence and digest, then the optional legacy
+/// `scope` guard, then source-path ownership. The `scope` check only fires
+/// when an older desktop actually sends the field (4.0.0 never does).
+bool mcpTrustActionable(McpServerStatus item, Map<String, dynamic> project) {
+  final trust = item.workspaceTrust;
+  if (trust == null || !trust.hasDigest) return false;
+  if (item.status == 'disabled' || !trust.configuredEnabled) return false;
+  if (item.scope != null && item.scope != 'workspace') return false;
+  return _trustBelongsToWorkspace(trust, project['workspacePath']);
+}
+
+/// True when at least one declaration file sits inside [workspacePath].
+/// Empty source paths fail closed; the comparison is separator- and
+/// case-normalized, exact or separator-prefixed (`/repo` never matches
+/// `/repo2`).
+bool _trustBelongsToWorkspace(
+  McpWorkspaceTrust trust,
+  Object? workspacePath,
+) {
+  if (workspacePath is! String || workspacePath.isEmpty) return false;
+  if (trust.sourcePaths.isEmpty) return false;
+  for (final source in trust.sourcePaths) {
+    if (_pathWithin(source, workspacePath)) return true;
+  }
+  return false;
+}
+
+bool _pathWithin(String path, String root) {
+  final candidate = _normalizePath(path);
+  final base = _normalizePath(root);
+  if (candidate.isEmpty || base.isEmpty) return false;
+  if (candidate == base) return true;
+  if (base == '/') return candidate.startsWith('/');
+  return candidate.startsWith('$base/');
+}
+
+bool _samePath(String a, Object? b) {
+  if (b is! String || b.isEmpty) return false;
+  final left = _normalizePath(a);
+  final right = _normalizePath(b);
+  return left.isNotEmpty && left == right;
+}
+
+String _normalizePath(String path) {
+  var normalized = path.trim().replaceAll('\\', '/');
+  while (normalized.length > 1 && normalized.endsWith('/')) {
+    normalized = normalized.substring(0, normalized.length - 1);
+  }
+  return normalized.toLowerCase();
 }
 
 String? _text(Object? value) {

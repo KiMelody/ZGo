@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zgo/i18n/lexicon.dart';
 import 'package:zgo/protocol/channel_client.dart';
 import 'package:zgo/protocol/conversation.dart';
+import 'package:zgo/protocol/extension_catalog.dart';
 import 'package:zgo/protocol/remote_client.dart';
 import 'package:zgo/state/device_session.dart';
 import 'package:zgo/state/entitlement_poller.dart';
@@ -19,6 +20,8 @@ import 'package:zgo/ui/chat/chat_page.dart';
 import 'package:zgo/ui/chat/subagent_detail_page.dart';
 import 'package:zgo/ui/chat/timeline.dart';
 import 'package:zgo/ui/chat/workflow_run_page.dart';
+import 'package:zgo/ui/extension_panels_page.dart';
+import 'package:zgo/ui/extensions/extension_status_sheet.dart';
 import 'package:zgo/ui/quota_reset_dialog.dart';
 import 'package:zgo/ui/theme.dart';
 import 'package:zgo/ui/ui_settings.dart';
@@ -396,7 +399,108 @@ class _FailingPrepGateway extends FakeChatGateway {
       throw StateError('prep unavailable');
 }
 
-/// The composer TextField of one tab slot, default (visible-side) finder:
+/// Chat gateway that also implements [ExtensionCatalogHost], so the overflow
+/// menu exposes the extension status entry. The extension reads are recorded
+/// separately from the chat role calls.
+class _ExtensionChatGateway extends FakeChatGateway
+    implements ExtensionCatalogHost {
+  _ExtensionChatGateway() {
+    extensionCatalogPort = ExtensionCatalogPort(_call);
+  }
+
+  final List<(String, String, List<Object?>)> extensionCalls = [];
+
+  @override
+  late final ExtensionCatalogPort extensionCatalogPort;
+
+  @override
+  Map<String, dynamic>? get extensionScope =>
+      const {'workspacePath': '/repo/app'};
+
+  @override
+  List<Map<String, dynamic>> get extensionProjects => const [];
+
+  @override
+  bool get extensionScopeIsProject => true;
+
+  @override
+  bool get sessionReady => true;
+
+  Future<dynamic> _call(
+    String channel,
+    String method,
+    List<Object?> args,
+  ) async {
+    extensionCalls.add((channel, method, args));
+    switch (channel) {
+      case Channels.mcpSync:
+        if (method == 'listWorkspaceMcpServerStatuses') {
+          return {
+            'statuses': {
+              'alpha': {'status': 'connected'},
+              'beta': {
+                'status': 'untrusted',
+                'workspaceTrust': {
+                  'declarationDigest': 'digest',
+                  'sourcePaths': ['/repo/app/.zcode/config.json'],
+                  'trusted': false,
+                },
+              },
+            },
+          };
+        }
+        break;
+      case Channels.skills:
+        if (method == 'list') {
+          return {
+            'skills': [
+              {
+                'id': 's1',
+                'name': 'one',
+                'scope': 'workspace',
+                'enabled': true,
+              },
+            ],
+          };
+        }
+        break;
+      case Channels.hooks:
+        if (method == 'loadHooks') {
+          return {
+            'hooks': [
+              {
+                'id': 'h1',
+                'event': 'Stop',
+                'command': 'echo stop',
+                'enabled': true,
+                'editable': true,
+                'workspaceHook': {
+                  'workspaceIdentity': '/repo/app',
+                  'bundleDigest': 'bundle',
+                  'hookDeclarationDigest': 'decl',
+                  'trustState': 'pending_trust',
+                },
+                'location': {'source': 'zcode', 'scope': 'project'},
+              },
+            ],
+            'hooksEnabled': true,
+          };
+        }
+        break;
+      case Channels.pluginManagement:
+        if (method == 'listPlugins') {
+          return {'plugins': <Object>[], 'diagnostics': <Object>[]};
+        }
+        break;
+      case Channels.outputStyle:
+        if (method == 'listStyles') return {'styles': <Object>[]};
+        break;
+    }
+    throw StateError('unexpected $channel.$method');
+  }
+}
+
+
 /// it resolves only while that tab is on screen — the activation assertion
 /// of the creation-flow tests.
 Finder visibleComposerOf(String sessionId) => find.descendant(
@@ -3048,6 +3152,7 @@ void main() {
     expect(texts.indexOf('重命名任务'), lessThan(texts.indexOf('归档任务')));
     expect(texts.indexOf('归档任务'), lessThan(texts.indexOf('标记为未读')));
     expect(texts.indexOf('复制路径'), lessThan(texts.indexOf('复制会话 ID')));
+    expect(texts, isNot(contains('扩展状态')));
 
     await tester.tap(find.text('置顶任务'));
     await tester.pumpAndSettle();
@@ -3061,6 +3166,76 @@ void main() {
     await tester.tap(find.byTooltip('更多'));
     await tester.pumpAndSettle();
     expect(find.text('取消置顶任务'), findsOneWidget);
+  });
+
+  testWidgets('扩展状态 opens the read-only sheet and manages extensions', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final gateway = _ExtensionChatGateway();
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi', 'state': 'done'},
+    ]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    expect(find.text('扩展状态'), findsOneWidget);
+
+    await tester.tap(find.text('扩展状态'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ExtensionStatusSheet), findsOneWidget);
+    expect(find.text('只读状态'), findsOneWidget);
+    expect(find.text('2 个 · 1 已连接 · 1 待信任'), findsOneWidget);
+    expect(find.text('1 个 · 1 已启用'), findsOneWidget);
+    expect(find.text('1 个 · 1 待信任'), findsOneWidget);
+    expect(gateway.extensionCalls, hasLength(3));
+
+    await tester.tap(find.text('管理扩展'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ExtensionPanelsPage), findsOneWidget);
+    expect(find.text('当前设备'), findsOneWidget);
+    expect(find.text('扩展管理'), findsOneWidget);
+  });
+
+  testWidgets('renders the English extension status entry', (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final gateway = _ExtensionChatGateway();
+    await tester.pumpWidget(
+      wrap(
+        ChatPage(host: gateway, sessionId: 's1', title: 't'),
+        locale: 'en-US',
+      ),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi', 'state': 'done'},
+    ]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    expect(find.text('Extension status'), findsOneWidget);
+
+    await tester.tap(find.text('Extension status'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Extension status'), findsOneWidget);
+    expect(find.text('Read-only'), findsOneWidget);
+    expect(find.text('2 · 1 connected · 1 pending trust'), findsOneWidget);
+    expect(find.text('1 · 1 enabled'), findsOneWidget);
+    expect(find.text('1 · 1 pending trust'), findsOneWidget);
+    expect(find.text('Manage extensions'), findsOneWidget);
   });
 
   // ------------------------------------- jump-to-bottom button

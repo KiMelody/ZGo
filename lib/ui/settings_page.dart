@@ -8,13 +8,11 @@ import 'package:url_launcher/url_launcher.dart';
 import '../notifications/keepalive_controller.dart';
 import '../notifications/notification_service.dart';
 import '../plan/plan_account.dart';
-import '../state/device_session.dart';
 import '../state/device_store.dart';
 import '../state/quota_watch.dart';
 import '../update/app_channel.dart';
 import '../update/update_service.dart';
 import 'about_page.dart';
-import 'extension_panels_page.dart';
 import 'plan_page.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
@@ -40,10 +38,6 @@ class SettingsPage extends StatefulWidget {
   /// hosts without notifications — the master switch then just persists.
   final NotificationService? notifications;
 
-  /// Device-session hub, injected only by the composition root. Null hides
-  /// the remote extension-panels entry (tests and hosts without a native
-  /// list keep the pre-existing page unchanged).
-  final DeviceSessionHub? hub;
   const SettingsPage({
     super.key,
     required this.store,
@@ -53,7 +47,6 @@ class SettingsPage extends StatefulWidget {
     this.quotaWatch,
     this.plan,
     this.notifications,
-    this.hub,
   });
 
   @override
@@ -531,24 +524,6 @@ class _SettingsPageState extends State<SettingsPage> {
                     trailing: const Icon(ZSymbols.chevron_right),
                     onTap: () => Navigator.of(context).push(zRoute(
                       (_) => PlanPage(controller: widget.plan!),
-                    )),
-                  ),
-                ],
-                // Remote extension management (MCP / plugins / memories /
-                // hooks / output styles). Only rendered when the composition
-                // root wires the session hub; the panels load on entry.
-                if (widget.hub != null) ...[
-                  _header(context, tr(context, 'settings.extensions.title')),
-                  ListTile(
-                    leading: const Icon(ZSymbols.extension),
-                    title: Text(tr(context, 'settings.extensions.title')),
-                    subtitle: Text(tr(context, 'settings.extensions.hint')),
-                    trailing: const Icon(ZSymbols.chevron_right),
-                    onTap: () => Navigator.of(context).push(zRoute(
-                      (_) => ExtensionPanelsPage(
-                        store: widget.store,
-                        hub: widget.hub!,
-                      ),
                     )),
                   ),
                 ],

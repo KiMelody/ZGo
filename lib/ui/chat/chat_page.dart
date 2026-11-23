@@ -18,11 +18,14 @@ import '../../state/entitlement_poller.dart';
 import '../../state/new_task_defaults.dart';
 import '../../state/quota_reset.dart';
 import '../../state/side_chat_registry.dart';
+import '../extension_panels_page.dart';
+import '../extensions/extension_status_sheet.dart';
 import '../quota_reset_dialog.dart';
 import '../slash_items.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
 import '../widgets/pressable.dart';
+import '../widgets/sheet_scaffold.dart';
 import 'confirm_gate.dart';
 import 'copy_mappings.dart';
 import 'error_detail_sheet.dart';
@@ -3313,11 +3316,43 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
         _showUsageSheet();
       case 'plans':
         _showPlansSheet();
+      case 'extensions':
+        _showExtensionStatus();
       case 'deleteSession':
         if (sessionId != null) {
           _deleteSession(sessionId);
         }
     }
+  }
+
+  /// Read-only extension status of the active workspace. The manage entry
+  /// closes this sheet and pushes the same overview the device menu uses,
+  /// with `deviceLabel: null` so it reads as the current device.
+  void _showExtensionStatus() {
+    final host = widget.host;
+    if (host is! ExtensionCatalogHost || !mounted) return;
+    final extHost = host as ExtensionCatalogHost;
+    showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: false,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => zSheetScaffold(
+        sheetContext,
+        child: ExtensionStatusSheet(
+          host: extHost,
+          onManage: () {
+            Navigator.of(sheetContext).pop();
+            Navigator.of(context).push(
+              zRoute((_) => ExtensionPanelsPage(
+                    host: extHost,
+                    deviceLabel: null,
+                  )),
+            );
+          },
+        ),
+      ),
+    );
   }
 
   /// Delete confirmation (tasks.action.delete*): the task is removed
@@ -3420,6 +3455,8 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     _menuItem('compact', ZSymbols.compress, 'chat.more.compact'),
     _menuItem('usage', ZSymbols.query_stats, 'chat.more.usage'),
     _menuItem('plans', ZSymbols.checklist, 'chat.more.plans'),
+    if (widget.host is ExtensionCatalogHost)
+      _menuItem('extensions', ZSymbols.extension, 'chat.more.extensions'),
     const PopupMenuDivider(),
     _menuItem('deleteSession', ZSymbols.delete, 'tasks.action.delete'),
   ];

@@ -424,6 +424,17 @@ abstract interface class ExtensionCatalogHost {
   /// (`kind`/`label`/`workspacePurpose`…) never leaks into the payload.
   Map<String, dynamic>? get extensionScope;
 
+  /// Projects the extension panels can target: non-conversation workspaces,
+  /// excluding the default conversation container and drafts, keeping
+  /// worktrees. Each entry is `{workspacePath, workspaceIdentity, label}`;
+  /// `workspaceIdentity` falls back to the real path (4.0.0 bootstraps omit
+  /// it, and hook responses only echo whatever was sent).
+  List<Map<String, dynamic>> get extensionProjects;
+
+  /// Whether the active workspace is one of [extensionProjects], matched by
+  /// path only (identity is request-echo and never authoritative).
+  bool get extensionScopeIsProject;
+
   /// `status == connected && !kicked && error == null` — the panels'
   /// "device connected" precondition. The host itself is the session, so
   /// "session exists" is implied by a non-null host (the page handles the
@@ -4008,11 +4019,17 @@ class DeviceSession extends ChangeNotifier
   @override
   Map<String, dynamic> get automationScope => offPeakScope;
 
-  /// Extension catalog of the connected desktop (five channels). Every read
-  /// rides [callChannelQuiet]: a stale desktop's unknown methods must leave
-  /// the section empty, never tri-strike a channel into a link rebuild
-  /// (PRD R6). The single write (plugin toggle) rides the same seam — its
-  /// failure is surfaced by the page's SnackBar, not by the link lifecycle.
+  /// Extension catalog of the connected desktop (MCP, plugins, skills, hooks,
+  /// output styles). Every read and write rides [callChannelQuiet]: a stale
+  /// desktop's unknown methods must leave the section unsupported, never
+  /// tri-strike a channel into a link rebuild (PRD R6). Writes (MCP trust,
+  /// plugin/skill toggles, hooks save/trust, output style) use the same seam;
+  /// their failures surface in the page's SnackBar, not in the link lifecycle.
+  ///
+  /// Desktop 4.0.0 (Gate 0, 2026-11-23): MCP status entries carry a
+  /// `workspaceTrust` object and no `scope`; hook reads echo the request
+  /// identity, so reads and writes send the same real workspace path. See
+  /// `protocol/extension_catalog.dart`.
   @override
   late final ExtensionCatalogPort extensionCatalogPort =
       ExtensionCatalogPort(callChannelQuiet);
@@ -4032,6 +4049,51 @@ class DeviceSession extends ChangeNotifier
       if (ws['workspaceIdentity'] != null)
         'workspaceIdentity': ws['workspaceIdentity'],
     };
+  }
+
+  /// Project list for the extension panels: drop conversation workspaces
+  /// (purpose marker or `draft-*` path), the default conversation container
+  /// (`<home>/.zcode/workspace/default`), and rows without a path. Worktrees
+  /// stay: they can own project-level config. Order follows [_workspaces].
+  /// The projection carries only the three page keys; identity falls back to
+  /// the real path because 4.0.0 bootstraps leave it null.
+  @override
+  List<Map<String, dynamic>> get extensionProjects {
+    final projects = <Map<String, dynamic>>[];
+    for (final ws in workspaces) {
+      if (isConversationWorkspace(ws)) continue;
+      final path = ws['workspacePath'];
+      if (path is! String || path.isEmpty) continue;
+      final normalized = path.replaceAll(r'\', '/').toLowerCase();
+      if (normalized.endsWith('/.zcode/workspace/default')) continue;
+      final label = ws['label'];
+      final identity = ws['workspaceIdentity'];
+      projects.add({
+        'workspacePath': path,
+        'workspaceIdentity':
+            identity is String && identity.isNotEmpty ? identity : path,
+        'label': label is String ? label : '',
+      });
+    }
+    return projects;
+  }
+
+  /// Path-only membership test: the active workspace may be a draft or the
+  /// default container (both excluded from [extensionProjects]), and the
+  /// identity is request-echo, so it must not decide this.
+  @override
+  bool get extensionScopeIsProject {
+    final scope = extensionScope;
+    if (scope == null) return false;
+    final path = scope['workspacePath'];
+    if (path is! String || path.isEmpty) return false;
+    for (final project in extensionProjects) {
+      final projectPath = project['workspacePath'];
+      if (projectPath is String && _sameExtensionPath(projectPath, path)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// "A usable session sits behind the panels": connected, not kicked, no
@@ -5946,4 +6008,19 @@ class _ManagedChannelListener {
       cancel();
     } catch (_) {}
   }
+}
+
+/// Path identity for the extension project projection: separators and case
+/// are normalized so a Windows spelling and its slash twin agree.
+bool _sameExtensionPath(String a, String b) {
+  String normalize(String path) {
+    var normalized = path.trim().replaceAll(r'\', '/');
+    while (normalized.length > 1 && normalized.endsWith('/')) {
+      normalized = normalized.substring(0, normalized.length - 1);
+    }
+    return normalized.toLowerCase();
+  }
+
+  final left = normalize(a);
+  return left.isNotEmpty && left == normalize(b);
 }

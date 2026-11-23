@@ -1055,7 +1055,6 @@ class _DevicesPageState extends State<DevicesPage>
                 quotaWatch: widget.quotaWatch,
                 plan: widget.plan,
                 notifications: widget.notifications,
-                hub: widget.hub,
               ),
             )),
           ),

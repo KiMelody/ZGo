@@ -50,6 +50,11 @@ class SkillEntry {
   final String? argumentHint;
   final bool enabled;
 
+  /// Owning plugin of a `scope == 'plugin'` skill (wire-optional). The
+  /// extension page shows it as the read-only subtitle.
+  final String? pluginName;
+  final String? pluginId;
+
   /// Internal: wire constructor, exposed for the transport file split
   /// out of this library; not public API.
   SkillEntry(Map raw)
@@ -59,7 +64,15 @@ class SkillEntry {
       scope = '${raw['scope'] ?? 'workspace'}',
       description = raw['description'] as String?,
       argumentHint = raw['argumentHint'] as String?,
-      enabled = raw['enabled'] != false;
+      enabled = raw['enabled'] != false,
+      pluginName = raw['pluginName'] is String &&
+              (raw['pluginName'] as String).isNotEmpty
+          ? raw['pluginName'] as String
+          : null,
+      pluginId = raw['pluginId'] is String &&
+              (raw['pluginId'] as String).isNotEmpty
+          ? raw['pluginId'] as String
+          : null;
 }
 
 class ConfigOption {

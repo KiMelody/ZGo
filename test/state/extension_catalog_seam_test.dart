@@ -99,6 +99,23 @@ Future<DeviceSession> _connected(
   return session;
 }
 
+/// Fake session whose active workspace is decoupled from the seeded list:
+/// the projection tests need a draft/default/conversation row to be active
+/// while the project list still carries real projects.
+class _ActiveWorkspaceOverride extends FakeDeviceSession {
+  _ActiveWorkspaceOverride({
+    required super.deviceId,
+    required super.params,
+    required super.workspaces,
+    required this.active,
+  });
+
+  final Map<String, dynamic>? active;
+
+  @override
+  Map<String, dynamic>? get activeWorkspace => active;
+}
+
 void main() {
   test('extension reads ride the quiet seam: repeated timeouts never feed '
       'the tri-strike ledger (no rebuild)', () async {
@@ -116,7 +133,8 @@ void main() {
             workspace: const {'workspacePath': '/repo'}),
         () => session.extensionCatalogPort.plugins(
             workspace: const {'workspacePath': '/repo'}),
-        () => session.extensionCatalogPort.projectMemories(),
+        () => session.extensionCatalogPort.skills(
+            workspace: const {'workspacePath': '/repo'}),
         () => session.extensionCatalogPort.hooks(
             workspace: const {'workspacePath': '/repo'}),
         () => session.extensionCatalogPort.outputStyles(),
@@ -192,6 +210,139 @@ void main() {
     await fake.dispose();
   });
 
+  test('extensionProjects filters conversation/default/draft, keeps worktree '
+      'and backfills identity', () async {
+    final fake = FakeDeviceSession(
+      deviceId: 'd1',
+      params: _params(),
+      workspaces: const [
+        {
+          'workspacePath': '/repo/app',
+          'workspaceIdentity': 'app-id',
+          'label': 'App',
+          'workspacePurpose': 'project',
+        },
+        {
+          'workspacePath': '/home/.zcode/workspace/default',
+          'workspacePurpose': 'conversation',
+          'label': 'Default',
+        },
+        {
+          'workspacePath': '/home/.zcode/workspace/draft-123',
+          'kind': 'local',
+          'label': 'draft-123',
+        },
+        {
+          'workspacePath': '/repo/worktree',
+          'workspaceIdentity': 'wt-id',
+          'label': 'Worktree',
+          'workspacePurpose': 'project',
+        },
+        {
+          'workspacePath': '/repo/no-identity',
+          'label': 'No identity',
+        },
+        {'workspacePath': '', 'label': 'Empty path'},
+      ],
+    );
+
+    expect(fake.extensionProjects, [
+      {
+        'workspacePath': '/repo/app',
+        'workspaceIdentity': 'app-id',
+        'label': 'App',
+      },
+      {
+        'workspacePath': '/repo/worktree',
+        'workspaceIdentity': 'wt-id',
+        'label': 'Worktree',
+      },
+      {
+        'workspacePath': '/repo/no-identity',
+        'workspaceIdentity': '/repo/no-identity',
+        'label': 'No identity',
+      },
+    ]);
+    await fake.dispose();
+  });
+
+  test('extensionScopeIsProject matches by path only, never identity', () async {
+    final workspaces = [
+      {
+        'workspacePath': '/repo/app',
+        'workspaceIdentity': 'app-id',
+        'label': 'App',
+      },
+      {
+        'workspacePath': '/repo/other',
+        'workspaceIdentity': 'other-id',
+        'label': 'Other',
+      },
+    ];
+    final projectActive = _ActiveWorkspaceOverride(
+      deviceId: 'd1',
+      params: _params(),
+      workspaces: workspaces,
+      active: const {
+        'workspacePath': '/repo/app',
+        'workspaceIdentity': 'echoed-identity',
+      },
+    );
+    expect(projectActive.extensionScopeIsProject, isTrue,
+        reason: 'identity is request-echo and must not decide membership');
+
+    final draftActive = _ActiveWorkspaceOverride(
+      deviceId: 'd2',
+      params: _params(),
+      workspaces: workspaces,
+      active: const {
+        'workspacePath': '/home/.zcode/workspace/draft-1',
+        'workspaceIdentity': 'draft-id',
+      },
+    );
+    expect(draftActive.extensionScopeIsProject, isFalse);
+
+    final defaultActive = _ActiveWorkspaceOverride(
+      deviceId: 'd3',
+      params: _params(),
+      workspaces: workspaces,
+      active: const {
+        'workspacePath': '/home/.zcode/workspace/default',
+        'workspaceIdentity': 'default-id',
+      },
+    );
+    expect(defaultActive.extensionScopeIsProject, isFalse);
+
+    final conversationActive = _ActiveWorkspaceOverride(
+      deviceId: 'd4',
+      params: _params(),
+      workspaces: workspaces,
+      active: const {
+        'workspacePath': '/repo/chat',
+        'workspaceIdentity': 'chat-id',
+        'workspacePurpose': 'conversation',
+      },
+    );
+    expect(conversationActive.extensionScopeIsProject, isFalse);
+
+    final noActive = _ActiveWorkspaceOverride(
+      deviceId: 'd5',
+      params: _params(),
+      workspaces: workspaces,
+      active: null,
+    );
+    expect(noActive.extensionScope, isNull);
+    expect(noActive.extensionScopeIsProject, isFalse);
+    expect(noActive.extensionProjects, hasLength(2),
+        reason: 'the project list does not depend on an active workspace');
+
+    await projectActive.dispose();
+    await draftActive.dispose();
+    await defaultActive.dispose();
+    await conversationActive.dispose();
+    await noActive.dispose();
+  });
+
   test('extensionScope is null when no workspace is active', () async {
     // A real session that never opened a workspace reports no scope.
     final session = DeviceSession(
@@ -243,7 +394,7 @@ void main() {
       ..handler = (channel, method, args) async => switch (channel) {
             Channels.mcpSync => {'statuses': {}},
             Channels.pluginManagement => {'plugins': [], 'diagnostics': []},
-            Channels.memory => <Object>[],
+            Channels.skills => {'skills': <Object>[]},
             Channels.hooks => {'hooks': <Object>[]},
             Channels.outputStyle => {'styles': <Object>[]},
             _ => throw StateError('unexpected $channel'),
@@ -253,14 +404,14 @@ void main() {
 
     await port.mcpStatuses(workspace: const {'workspacePath': '/repo'});
     await port.plugins(workspace: const {'workspacePath': '/repo'});
-    await port.projectMemories();
+    await port.skills(workspace: const {'workspacePath': '/repo'});
     await port.hooks(workspace: const {'workspacePath': '/repo'});
     await port.outputStyles();
 
     expect(gate.calls.map((c) => c.$1), [
       Channels.mcpSync,
       Channels.pluginManagement,
-      Channels.memory,
+      Channels.skills,
       Channels.hooks,
       Channels.outputStyle,
     ]);
