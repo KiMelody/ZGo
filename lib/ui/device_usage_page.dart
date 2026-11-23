@@ -426,10 +426,10 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
               width: 44,
               height: 44,
               decoration: BoxDecoration(
-                color: ZColors.sky500.withValues(alpha: 0.15),
+                color: ZInk.accentSoft(context, alpha: 0.15),
                 borderRadius: BorderRadius.circular(ZRadius.tile),
               ),
-              child: const Icon(ZSymbols.bolt, color: ZColors.sky500),
+              child: Icon(ZSymbols.bolt, color: ZInk.accent(context)),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -557,7 +557,7 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
                   countMain
                       ? trP(context, 'usageRpc.primaryCount', ['$count'])
                       : _fmtPct(left),
-                  style: ZType.display.copyWith(color: ZColors.sky500),
+                  style: ZType.display.copyWith(color: ZInk.accent(context)),
                 ),
               ],
             ),
@@ -570,7 +570,7 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
                 value: (left / 100).clamp(0.0, 1.0),
                 minHeight: ZSpacing.progressBar,
                 backgroundColor: ZInk.barTrack(context),
-                valueColor: const AlwaysStoppedAnimation(ZColors.sky500),
+                valueColor: AlwaysStoppedAnimation(ZInk.accent(context)),
               ),
             ),
             if (caption.isNotEmpty) ...[
@@ -615,7 +615,7 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
                 Text(
                   count is num ? fmtTokenCount(count) : '${count ?? '-'}',
                   style: ZType.display.copyWith(
-                    color: ZColors.sky500,
+                    color: ZInk.accent(context),
                   ),
                 ),
               ],
@@ -628,7 +628,7 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
                 value: (left ?? 0) / 100,
                 minHeight: ZSpacing.progressBar,
                 backgroundColor: ZInk.barTrack(context),
-                valueColor: const AlwaysStoppedAnimation(ZColors.sky500),
+                valueColor: AlwaysStoppedAnimation(ZInk.accent(context)),
               ),
             ),
             const SizedBox(height: 6),
@@ -963,7 +963,7 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
                     },
                     style: ZType.caption.copyWith(
                       color:
-                          _appRange == r ? ZColors.sky500 : ZInk.muted(context),
+                          _appRange == r ? ZInk.accent(context) : ZInk.muted(context),
                       fontWeight:
                           _appRange == r ? FontWeight.w600 : FontWeight.w400,
                     ),

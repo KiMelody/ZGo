@@ -105,7 +105,7 @@ class _UsageStatsPageState extends State<UsageStatsPage> {
                         Text(
                           trP(context, 'usage.opens', ['${d.useCount}']),
                           style: ZType.bodyStrong.copyWith(
-                              color: ZColors.sky500,
+                              color: ZInk.accent(context),
                           ),
                         ),
                       ],
@@ -128,7 +128,7 @@ class _UsageStatsPageState extends State<UsageStatsPage> {
         padding: const EdgeInsets.all(ZSpacing.card),
         child: Row(
           children: [
-            Icon(icon, size: 20, color: ZColors.sky500),
+            Icon(icon, size: 20, color: ZInk.accent(context)),
             const SizedBox(width: 10),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,

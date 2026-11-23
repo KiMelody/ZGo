@@ -19,6 +19,7 @@ import '../protocol/connection_params.dart';
 import '../protocol/conversation.dart';
 import '../protocol/conversation_quote.dart';
 import '../protocol/desktop_capabilities.dart';
+import '../protocol/extension_catalog.dart';
 import '../protocol/file_service.dart';
 import '../protocol/git_service.dart';
 import '../protocol/id.dart' show generateUuid;
@@ -410,6 +411,24 @@ abstract interface class OffPeakHost {
   /// `prepareWorkspace` fallback loader when the availability payload ships
   /// no `allowedModels`.
   Future<WorkspacePrep> prepareWorkspace();
+}
+
+/// What the extension-management panels need from a device link: the catalog
+/// port, the projected active-workspace scope and whether a usable session
+/// sits behind them. [DeviceSession] implements this; tests fake it.
+abstract interface class ExtensionCatalogHost {
+  ExtensionCatalogPort get extensionCatalogPort;
+
+  /// Active-workspace scope projected to `{workspacePath,
+  /// workspaceIdentity?}`; null = no active workspace. The raw bootstrap row
+  /// (`kind`/`label`/`workspacePurpose`…) never leaks into the payload.
+  Map<String, dynamic>? get extensionScope;
+
+  /// `status == connected && !kicked && error == null` — the panels'
+  /// "device connected" precondition. The host itself is the session, so
+  /// "session exists" is implied by a non-null host (the page handles the
+  /// null-host branch separately).
+  bool get sessionReady;
 }
 
 /// A device link the notification hub can observe: live task phases plus
@@ -891,6 +910,7 @@ class DeviceSession extends ChangeNotifier
     implements
         AutomationHost,
         OffPeakHost,
+        ExtensionCatalogHost,
         NotifiableSession,
         ChatPageHost,
         TaskOpenHost,
@@ -1599,10 +1619,17 @@ class DeviceSession extends ChangeNotifier
   /// escalates nothing — the 30s cadence retries naturally, and a refresh
   /// failure is contractually silent).
   late final MethodProbe _overviewProbe = MethodProbe(
-    (method, args) => _callChannelQuiet(Channels.zcodeTask, method, args),
+    (method, args) => callChannelQuiet(Channels.zcodeTask, method, args),
   );
 
-  Future<dynamic> _callChannelQuiet(
+  /// Silent channel RPC: the bridge-health gate and the RPC timeout both
+  /// throw to the caller WITHOUT touching the link supervisor's ledger (no
+  /// [callChannel] tri-strike, no gate-timeout escalation). Reserved for
+  /// decorative reads whose failure must stay invisible to the link
+  /// lifecycle — task-overview legs, task-row branch chips, and the extension
+  /// panels' five reads (PRD R6: a stale desktop's unknown methods must
+  /// degrade to an empty section, never rebuild the link).
+  Future<dynamic> callChannelQuiet(
     String channel,
     String method,
     List<Object?> args,
@@ -1615,11 +1642,11 @@ class DeviceSession extends ChangeNotifier
 
   /// Quiet `git` port of the task-row branch chips. The branch label is a
   /// decorative poll like the overview legs, so it rides
-  /// [_callChannelQuiet] and NEVER [callChannel]: one missing git channel or
+  /// [callChannelQuiet] and NEVER [callChannel]: one missing git channel or
   /// timed-out RPC would otherwise feed the link supervisor's tri-strike
   /// ledger (`noteChannelLevelFailure`) and rebuild the link for a chip.
   late final GitPort _taskBranchGit = GitPort(
-    (method, args) => _callChannelQuiet(Channels.git, method, args),
+    (method, args) => callChannelQuiet(Channels.git, method, args),
   );
 
   /// Read-only branch chip label of one task row — the UI never issues RPCs
@@ -1802,7 +1829,7 @@ class DeviceSession extends ChangeNotifier
         dispose: _disposeSidecar,
         available: () => _conversation != null,
         probeDeleted: (scope) => probeListDeletedTaskIds(
-          (method, args) => _callChannelQuiet(Channels.zcodeTask, method, args),
+          (method, args) => callChannelQuiet(Channels.zcodeTask, method, args),
           scope: scope,
         ),
         relayRows: () => relayTasks,
@@ -3980,6 +4007,39 @@ class DeviceSession extends ChangeNotifier
 
   @override
   Map<String, dynamic> get automationScope => offPeakScope;
+
+  /// Extension catalog of the connected desktop (five channels). Every read
+  /// rides [callChannelQuiet]: a stale desktop's unknown methods must leave
+  /// the section empty, never tri-strike a channel into a link rebuild
+  /// (PRD R6). The single write (plugin toggle) rides the same seam — its
+  /// failure is surfaced by the page's SnackBar, not by the link lifecycle.
+  @override
+  late final ExtensionCatalogPort extensionCatalogPort =
+      ExtensionCatalogPort(callChannelQuiet);
+
+  /// Active-workspace scope for the extension panels, projected to the two
+  /// wire keys. Null (no active workspace) is the page's second empty state.
+  /// Reads the public getter so a fake subclass answers with its own seeded
+  /// workspace (same discipline as [_resumeProbeEligible]).
+  @override
+  Map<String, dynamic>? get extensionScope {
+    final ws = activeWorkspace;
+    if (ws == null) return null;
+    final path = ws['workspacePath'];
+    if (path is! String || path.isEmpty) return null;
+    return {
+      'workspacePath': path,
+      if (ws['workspaceIdentity'] != null)
+        'workspaceIdentity': ws['workspaceIdentity'],
+    };
+  }
+
+  /// "A usable session sits behind the panels": connected, not kicked, no
+  /// recorded error. Deliberately narrower than [status] alone — a kicked or
+  /// errored session still reports `connected` in some teardown windows.
+  @override
+  bool get sessionReady =>
+      status == DeviceStatus.connected && !kicked && error == null;
 
   /// mobile-view-state-update for the ACTIVE workspace (the
   /// phone reports which workspace/task it is looking at; the desktop shows

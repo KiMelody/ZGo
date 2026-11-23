@@ -55,6 +55,19 @@ class ZColors {
   static const sky50 = Color(0xFFF0F9FF);
   static const sky950 = Color(0xFF082F49);
 
+  /// Light-mode brand accent (2026-11-23 light lift): the sky500 family is
+  /// too pale on the #F0EEF1 page. 5.32:1 on white, 4.62:1 on the page —
+  /// WCAG AA body text. Dark and OLED keep sky400/sky500/sky600 untouched;
+  /// component code reads the [ZInk.accent] family, never this directly.
+  static const brandLight = Color(0xFF0066DD);
+
+  /// Light-mode brand accent for text-tier foregrounds on the tile / inset /
+  /// brand-tint ladder, where [brandLight] falls short of AA body text
+  /// (4.33:1 on #E9E7EA, 3.80:1 on #DBD9DD). 5.96:1 on the tile, 5.23:1 on
+  /// the inset, 4.97:1 on a 12% tint over a tile. Read it through
+  /// [ZInk.accentText] / [ZInk.accentBrightText].
+  static const brandLightDeep = Color(0xFF0052B4);
+
   // Status.
   static const danger = Color(0xFFFF5C5C); // dark destructive
   static const dangerLight = Color(0xFFE03131); // light destructive
@@ -613,6 +626,45 @@ class ZInk {
       ? ZColors.pillSuccessFgDark
       : ZColors.pillSuccessContainerFgLight;
 
+  // Brand accent family (2026-11-23 light lift): dark keeps the historical
+  // sky values pixel-identical, light collapses all three families onto
+  // [ZColors.brandLight]. Read brand accents through these slots — the
+  // color guard (tool/ui_color_guard.py) rejects direct sky tokens.
+
+  /// Original sky500 family: text, icons, links, switch tracks, slider
+  /// rails, progress fills, button fills and input focus rings.
+  static Color accent(BuildContext c) =>
+      _dark(c) ? ZColors.sky500 : ZColors.brandLight;
+
+  /// Original sky400 family: bright status glyphs and dots.
+  static Color accentBright(BuildContext c) =>
+      _dark(c) ? ZColors.sky400 : ZColors.brandLight;
+
+  /// Original sky600 family: deep accents (the pre-lift light link tone).
+  static Color accentDeep(BuildContext c) =>
+      _dark(c) ? ZColors.sky600 : ZColors.brandLight;
+
+  /// Original sky500 family for text-tier foregrounds on the tile / inset /
+  /// brand-tint ladder: light deepens to [ZColors.brandLightDeep] so 11-14px
+  /// text keeps AA (4.33:1 with [accent] on the tile is short). Ordinary
+  /// page / card text keeps [accent].
+  static Color accentText(BuildContext c) =>
+      _dark(c) ? ZColors.sky500 : ZColors.brandLightDeep;
+
+  /// Original sky400 family for text-tier foregrounds on the tile / inset /
+  /// brand-tint ladder (same contract as [accentText]).
+  static Color accentBrightText(BuildContext c) =>
+      _dark(c) ? ZColors.sky400 : ZColors.brandLightDeep;
+
+  /// [accent] at an explicit alpha: tinted fills, foregrounds and borders.
+  /// The alpha is required so each call site keeps its own strength.
+  static Color accentSoft(BuildContext c, {required double alpha}) =>
+      accent(c).withValues(alpha: alpha);
+
+  /// [accentBright] at an explicit alpha (same contract as [accentSoft]).
+  static Color accentBrightSoft(BuildContext c, {required double alpha}) =>
+      accentBright(c).withValues(alpha: alpha);
+
   /// Neutral glyph tone (slash popup icons): foreground family.
   static Color iconNeutral(BuildContext c) =>
       _dark(c) ? ZColors.neutral300 : ZColors.neutral500;
@@ -737,6 +789,12 @@ ThemeData buildLightTheme() {
 
 ThemeData _base(ColorScheme scheme, Color background, Color card,
     Color border, Color foreground, {bool oled = false}) {
+  // Brand fill for the context-free components below (focus ring, FAB,
+  // slider rail, switch track): dark keeps the historical sky500, light
+  // uses the 11-23 brand blue. Same branch as [ZInk.accent].
+  final brandFill = scheme.brightness == Brightness.dark
+      ? ZColors.sky500
+      : ZColors.brandLight;
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
@@ -812,7 +870,7 @@ ThemeData _base(ColorScheme scheme, Color background, Color card,
           borderSide: BorderSide(color: border)),
       focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(ZRadius.field),
-          borderSide: const BorderSide(color: ZColors.sky500)),
+          borderSide: BorderSide(color: brandFill)),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
@@ -841,33 +899,33 @@ ThemeData _base(ColorScheme scheme, Color background, Color card,
     // the M3 default falls back to the text-color primary (white-on-white
     // inversion). Brand sky fill + white glyph, the same pairing as the
     // device-card running badge.
-    floatingActionButtonTheme: const FloatingActionButtonThemeData(
-      backgroundColor: ZColors.sky500,
+    floatingActionButtonTheme: FloatingActionButtonThemeData(
+      backgroundColor: brandFill,
       foregroundColor: Colors.white,
     ),
     // Settings sliders (quota threshold / expiry leads) sit bare on the
     // page background: the M3 default inactive track (the card color) is
-    // invisible there. Active track + thumb ride the brand sky; the
-    // inactive track takes the [ZInk.ghost] of this mode (α .30 dark /
+    // invisible there. Active track + thumb ride the mode's brand accent;
+    // the inactive track takes the [ZInk.ghost] of this mode (α .30 dark /
     // .40 light — mirrored because _base() has no BuildContext).
     // trackHeight stays on the SDK default (4).
     sliderTheme: SliderThemeData(
-      activeTrackColor: ZColors.sky500,
-      thumbColor: ZColors.sky500,
+      activeTrackColor: brandFill,
+      thumbColor: brandFill,
       inactiveTrackColor: foreground.withValues(
           alpha: scheme.brightness == Brightness.dark ? 0.30 : 0.40),
-      // Drag bubble rides the same sky as the active track (M3 default would
-      // fall back to the neutral text primary, clashing with the sky rail).
-      valueIndicatorColor: ZColors.sky500,
+      // Drag bubble rides the same accent as the active track (M3 default
+      // would fall back to the neutral text primary, clashing with the rail).
+      valueIndicatorColor: brandFill,
       valueIndicatorTextStyle: const TextStyle(color: Colors.white),
     ),
     // Provider-settings page switches (enable provider / disable model):
-    // active track rides the brand sky accent, inactive track stays on the
-    // hairline border tone; thumbs neutral in both states.
+    // active track rides the mode's brand accent, inactive track stays on
+    // the hairline border tone; thumbs neutral in both states.
     switchTheme: SwitchThemeData(
       trackColor: WidgetStateProperty.resolveWith((states) => states
               .contains(WidgetState.selected)
-          ? ZColors.sky500
+          ? brandFill
           : border),
       thumbColor: WidgetStateProperty.resolveWith((states) => states
               .contains(WidgetState.selected)

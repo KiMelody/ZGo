@@ -5032,7 +5032,7 @@ void main() {
     // The whole card stays inside the 200dp pre-list banner run.
     expect(tester.getSize(banner).height, lessThan(200));
 
-    // Light theme: the links deepen to sky600.
+    // Light theme: the links ride the 2026-11-23 brand blue.
     final lightGateway = FakeChatGateway()
       ..entitlementResult = okQuota(
         {'count': 0, 'percentage': 100, 'isShow': true},
@@ -5053,8 +5053,10 @@ void main() {
     ]);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('quotaWarningBanner')), findsOneWidget);
-    expect(actionTone('切换模型'), ZColors.sky600);
-    expect(actionTone('查看用量'), ZColors.sky600);
+    // The banner floor is danger 15% over inset: the text slot reads 4.57:1
+    // there, brandLight only 3.32:1.
+    expect(actionTone('切换模型'), ZColors.brandLightDeep);
+    expect(actionTone('查看用量'), ZColors.brandLightDeep);
   });
 
   testWidgets('expired Start-plan snapshot lights the warning banner with '

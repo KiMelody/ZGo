@@ -820,7 +820,7 @@ class _TaskListPageState extends State<TaskListPage>
                           : ZSymbols.inventory,
                       size: 16,
                     ),
-                    color: _showArchived ? ZColors.sky500 : ZInk.muted(context),
+                    color: _showArchived ? ZInk.accent(context) : ZInk.muted(context),
                     visualDensity: VisualDensity.compact,
                     onPressed: () =>
                         setState(() => _showArchived = !_showArchived),
@@ -2014,7 +2014,7 @@ class _TaskListPageState extends State<TaskListPage>
   /// Desktop task-group palette (7 colors on the web; live frames observed
   /// 'purple'/'blue'/...). Unknown names fall back neutral.
   Color _groupColor(String? name) => switch (name) {
-    'blue' => ZColors.sky500,
+    'blue' => ZInk.accent(context),
     'green' => ZColors.success,
     'red' => ZColors.danger,
     'yellow' => ZColors.warning,
@@ -2700,9 +2700,11 @@ class _TaskListPageState extends State<TaskListPage>
   /// Left-swipe quick actions shared by the task rows: the same three verbs
   /// the long-press sheet offers for a fast pass over the list (归档 /
   /// 标记未读 / 删除). Delete keeps its confirmation dialog. Colors are
-  /// FOREGROUND tones on the neutral tray: brand sky for archive (dark
-  /// sky400 / light sky600), the sheet's neutral for read/unread, and the
-  /// destructive tone for delete — same language as the sheet entries.
+  /// FOREGROUND tones on the neutral tray: the brand accent for archive
+  /// ([ZInk.accentBrightText] — the tray is a tile surface, so light
+  /// uses the deepened text tone), the sheet's neutral for read/unread,
+  /// and the destructive tone for delete — same language as the sheet
+  /// entries.
   ///
   /// C1 (10-05) draft awareness: a draft row (sessions-index only, no
   /// registry anchor) can never resolve a registry mutation, so the archive
@@ -2718,8 +2720,7 @@ class _TaskListPageState extends State<TaskListPage>
     final archived = entry.raw['archived'] == true;
     final unread = entry.raw['unreadAt'] != null;
     final isDraft = sessionOnlyIds.contains(entry.sessionId);
-    final archiveFg =
-        ZInk.isDark(context) ? ZColors.sky400 : ZColors.sky600;
+    final archiveFg = ZInk.accentBrightText(context);
     return [
       if (!isDraft)
         SwipeAction(
@@ -3786,9 +3787,9 @@ class _TaskListPageState extends State<TaskListPage>
   (String, Color) _phaseVisual(String phase) {
     switch (phase) {
       case 'running':
-        return (tr(context, 'phase.running'), ZColors.sky500);
+        return (tr(context, 'phase.running'), ZInk.accent(context));
       case 'prewarming':
-        return (tr(context, 'phase.prewarming'), ZColors.sky400);
+        return (tr(context, 'phase.prewarming'), ZInk.accentBright(context));
       case 'completedSuccess':
         return (tr(context, 'phase.completedSuccess'), ZColors.success);
       case 'completedInterrupted':
@@ -3975,12 +3976,12 @@ class _ConnectionBanner extends StatelessWidget {
       title = tr(context, 'status.stage.$stage');
       body = tr(context, 'status.stage.$stage.body');
       icon = ZSymbols.sync;
-      color = ZColors.sky400;
+      color = ZInk.accentBright(context);
     } else if (s.status == DeviceStatus.connecting) {
       title = tr(context, 'status.connecting');
       body = tr(context, 'tasks.banner.connecting');
       icon = ZSymbols.sync;
-      color = ZColors.sky400;
+      color = ZInk.accentBright(context);
     } else {
       // Provider-not-ready is a device-level dead end (the desktop cannot
       // start any runtime until configured); cold-runtime never reaches
@@ -4650,8 +4651,8 @@ class _TaskRowViewState extends State<_TaskRowView> {
                           Container(
                             width: ZListRow.dot,
                             height: ZListRow.dot,
-                            decoration: const BoxDecoration(
-                              color: ZColors.sky500,
+                            decoration: BoxDecoration(
+                              color: ZInk.accent(context),
                               shape: BoxShape.circle,
                             ),
                           ),

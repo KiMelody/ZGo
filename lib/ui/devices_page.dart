@@ -1055,6 +1055,7 @@ class _DevicesPageState extends State<DevicesPage>
                 quotaWatch: widget.quotaWatch,
                 plan: widget.plan,
                 notifications: widget.notifications,
+                hub: widget.hub,
               ),
             )),
           ),
@@ -1228,11 +1229,11 @@ class _DevicesPageState extends State<DevicesPage>
                           width: 72,
                           height: 72,
                           decoration: BoxDecoration(
-                            color: ZColors.sky500.withValues(alpha: 0.12),
+                            color: ZInk.accentSoft(context, alpha: 0.12),
                             borderRadius: BorderRadius.circular(ZRadius.field),
                           ),
-                          child: const Icon(ZSymbols.devices,
-                              size: 36, color: ZColors.sky500),
+                          child: Icon(ZSymbols.devices,
+                              size: 36, color: ZInk.accent(context)),
                         ),
                         const SizedBox(height: 20),
                         Text(tr(context, 'devices.empty.title'),
@@ -1558,7 +1559,7 @@ class _DevicesPageState extends State<DevicesPage>
     final running = session?.runningTaskCount ?? 0;
     final dotColor = switch (session?.status) {
       DeviceStatus.connected => ZInk.successTone(context),
-      DeviceStatus.connecting => ZColors.sky500,
+      DeviceStatus.connecting => ZInk.accent(context),
       DeviceStatus.error => ZInk.dangerTone(context),
       _ => ZColors.neutral400,
     };
@@ -1569,13 +1570,13 @@ class _DevicesPageState extends State<DevicesPage>
           width: ZListRow.leadingSize,
           height: ZListRow.leadingSize,
           decoration: BoxDecoration(
-            color: ZColors.sky500.withValues(alpha: 0.12),
+            color: ZInk.accentSoft(context, alpha: 0.12),
             borderRadius: BorderRadius.circular(ZRadius.field),
           ),
           child: Icon(
             pinned ? ZSymbols.push_pin : ZSymbols.desktop_windows,
             size: ZListRow.leadingIcon,
-            color: ZColors.sky500,
+            color: ZInk.accent(context),
           ),
         ),
         Positioned(
@@ -1599,7 +1600,7 @@ class _DevicesPageState extends State<DevicesPage>
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
               decoration: BoxDecoration(
-                color: ZColors.sky500,
+                color: ZInk.accent(context),
                 borderRadius: BorderRadius.circular(ZRadius.field),
                 border: Border.all(
                     color: Theme.of(context).colorScheme.surface, width: 2),
@@ -1628,7 +1629,7 @@ class _DevicesPageState extends State<DevicesPage>
     // the terminal state and must never be papered over by a stage.
     final showStage = stage != null && session?.kicked != true;
     final (status, color) = showStage
-        ? (tr(context, 'status.stage.$stage'), ZColors.sky500)
+        ? (tr(context, 'status.stage.$stage'), ZInk.accent(context))
         : switch (session?.status) {
             DeviceStatus.connected =>
               session != null && session.runningTaskCount > 0
@@ -1637,7 +1638,7 @@ class _DevicesPageState extends State<DevicesPage>
                       ZInk.successTone(context))
                   : (tr(context, 'status.online'), ZInk.successTone(context)),
             DeviceStatus.connecting =>
-              (tr(context, 'status.connecting'), ZColors.sky500),
+              (tr(context, 'status.connecting'), ZInk.accent(context)),
             DeviceStatus.error => session?.failureReason == 'auth-required'
                 ? (tr(context, 'status.authRequired'), ZInk.dangerTone(context))
                 : session?.kicked == true

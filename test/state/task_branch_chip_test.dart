@@ -604,7 +604,7 @@ void main() {
 
     expect(created, 1,
         reason: 'using callChannel would tri-strike the git channel into a '
-            'rebuild; the chip must ride _callChannelQuiet');
+            'rebuild; the chip must ride callChannelQuiet');
     expect(session.status, DeviceStatus.connected);
     expect(gate.gitCalls, 3, reason: 'one timeout attempt per round');
     await session.dispose();

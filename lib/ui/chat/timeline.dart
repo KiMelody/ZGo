@@ -2357,7 +2357,7 @@ class _FeedbackButton extends StatelessWidget {
       icon: Icon(
         icon,
         size: 15,
-        color: active ? ZColors.sky500 : ZInk.ghost(context),
+        color: active ? ZInk.accent(context) : ZInk.ghost(context),
       ),
       tooltip: tooltip,
       onPressed: onTap,
@@ -2445,7 +2445,7 @@ class _ReasoningTile extends StatelessWidget {
                 Icon(
                   ZSymbols.psychology,
                   size: ZTile.iconSize,
-                  color: streaming ? ZColors.sky400 : ZInk.faint(context),
+                  color: streaming ? ZInk.accentBright(context) : ZInk.faint(context),
                 ),
                 const SizedBox(width: 8),
                 Text(
@@ -2568,7 +2568,7 @@ class _ToolCallTileState extends State<_ToolCallTile> {
     // Icon glyph comes from the module ([toolRowSemantics]); only the tint
     // stays here because it is theme-dependent.
     final color = switch (status) {
-      'running' || 'inputStreaming' || 'pendingApproval' => ZColors.sky400,
+      'running' || 'inputStreaming' || 'pendingApproval' => ZInk.accentBright(context),
       'success' => ZInk.successTone(context),
       'error' => ZInk.dangerTone(context),
       'cancelled' => ZInk.warningTone(context),
@@ -2847,7 +2847,7 @@ class _ToolCallTileState extends State<_ToolCallTile> {
                 base,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: style.copyWith(color: ZColors.sky500),
+                style: style.copyWith(color: ZInk.accentText(context)),
               ),
             ),
           ),
@@ -2908,7 +2908,7 @@ class _ToolCallTileState extends State<_ToolCallTile> {
                       child: Icon(
                         ZSymbols.open_in_new,
                         size: 12,
-                        color: ZColors.sky500,
+                        color: ZInk.accent(context),
                       ),
                     ),
                     const SizedBox(width: 4),
@@ -2919,7 +2919,7 @@ class _ToolCallTileState extends State<_ToolCallTile> {
                         overflow: TextOverflow.ellipsis,
                         style: ZType.caption.copyWith(
                           fontFamily: 'monospace',
-                          color: ZColors.sky500,
+                          color: ZInk.accentText(context),
                         ),
                       ),
                     ),
@@ -3216,8 +3216,8 @@ class _ProgressRow extends StatelessWidget {
                                 value: fraction.clamp(0.0, 1.0),
                                 minHeight: ZSpacing.progressBar,
                                 backgroundColor: ZInk.barTrack(context),
-                                valueColor: const AlwaysStoppedAnimation(
-                                  ZColors.sky400,
+                                valueColor: AlwaysStoppedAnimation(
+                                  ZInk.accentBright(context),
                                 ),
                               ),
                             ),
@@ -3837,6 +3837,10 @@ class _TimelineMarkerWidget extends StatelessWidget {
     final marker = row['marker'];
     if (marker is! Map) return const SizedBox.shrink();
     final type = '${marker['type'] ?? ''}';
+    // The compact chip's fill stays on the brand tint base while its 11-12px
+    // text deepens: 10% of the lifted #0066DD behind #0052B4 reads 5.52:1 on
+    // the light page; a deep-tinted fill would darken the chip itself.
+    final compactChip = type == 'compact';
 
     final (icon, text, color) = switch (type) {
       'compact' => (
@@ -3851,7 +3855,7 @@ class _TimelineMarkerWidget extends StatelessWidget {
           else
             '',
         ]),
-        ZColors.sky500,
+        ZInk.accentText(context),
       ),
       'forkNotice' => (
         ZSymbols.fork_right,
@@ -3905,7 +3909,9 @@ class _TimelineMarkerWidget extends StatelessWidget {
         margin: const EdgeInsets.symmetric(vertical: 6),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.1),
+          color: compactChip
+              ? ZInk.accentSoft(context, alpha: 0.1)
+              : color.withValues(alpha: 0.1),
           borderRadius: BorderRadius.circular(ZRadius.pill),
         ),
         child: Row(

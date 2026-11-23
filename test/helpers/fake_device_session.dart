@@ -215,6 +215,20 @@ class FakeDeviceSession extends DeviceSession {
     return null;
   }
 
+  /// Same routing for the silent seam (extension catalog reads), so those
+  /// tests program answers through the one [channelHandler] table too.
+  @override
+  Future<dynamic> callChannelQuiet(
+    String channel,
+    String method,
+    List<Object?> args,
+  ) async {
+    channelCalls.add((channel, method, args));
+    final handler = channelHandler;
+    if (handler != null) return handler(channel, method, args);
+    return null;
+  }
+
   /// Live desktop version (bootstrap-frame `desktopAppVersion`) for this
   /// never-connecting fake. The capability matrix reads the public
   /// [desktopAppVersion] getter, so setting this moves every

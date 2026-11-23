@@ -197,7 +197,7 @@ class _ScheduledPageState extends State<ScheduledPage> {
         ? (tr(context, 'sched.sent'), ZInk.successTone(context))
         : m.attempts >= MessageScheduler.maxAttempts
             ? (tr(context, 'sched.failed'), ZInk.dangerTone(context))
-            : (tr(context, 'sched.pending'), ZColors.sky500);
+            : (tr(context, 'sched.pending'), ZInk.accent(context));
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),

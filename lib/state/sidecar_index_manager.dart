@@ -64,7 +64,7 @@ class SidecarIndexManager {
   /// transport must exist).
   final bool Function() available;
 
-  /// Quiet tombstone probe (`_callChannelQuiet` + `probeListDeletedTaskIds`
+  /// Quiet tombstone probe (`callChannelQuiet` + `probeListDeletedTaskIds`
   /// on the session side): a miss must never feed the link ledger.
   final Future<Set<String>?> Function(Map<String, dynamic> scope) probeDeleted;
 

@@ -1065,7 +1065,7 @@ class WorkflowRunPage extends StatelessWidget {
       'errored' || 'failed' => ZInk.dangerTone(context),
       'stopped' || 'superseded' || 'unfinished' =>
         ZInk.warningTone(context),
-      'running' || 'executing' => ZColors.sky400,
+      'running' || 'executing' => ZInk.accentBrightText(context),
       'waiting' || 'parked' => ZInk.warningTone(context),
       _ => ZInk.faint(context),
     };

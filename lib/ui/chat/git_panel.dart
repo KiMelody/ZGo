@@ -1345,7 +1345,7 @@ Future<void> showGitBranchSwitcher(
                               : ZSymbols.radio_button_unchecked,
                           size: 18,
                           color: b.isCurrent
-                              ? ZColors.sky500
+                              ? ZInk.accent(sheetCtx)
                               : ZInk.faint(sheetCtx),
                         ),
                         title: Text(b.name, style: ZType.body),

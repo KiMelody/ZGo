@@ -456,7 +456,7 @@ class _UsageHeatmapCardState extends State<UsageHeatmapCard> {
         child: Text(
           label,
           style: ZType.caption.copyWith(
-            color: selected ? ZColors.sky500 : ZInk.muted(context),
+            color: selected ? ZInk.accent(context) : ZInk.muted(context),
             fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
           ),
         ),

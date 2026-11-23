@@ -149,7 +149,7 @@ class _AppMarkdownState extends State<AppMarkdown> {
       blockquoteDecoration: BoxDecoration(
         border: Border(
           left: BorderSide(
-              color: ZColors.sky500.withValues(alpha: 0.5), width: 3),
+              color: ZInk.accentSoft(context, alpha: 0.5), width: 3),
         ),
       ),
       blockquotePadding: EdgeInsets.only(left: 12, right: widget.proseRightInset),
@@ -164,7 +164,7 @@ class _AppMarkdownState extends State<AppMarkdown> {
         border: Border(top: BorderSide(color: ZInk.hairline(context))),
       ),
       a: ZType.body.copyWith(
-          color: ZColors.sky500, decoration: TextDecoration.underline),
+          color: ZInk.accent(context), decoration: TextDecoration.underline),
     );
 
     debugMarkdownBodiesBuilt++;

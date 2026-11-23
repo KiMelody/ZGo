@@ -489,13 +489,13 @@ class _AddProviderPageState extends State<_AddProviderPage> {
                               child: Row(
                                 children: [
                                   Icon(ZSymbols.add,
-                                      size: 18, color: ZColors.sky500),
+                                      size: 18, color: ZInk.accent(context)),
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
                                         tr(context, 'providers.addCustom'),
                                         style: ZType.body.copyWith(
-                                            color: ZColors.sky500)),
+                                            color: ZInk.accent(context))),
                                   ),
                                 ],
                               ),
@@ -1144,7 +1144,7 @@ class _ProviderDetailPageState extends State<_ProviderDetailPage> {
                   onPressed: () => _openApiKeyUrl(_templateApiKeyUrl(entry)!),
                   child: Text(tr(context, 'providers.getApiKey'),
                       style: ZType.sub
-                          .copyWith(color: ZColors.sky500)),
+                          .copyWith(color: ZInk.accent(context))),
                 ),
               ),
             for (final issue in entry.issues)
@@ -1211,13 +1211,13 @@ class _ProviderDetailPageState extends State<_ProviderDetailPage> {
                       onPressed: _fetchEndpointModels,
                       child: Text(tr(context, 'providers.fetchFromEndpoint'),
                           style: ZType.sub
-                              .copyWith(color: ZColors.sky500)),
+                              .copyWith(color: ZInk.accent(context))),
                     ),
                   TextButton(
                     onPressed: () => _showModelDialog(null),
                     child: Text(tr(context, 'providers.addModel'),
                         style:
-                            ZType.sub.copyWith(color: ZColors.sky500)),
+                            ZType.sub.copyWith(color: ZInk.accent(context))),
                   ),
                 ],
               ),
@@ -1288,16 +1288,16 @@ class _ProviderDetailPageState extends State<_ProviderDetailPage> {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 8, vertical: 1),
                         decoration: BoxDecoration(
-                          color: ZColors.sky500.withValues(alpha: 0.10),
+                          color: ZInk.accentSoft(context, alpha: 0.10),
                           borderRadius:
                               BorderRadius.circular(ZRadius.pill),
                           border: Border.all(
                               color:
-                                  ZColors.sky500.withValues(alpha: 0.45)),
+                                  ZInk.accentSoft(context, alpha: 0.45)),
                         ),
                         child: Text(tr(context, 'providers.capVision'),
                             style: ZType.caption
-                                .copyWith(color: ZColors.sky500)),
+                                .copyWith(color: ZInk.accentText(context))),
                       ),
                     ],
                   ],
@@ -1380,7 +1380,7 @@ class _ApiFormatField extends StatelessWidget {
                         : ZSymbols.radio_button_unchecked,
                     size: 18,
                     color: value == id
-                        ? ZColors.sky500
+                        ? ZInk.accent(context)
                         : ZInk.ghost(sheetCtx),
                   ),
                   title: Text(tr(sheetCtx, key),
@@ -1559,7 +1559,7 @@ class _ModelDialogState extends State<_ModelDialog> {
                         : ZSymbols.radio_button_unchecked,
                     size: 18,
                     color: _id.text.trim() == id
-                        ? ZColors.sky500
+                        ? ZInk.accent(context)
                         : ZInk.ghost(sheetCtx),
                   ),
                   title: Text(id,
@@ -1672,7 +1672,7 @@ class _ModelDialogState extends State<_ModelDialog> {
                               CircularProgressIndicator(strokeWidth: 2))
                       : Text(tr(context, 'providers.fetchFromEndpoint'),
                           style: ZType.sub
-                              .copyWith(color: ZColors.sky500)),
+                              .copyWith(color: ZInk.accent(context))),
                 ),
               ),
             const SizedBox(height: 10),

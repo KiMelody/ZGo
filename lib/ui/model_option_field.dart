@@ -179,7 +179,7 @@ class _ModelOptionFieldState extends State<ModelOptionField> {
       leading: Icon(
         selected ? ZSymbols.radio_button_checked : ZSymbols.radio_button_unchecked,
         size: 18,
-        color: selected ? ZColors.sky500 : ZInk.ghost(sheetCtx),
+        color: selected ? ZInk.accent(sheetCtx) : ZInk.ghost(sheetCtx),
       ),
       title: Text(name,
           style: ZType.body.copyWith(color: ZInk.solid(sheetCtx))),

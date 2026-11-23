@@ -423,7 +423,7 @@ Future<void> _pickTemplate() async {
                   children: [
                     Text(tr(sheetCtx, 'auto.tpl.${idea.key}.schedule'),
                         style:
-                            ZType.caption.copyWith(color: ZColors.sky500)),
+                            ZType.caption.copyWith(color: ZInk.accent(sheetCtx))),
                     Text(tr(sheetCtx, 'auto.tpl.${idea.key}.desc'),
                         style: ZType.caption.copyWith(color: ZInk.muted(sheetCtx))),
                   ],
@@ -1321,7 +1321,7 @@ class _CustomRepeatDialogState extends State<CustomRepeatDialog> {
         leading: Icon(
           selected == value ? ZSymbols.radio_button_checked : ZSymbols.radio_button_unchecked,
           size: 18,
-          color: selected == value ? ZColors.sky500 : ZInk.ghost(context),
+          color: selected == value ? ZInk.accent(context) : ZInk.ghost(context),
         ),
         title: Text(label, style: ZType.body),
         onTap: onPick,

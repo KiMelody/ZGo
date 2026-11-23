@@ -454,7 +454,7 @@ class _OffPeakPageState extends State<OffPeakPage>
         padding: const EdgeInsets.all(ZSpacing.card),
         child: Row(
           children: [
-            const Icon(ZSymbols.bolt, size: 18, color: ZColors.sky500),
+            Icon(ZSymbols.bolt, size: 18, color: ZInk.accent(context)),
             const SizedBox(width: 10),
             Expanded(
               child: Text(parts.join(' · '),
@@ -876,7 +876,7 @@ class _OffPeakPageState extends State<OffPeakPage>
   }
 
   (String, Color) _statusVisual(OffPeakTask task) => switch (task.status) {
-        'queued' => (tr(context, 'op.status.queued'), ZColors.sky500),
+        'queued' => (tr(context, 'op.status.queued'), ZInk.accent(context)),
         'running' => (tr(context, 'op.status.running'), ZInk.successTone(context)),
         'paused' => (tr(context, 'op.status.paused'), ZColors.neutral500),
         'completed' =>

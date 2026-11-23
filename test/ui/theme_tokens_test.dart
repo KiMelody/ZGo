@@ -1,8 +1,26 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:zgo/ui/phase_pill.dart';
 import 'package:zgo/ui/theme.dart';
+
+/// WCAG 2.x relative-luminance math, independent of the token resolver on
+/// purpose: a wrong brand hex must fail here, not stay self-consistent.
+double _linearChannel(double channel) => channel <= 0.04045
+    ? channel / 12.92
+    : math.pow((channel + 0.055) / 1.055, 2.4).toDouble();
+
+double contrastRatio(Color a, Color b) {
+  double luminance(Color c) =>
+      0.2126 * _linearChannel(c.r) +
+      0.7152 * _linearChannel(c.g) +
+      0.0722 * _linearChannel(c.b);
+  final la = luminance(a);
+  final lb = luminance(b);
+  return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05);
+}
 
 /// The 2026-09-19 ZInk slots: every light/dark pair comes from the
 /// theme-zai-* value table (design.md §1/§3, direct lifts). These asserts
@@ -204,21 +222,23 @@ void main() {
     final dark = buildDarkTheme();
     final light = buildLightTheme();
 
-    // FAB: brand sky fill + white glyph on both modes — the same pairing
-    // as the device-card running badge (the M3 default falls back to the
-    // text-color primary here, white-on-white).
+    // FAB: brand fill + white glyph on both modes — the same pairing as the
+    // device-card running badge (the M3 default falls back to the
+    // text-color primary here, white-on-white). Dark keeps sky500; light
+    // rides the 2026-11-23 brand blue.
     expect(dark.floatingActionButtonTheme.backgroundColor, ZColors.sky500);
     expect(dark.floatingActionButtonTheme.foregroundColor, Colors.white);
-    expect(light.floatingActionButtonTheme.backgroundColor, ZColors.sky500);
+    expect(light.floatingActionButtonTheme.backgroundColor,
+        ZColors.brandLight);
     expect(light.floatingActionButtonTheme.foregroundColor, Colors.white);
 
-    // Slider: active track + thumb = brand sky; inactive track = the
+    // Slider: active track + thumb = brand accent; inactive track = the
     // mode's ZInk.ghost so it stays visible on the page background (the
     // M3 default picks the card color, ~1.3:1 against dark background).
     expect(dark.sliderTheme.activeTrackColor, ZColors.sky500);
     expect(dark.sliderTheme.thumbColor, ZColors.sky500);
-    expect(light.sliderTheme.activeTrackColor, ZColors.sky500);
-    expect(light.sliderTheme.thumbColor, ZColors.sky500);
+    expect(light.sliderTheme.activeTrackColor, ZColors.brandLight);
+    expect(light.sliderTheme.thumbColor, ZColors.brandLight);
     final (darkGhost, lightGhost) = await capture(tester, ZInk.ghost);
     expect(dark.sliderTheme.inactiveTrackColor, darkGhost);
     expect(light.sliderTheme.inactiveTrackColor, lightGhost);
@@ -226,9 +246,168 @@ void main() {
     // _base() cannot drift silently.
     expect(darkGhost, ZColors.neutral200.withValues(alpha: 0.30));
     expect(lightGhost, ZColors.neutral700.withValues(alpha: 0.40));
-    // Drag bubble rides the same sky as the active track.
+    // Drag bubble rides the same accent as the active track.
     expect(dark.sliderTheme.valueIndicatorColor, ZColors.sky500);
-    expect(light.sliderTheme.valueIndicatorColor, ZColors.sky500);
+    expect(light.sliderTheme.valueIndicatorColor, ZColors.brandLight);
+  });
+
+  test('light brand wiring: switch track + focus ring use brandLight', () {
+    final dark = buildDarkTheme();
+    final light = buildLightTheme();
+
+    expect(light.switchTheme.trackColor!.resolve({WidgetState.selected}),
+        ZColors.brandLight);
+    expect(dark.switchTheme.trackColor!.resolve({WidgetState.selected}),
+        ZColors.sky500);
+    // The off track stays on the hairline border tone, not the brand fill.
+    expect(light.switchTheme.trackColor!.resolve(<WidgetState>{}),
+        const Color(0x1A0D0D0D));
+    expect(dark.switchTheme.trackColor!.resolve(<WidgetState>{}),
+        const Color(0x1AFFFFFF));
+
+    expect(
+      (light.inputDecorationTheme.focusedBorder! as OutlineInputBorder)
+          .borderSide
+          .color,
+      ZColors.brandLight,
+    );
+    expect(
+      (dark.inputDecorationTheme.focusedBorder! as OutlineInputBorder)
+          .borderSide
+          .color,
+      ZColors.sky500,
+    );
+    // Unfocused border is untouched by the lift.
+    expect(
+      (light.inputDecorationTheme.enabledBorder! as OutlineInputBorder)
+          .borderSide
+          .color,
+      const Color(0x1A0D0D0D),
+    );
+  });
+
+  testWidgets('brand accent slots keep dark values and lighten light',
+      (tester) async {
+    final (darkAccent, lightAccent) = await capture(tester, ZInk.accent);
+    expect(darkAccent, ZColors.sky500);
+    expect(lightAccent, ZColors.brandLight);
+
+    final (darkBright, lightBright) =
+        await capture(tester, ZInk.accentBright);
+    expect(darkBright, ZColors.sky400);
+    expect(lightBright, ZColors.brandLight);
+
+    final (darkDeep, lightDeep) = await capture(tester, ZInk.accentDeep);
+    expect(darkDeep, ZColors.sky600);
+    expect(lightDeep, ZColors.brandLight);
+
+    // Text-tier slots: dark keeps the original sky family, light deepens so
+    // 11-14px brand text clears AA on the tile / inset / brand-tint ladder.
+    final (darkText, lightText) = await capture(tester, ZInk.accentText);
+    expect(darkText, ZColors.sky500);
+    expect(lightText, ZColors.brandLightDeep);
+
+    final (darkBrightText, lightBrightText) =
+        await capture(tester, ZInk.accentBrightText);
+    expect(darkBrightText, ZColors.sky400);
+    expect(lightBrightText, ZColors.brandLightDeep);
+  });
+
+  testWidgets('accent soft slots keep their base and explicit alpha',
+      (tester) async {
+    Future<(Color, Color)> captureSoft(
+        Color Function(BuildContext, double) f, double alpha) async {
+      var dark = const Color(0x00000000);
+      var light = const Color(0x00000000);
+      await tester.pumpWidget(Theme(
+        data: buildDarkTheme(),
+        child: Builder(builder: (c) {
+          dark = f(c, alpha);
+          return const SizedBox.shrink();
+        }),
+      ));
+      await tester.pumpWidget(Theme(
+        data: buildLightTheme(),
+        child: Builder(builder: (c) {
+          light = f(c, alpha);
+          return const SizedBox.shrink();
+        }),
+      ));
+      return (dark, light);
+    }
+
+    // The two tints must keep their own dark base: swapping them would keep
+    // every assertion above green while the UI changes color.
+    final (darkSoft, lightSoft) =
+        await captureSoft((c, a) => ZInk.accentSoft(c, alpha: a), 0.12);
+    expect(darkSoft.withValues(alpha: 1), ZColors.sky500);
+    expect(darkSoft.a, closeTo(0.12, 1e-6));
+    expect(lightSoft.withValues(alpha: 1), ZColors.brandLight);
+    expect(lightSoft.a, closeTo(0.12, 1e-6));
+
+    final (darkBrightSoft, lightBrightSoft) =
+        await captureSoft((c, a) => ZInk.accentBrightSoft(c, alpha: a), 0.10);
+    expect(darkBrightSoft.withValues(alpha: 1), ZColors.sky400);
+    expect(darkBrightSoft.a, closeTo(0.10, 1e-6));
+    expect(lightBrightSoft.withValues(alpha: 1), ZColors.brandLight);
+    expect(lightBrightSoft.a, closeTo(0.10, 1e-6));
+  });
+
+  test('light brand accent clears WCAG AA on the light surface ladder', () {
+    // Text-tier surfaces (page / card / white): 4.5:1.
+    expect(contrastRatio(ZColors.brandLight, Colors.white),
+        greaterThanOrEqualTo(4.5));
+    expect(contrastRatio(ZColors.brandLight, ZColors.lightBackground),
+        greaterThanOrEqualTo(4.5));
+    expect(contrastRatio(ZColors.brandLight, ZColors.lightCard),
+        greaterThanOrEqualTo(4.5));
+    // White glyphs on the brand fill (FAB, switch track, running badge).
+    expect(contrastRatio(Colors.white, ZColors.brandLight),
+        greaterThanOrEqualTo(4.5));
+    // Sidebar / tile / inset are below the body-text bar for brandLight: the
+    // sidebar archive glyph and group dot are non-text controls (WCAG 1.4.11,
+    // 3:1). 4.411:1 on the sidebar passes at the glyph threshold and is
+    // deliberately below 4.5 — icon-only affordance.
+    expect(contrastRatio(ZColors.brandLight, ZColors.lightSidebar),
+        greaterThanOrEqualTo(3.0));
+    expect(contrastRatio(ZColors.brandLight, ZColors.lightSecondary),
+        greaterThanOrEqualTo(3.0));
+    expect(contrastRatio(ZColors.brandLight, ZColors.lightInset),
+        greaterThanOrEqualTo(3.0));
+
+    // Text-tier deepened tone for the tile / inset ladder and the brand-tint
+    // containers the chips actually paint. The tint bases mirror the call
+    // sites: the workflow chip (12%) and the outline phase pill (15%) tint on
+    // accentBrightText, whose light value is brandLightDeep; the vision pill
+    // (10%) and the compact timeline marker (10%) tint on accentSoft, whose
+    // light base is brandLight; the quota banner is danger 15% over inset.
+    Color tinted(Color base, Color surface, double alpha) => Color.alphaBlend(
+        base.withValues(alpha: alpha), surface);
+    expect(contrastRatio(ZColors.brandLightDeep, ZColors.lightSecondary),
+        greaterThanOrEqualTo(4.5));
+    expect(contrastRatio(ZColors.brandLightDeep, ZColors.lightInset),
+        greaterThanOrEqualTo(4.5));
+    for (final bg in [
+      // workflow_run status chip: accentBrightText @12% over the page.
+      tinted(ZColors.brandLightDeep, ZColors.lightBackground, 0.12),
+      // non-solid PhasePill: accentBrightText @15% over page / card.
+      tinted(ZColors.brandLightDeep, ZColors.lightBackground, 0.15),
+      tinted(ZColors.brandLightDeep, ZColors.lightCard, 0.15),
+      // vision capability pill: accentSoft @10% over the page.
+      tinted(ZColors.brandLight, ZColors.lightBackground, 0.10),
+      // compact timeline marker: accentSoft @10% over the page.
+      tinted(ZColors.brandLight, ZColors.lightBackground, 0.10),
+      // quota banner: danger @15% over ZInk.inset.
+      tinted(ZColors.danger, ZColors.lightInset, 0.15),
+    ]) {
+      expect(contrastRatio(ZColors.brandLightDeep, bg),
+          greaterThanOrEqualTo(4.5));
+    }
+    // Regression guard: brandLight itself is short on the tile, which is why
+    // the text slot exists. Collapsing brandLightDeep back onto brandLight
+    // must break here instead of shipping 4.33:1 tiles.
+    expect(contrastRatio(ZColors.brandLight, ZColors.lightSecondary),
+        lessThan(4.5));
   });
 
   testWidgets('off-peak violet + card-border tokens (D1/D4)', (tester) async {

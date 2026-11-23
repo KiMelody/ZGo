@@ -237,9 +237,9 @@ class _RemotePageState extends State<RemotePage> {
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(2),
           child: (_progress < 1 && !_hasError) || linking
-              ? const LinearProgressIndicator(
+              ? LinearProgressIndicator(
                   minHeight: 2,
-                  color: ZColors.sky500,
+                  color: ZInk.accent(context),
                   backgroundColor: Colors.transparent,
                 )
               : const SizedBox(height: 2),

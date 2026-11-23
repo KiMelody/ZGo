@@ -3930,12 +3930,12 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
                 children: [
                   Text(
                     tr(context, 'chat.more'),
-                    style: ZType.body.copyWith(color: ZColors.sky500),
+                    style: ZType.body.copyWith(color: ZInk.accent(context)),
                   ),
-                  const Icon(
+                  Icon(
                     ZSymbols.keyboard_arrow_down,
                     size: 16,
-                    color: ZColors.sky500,
+                    color: ZInk.accent(context),
                   ),
                 ],
               ),
@@ -4121,10 +4121,10 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
                             visualDensity: VisualDensity.compact,
                             padding:
                                 const EdgeInsets.symmetric(horizontal: 8),
-                            foregroundColor: Theme.of(context).brightness ==
-                                    Brightness.dark
-                                ? ZColors.sky500
-                                : ZColors.sky600,
+                            // The banner floor is danger 15% over inset: the
+                            // text slot reads 4.57:1 there, brandLight only
+                            // 3.32:1 (dark returns sky500 unchanged).
+                            foregroundColor: ZInk.accentText(context),
                           ),
                           onPressed: _showModelSheet,
                           child: Text(
@@ -4138,10 +4138,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
                               visualDensity: VisualDensity.compact,
                               padding:
                                   const EdgeInsets.symmetric(horizontal: 8),
-                              foregroundColor: Theme.of(context).brightness ==
-                                      Brightness.dark
-                                  ? ZColors.sky500
-                                  : ZColors.sky600,
+                              foregroundColor: ZInk.accentText(context),
                             ),
                             onPressed: widget.onOpenUsage,
                             child: Text(
@@ -7619,8 +7616,8 @@ class _QuestionsViewState extends State<_QuestionsView> {
                     message: tr(context, 'chat.interact.submitAnswers'),
                     child: Material(
                       color: widget.busy
-                          ? ZColors.sky500.withValues(alpha: 0.75)
-                          : ZColors.sky500,
+                          ? ZInk.accentSoft(context, alpha: 0.75)
+                          : ZInk.accent(context),
                       borderRadius: BorderRadius.circular(ZRadius.mini),
                       child: InkWell(
                         borderRadius: BorderRadius.circular(ZRadius.mini),
@@ -8146,7 +8143,7 @@ class _ModelModeSheet extends StatelessWidget {
                         : ZSymbols.radio_button_unchecked,
                     size: 18,
                     color: currentModelValue == v.value
-                        ? ZColors.sky500
+                        ? ZInk.accent(context)
                         : ZInk.ghost(context),
                   ),
                   title: Text(
@@ -8306,7 +8303,7 @@ class _ModelModeSheet extends StatelessWidget {
                         : ZSymbols.radio_button_unchecked,
                     size: 18,
                     color: currentModeValue == v.value
-                        ? ZColors.sky500
+                        ? ZInk.accent(context)
                         : ZInk.ghost(context),
                   ),
                   // Desktop's config-options payload carries English-only
@@ -8347,7 +8344,7 @@ class _ModelModeSheet extends StatelessWidget {
                         : ZSymbols.radio_button_unchecked,
                     size: 18,
                     color: currentModeValue == m
-                        ? ZColors.sky500
+                        ? ZInk.accent(context)
                         : ZInk.ghost(context),
                   ),
                   title: Text(
@@ -10050,16 +10047,16 @@ class _BackgroundTasksPillState extends State<_BackgroundTasksPill> {
                 height: 30,
                 padding: const EdgeInsets.symmetric(horizontal: 8),
                 decoration: BoxDecoration(
-                  color: ZColors.sky400.withValues(alpha: 0.10),
+                  color: ZInk.accentBrightSoft(context, alpha: 0.10),
                   borderRadius: BorderRadius.circular(ZRadius.field),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(
+                    Icon(
                       ZSymbols.smart_toy,
                       size: 14,
-                      color: ZColors.sky400,
+                      color: ZInk.accentBright(context),
                     ),
                     const SizedBox(width: 4),
                     Text(
@@ -10115,8 +10112,8 @@ class _BreathingDotState extends State<_BreathingDot>
       child: Container(
         width: 5,
         height: 5,
-        decoration: const BoxDecoration(
-          color: ZColors.sky400,
+        decoration: BoxDecoration(
+          color: ZInk.accentBright(context),
           shape: BoxShape.circle,
         ),
       ),
@@ -10133,7 +10130,7 @@ class _UsageRing extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = ratio > 0.8 ? ZColors.warning : ZColors.sky500;
+    final color = ratio > 0.8 ? ZColors.warning : ZInk.accent(context);
     return IconButton(
       visualDensity: VisualDensity.compact,
       padding: const EdgeInsets.all(6),
@@ -10228,7 +10225,7 @@ class _SendButton extends StatelessWidget {
             height: 32,
             decoration: BoxDecoration(
               color:
-                  enabled ? ZColors.sky500 : ZColors.sky500.withValues(alpha: 0.4),
+                  enabled ? ZInk.accent(context) : ZInk.accentSoft(context, alpha: 0.4),
               borderRadius: BorderRadius.circular(ZRadius.mini),
             ),
             child: Center(

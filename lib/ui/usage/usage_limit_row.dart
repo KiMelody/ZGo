@@ -149,7 +149,7 @@ class UsageLimitRow extends StatelessWidget {
                   valueColor: AlwaysStoppedAnimation(
                     percentage > 80
                         ? ZInk.dangerTone(context)
-                        : ZColors.sky500,
+                        : ZInk.accent(context),
                   ),
                 ),
               ),

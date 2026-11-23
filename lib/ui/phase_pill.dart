@@ -27,7 +27,8 @@ class PhasePill extends StatelessWidget {
     // out on light surfaces). The solid pill pairs are split from these
     // tones (success container / running container / inset idle).
     final (color, icon) = switch (phase) {
-      'running' || 'prewarming' => (ZColors.sky400, ZSymbols.autorenew),
+      'running' || 'prewarming' =>
+          (ZInk.accentBrightText(context), ZSymbols.autorenew),
       'completedSuccess' => (ZInk.successTone(context), ZSymbols.check),
       'error' || 'failed' => (ZInk.dangerTone(context), ZSymbols.error),
       'completedInterrupted' => (

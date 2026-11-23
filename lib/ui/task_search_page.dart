@@ -426,7 +426,7 @@ class _TaskSearchPageState extends State<TaskSearchPage>
                     : entry.title,
                 needle,
                 highlightStyle: ZType.body.copyWith(
-                  color: ZColors.sky400,
+                  color: ZInk.accentBright(context),
                   fontWeight: FontWeight.w600,
                 ),
               ),
