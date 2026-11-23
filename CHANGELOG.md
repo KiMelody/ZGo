@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.17.0] - 2026-11-23
+
+### Added
+
+- Extension catalog panel covering server status, plugins, memory, hooks and output style, reachable from the settings page with silent-channel reads and empty-state fallback
+
+### Changed
+
+- Surface ladder reworked into four tiers with matching OLED and light values, larger radii and lighter light-theme shadows
+- Deferred press feedback replaces ink splashes and default highlight on list cards and chat blocks, keeping keyboard focus
+- Type scale raised one step; icon stroke and size tiers unified
+- Light-theme brand accent brightened with a matching dark text slot
+- Plan quota banner scoped to the plan of the selected model, with a dismiss action remembered per warning kind
+
+### Fixed
+
+- Task list active ordering keyed by overview title with a conversation-id tiebreak; active window widened to 120 seconds
+- Absolute-path links fall back to slash-restore probing before the basename search
+
 ## [1.16.8] - 2026-11-20
 
 ### Added
