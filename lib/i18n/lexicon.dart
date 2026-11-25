@@ -625,6 +625,7 @@ const _zh = {
   'chat.sheet.switchPending': '已切换，下一条消息生效',
   'chat.sheet.switchReverted': '模型/思考切换未生效，已恢复为桌面当前设置',
   'chat.sheet.switchRetrying': '切换未生效，正在重试…',
+  'chat.stop.targetChanged': '当前已是另一轮执行，没有停止',
   'chat.session.startFailedTitle': '会话未能启动',
   'chat.session.startFailedBody':
       '会话未能启动，请重试或检查模型/思考档配置。',
@@ -2349,6 +2350,8 @@ const _en = {
       "The switch did not take effect; reverted to the desktop's current setting",
   'chat.sheet.switchRetrying':
       'The switch did not take effect; retrying…',
+  'chat.stop.targetChanged':
+      'A newer turn is already running; nothing was stopped',
   'chat.session.startFailedTitle': 'Session failed to start',
   'chat.session.startFailedBody':
       'The session failed to start. '

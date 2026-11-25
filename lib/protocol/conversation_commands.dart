@@ -71,7 +71,14 @@ abstract interface class ConversationCommands {
 
   Future<dynamic> resumeGoal(String sessionId);
 
-  Future<dynamic> stop(String sessionId);
+  /// Stops the running turn. When the snapshot names the running
+  /// foreground execution, [expectedForegroundExecutionId] rides the
+  /// payload so the desktop can refuse a stale target
+  /// (`guard.stopTargetChanged`, design 11-24 §2); omitted → empty payload.
+  Future<dynamic> stop(
+    String sessionId, {
+    String? expectedForegroundExecutionId,
+  });
 
   Future<dynamic> compact(String sessionId);
 
@@ -255,3 +262,13 @@ abstract interface class ConversationCommands {
   /// transitions and `switchModelConfig` are never emitted.
   Stream<CommandLedgerOutcome> get commandOutcomes;
 }
+
+/// Whether a `stop` ack is the desktop's "the expected foreground execution
+/// is not the one running any more" rejection (`guard.stopTargetChanged`,
+/// design 11-24 §2). Ack shape (desktop asar, research
+/// official-stop-command Q2 errata):
+/// `{commandId, status, reasonCode?, message?, revisionAtDecision, result?}`.
+bool isStopTargetChangedAck(Object? ack) =>
+    ack is Map &&
+    ack['status'] == 'rejected' &&
+    ack['reasonCode'] == 'guard.stopTargetChanged';

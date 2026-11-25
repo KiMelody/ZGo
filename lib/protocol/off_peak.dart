@@ -25,7 +25,6 @@ import 'method_probe.dart';
 ///   conversationId?: string, sessionId?: string,
 ///   error?: 'codingPlanOnly' | 'quota' | 'unavailable' | string,
 /// }
-/// off-peak-scheduler-wake-request = {}  // nudge the scheduler to re-check
 /// ```
 /// `sendText` accepts `offPeakTaskId` + `offPeakRunType: 'init'|'resume'`
 /// for 续投 (already implemented in conversation.dart's sendText).
@@ -118,11 +117,6 @@ class OffPeakPort {
     'update',
   ];
   static const _statusMethods = ['getStatus', 'getQuota', 'status'];
-  static const _wakeMethods = [
-    'wake',
-    'wakeScheduler',
-    'off-peak-scheduler-wake-request',
-  ];
 
   // ------------------------------------------------------------------ list
 
@@ -146,9 +140,19 @@ class OffPeakPort {
   /// server answers inline). Throws [OffPeakError] with a classified kind
   /// for codingPlanOnly / quota / unavailable failures.
   Future<OffPeakRunResult> submit(OffPeakSubmitInput input) async {
+    // 3.12.3+ desktops answer the submit group under the desktop service's
+    // own `createTask` name, so it probes first there; the remaining
+    // candidates keep their declaration order, and legacy desktops keep the
+    // original ladder untouched.
+    final candidates = newWire
+        ? [
+            'createTask',
+            ..._submitMethods.where((m) => m != 'createTask'),
+          ]
+        : _submitMethods;
     dynamic res;
     try {
-      res = await _probe.run('submit', _submitMethods,
+      res = await _probe.run('submit', candidates,
           argsOf: (_) => [input.toWire()]);
     } on ChannelRpcError catch (e) {
       throw OffPeakError.fromMessage(e.message, e);
@@ -290,16 +294,6 @@ class OffPeakPort {
       });
     } on ChannelRpcError {
       return OffPeakStatus(const {'availabilityError': true});
-    }
-  }
-
-  /// Nudges the desktop scheduler (`off-peak-scheduler-wake-request`
-  /// family). Best-effort; failures are ignored by callers.
-  Future<void> wake() async {
-    try {
-      await _probe.run('wake', _wakeMethods);
-    } catch (_) {
-      // Wake is an optimization, never an error surface.
     }
   }
 }

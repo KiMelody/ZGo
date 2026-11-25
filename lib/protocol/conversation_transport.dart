@@ -940,7 +940,17 @@ class ConversationTransport implements ConversationCommands {
   Future<dynamic> resumeGoal(String sessionId) =>
       sendCommand(sessionId, 'resumeGoal', {});
 
-  Future<dynamic> stop(String sessionId) => sendCommand(sessionId, 'stop', {});
+  /// Official stop payload: `{}` or `{expectedForegroundExecutionId}` only
+  /// (desktop schema `string().min(1)`, so an empty string is not sent —
+  /// research official-stop-command Q1).
+  Future<dynamic> stop(
+    String sessionId, {
+    String? expectedForegroundExecutionId,
+  }) => sendCommand(sessionId, 'stop', {
+    if (expectedForegroundExecutionId != null &&
+        expectedForegroundExecutionId.isNotEmpty)
+      'expectedForegroundExecutionId': expectedForegroundExecutionId,
+  });
 
   Future<dynamic> compact(String sessionId) =>
       sendCommand(sessionId, 'compact', {});

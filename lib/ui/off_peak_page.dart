@@ -83,7 +83,6 @@ class _OffPeakPageState extends State<OffPeakPage>
     }
     try {
       final tasks = await session.offPeak.list();
-      unawaited(session.offPeak.wake());
       final status = await session.offPeak.status();
       if (!mounted) return;
       setState(() {

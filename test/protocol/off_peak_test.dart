@@ -109,6 +109,45 @@ void main() {
       expect(wire.containsKey('workspaceIdentity'), isFalse);
     });
 
+    test('new wire (3.12.3) probes createTask first, rest keep the table order',
+        () async {
+      final fake = FakeChannel((m, _) => throw missing(m));
+      final port = OffPeakPort(fake.call, newWire: true);
+
+      await expectLater(
+        port.submit(OffPeakSubmitInput(prompt: 'p', workspacePath: '/w')),
+        throwsA(isA<OffPeakError>()
+            .having((e) => e.kind, 'kind', OffPeakError.unavailable)),
+      );
+
+      expect(fake.calls.map((c) => c.$1), [
+        'createTask',
+        'run',
+        'submit',
+        'submitOffPeakTask',
+        'createOffPeakTask',
+      ]);
+    });
+
+    test('legacy desktops keep the pre-change candidate order', () async {
+      final fake = FakeChannel((m, _) => throw missing(m));
+      final port = OffPeakPort(fake.call, newWire: false);
+
+      await expectLater(
+        port.submit(OffPeakSubmitInput(prompt: 'p', workspacePath: '/w')),
+        throwsA(isA<OffPeakError>()
+            .having((e) => e.kind, 'kind', OffPeakError.unavailable)),
+      );
+
+      expect(fake.calls.map((c) => c.$1), [
+        'run',
+        'submit',
+        'createTask',
+        'submitOffPeakTask',
+        'createOffPeakTask',
+      ]);
+    });
+
     test('classifies codingPlanOnly failures', () async {
       final fake =
           FakeChannel((m, _) => throw ChannelRpcError('codingPlanOnly', null));
@@ -184,12 +223,6 @@ void main() {
 
       final old = FakeChannel((m, _) => throw missing(m));
       expect(await OffPeakPort(old.call, newWire: false).status(), isNull);
-    });
-
-    test('wake never throws', () async {
-      final fake = FakeChannel((m, _) => throw missing(m));
-      final port = OffPeakPort(fake.call, newWire: false);
-      await port.wake(); // must not throw
     });
   });
 

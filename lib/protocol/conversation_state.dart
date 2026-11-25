@@ -1567,6 +1567,21 @@ class ConversationState extends ChangeNotifier {
   /// UI state.
   String get stopState => control?['stopState'] as String? ?? '';
 
+  /// First non-empty `control.activeWorks[].foregroundExecutionId` — the
+  /// official stop payload's target (research official-stop-command Q3:
+  /// `activeWorks.find(e => e.foregroundExecutionId)`). Null when the
+  /// snapshot carries no running foreground execution.
+  String? get foregroundExecutionId {
+    final works = control?['activeWorks'];
+    if (works is! List) return null;
+    for (final work in works) {
+      if (work is! Map) continue;
+      final id = work['foregroundExecutionId'];
+      if (id is String && id.isNotEmpty) return id;
+    }
+    return null;
+  }
+
   /// Locally-projected stop (official `resultSource:'optimistic_projection'`,
   /// bundle @~1427647): armed by [optimisticStop], cleared by the next
   /// authoritative control write ([_applySnapshot] or a `state.updated`

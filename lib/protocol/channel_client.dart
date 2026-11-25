@@ -283,9 +283,7 @@ class Channels {
   static const usageStats = 'usage-stats';
   static const codingPlanSubscription = 'coding-plan-subscription';
   static const skills = 'skills';
-  static const skillSync = 'skill-sync';
   static const mcpSync = 'mcp-sync';
-  static const pluginSync = 'plugin-sync';
   static const plugins = 'plugins';
   static const pluginManagement = 'plugin-management';
   static const subagents = 'subagents';
@@ -296,7 +294,6 @@ class Channels {
   static const settingsSync = 'settings-sync';
   static const bots = 'bots';
   static const feedback = 'feedback';
-  static const repoWiki = 'repo-wiki';
   static const promptAttachmentTransfer = 'prompt-attachment-transfer';
   static const offPeakTask = 'off-peak-task';
 

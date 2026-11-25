@@ -2368,6 +2368,67 @@ void main() {
     expect(find.byIcon(ZSymbols.stop), findsOneWidget);
   });
 
+  testWidgets('stop ack rejected as guard.stopTargetChanged prompts once '
+      'and never resends', (tester) async {
+    final gateway = _StopAckGateway(const {
+      'status': 'rejected',
+      'reasonCode': 'guard.stopTargetChanged',
+      'revisionAtDecision': 3,
+    });
+    gateway.snapshotExtra = {
+      'control': {
+        'phase': 'running',
+        'canStop': true,
+        'activeWorks': [
+          {'foregroundExecutionId': 'exec-7'},
+        ],
+      },
+    };
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+
+    // Same-frame double tap: still exactly one command (optimistic guard).
+    await tester.tap(find.byIcon(ZSymbols.stop));
+    await tester.tap(find.byIcon(ZSymbols.stop));
+    await tester.pumpAndSettle();
+
+    // The refusal surfaces once, carrying the snapshot's execution id.
+    expect(find.text(chatLabel('chat.stop.targetChanged')), findsOneWidget);
+    expect(gateway.stopTransport.expectedIds, ['exec-7']);
+  });
+
+  testWidgets('accepted stop ack adds no visible change and carries the '
+      'snapshot execution id', (tester) async {
+    final gateway = _StopAckGateway(const {'status': 'accepted'});
+    gateway.snapshotExtra = {
+      'control': {
+        'phase': 'running',
+        'canStop': true,
+        'activeWorks': [
+          {'foregroundExecutionId': 'exec-7'},
+        ],
+      },
+    };
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(ZSymbols.stop));
+    await tester.pumpAndSettle();
+
+    expect(find.text(chatLabel('chat.stop.targetChanged')), findsNothing);
+    expect(gateway.stopTransport.expectedIds, ['exec-7']);
+  });
+
   testWidgets('stopState=stopping drops taps silently (no command, no '
       'invented UI form)', (tester) async {
     final gateway = FakeChatGateway();
@@ -9645,6 +9706,39 @@ class _EditGateway extends FakeChatGateway {
 
   @override
   ConversationTransport get conversationCommands => transport;
+}
+
+/// Records the stop command's named argument (named args never ride
+/// noSuchMethod's positional recording) and answers a programmed ack.
+class _StopAckTransport implements ConversationTransport {
+  _StopAckTransport(this.ack);
+
+  final Object? ack;
+  final List<String?> expectedIds = [];
+
+  @override
+  Future<dynamic> stop(
+    String sessionId, {
+    String? expectedForegroundExecutionId,
+  }) async {
+    expectedIds.add(expectedForegroundExecutionId);
+    return ack;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      Future.value(const {'status': 'accepted'});
+}
+
+class _StopAckGateway extends FakeChatGateway {
+  _StopAckGateway(this.stopAck);
+
+  final Object? stopAck;
+
+  late final _StopAckTransport stopTransport = _StopAckTransport(stopAck);
+
+  @override
+  ConversationTransport get conversationCommands => stopTransport;
 }
 
 /// Records the attachment upload retry (D6): the FIRST attachmentPut throws

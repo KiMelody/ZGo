@@ -823,6 +823,79 @@ void main() {
     });
   });
 
+  group('foregroundExecutionId stop target (11-24 R2)', () {
+    test('takes the first non-empty activeWorks entry', () {
+      final state = ConversationState();
+      _injectSnapshot(state, snapshot: {
+        'control': {
+          'phase': 'running',
+          'activeWorks': [
+            {'workspacePath': '/a'},
+            {'foregroundExecutionId': ''},
+            {'foregroundExecutionId': 'exec-2'},
+            {'foregroundExecutionId': 'exec-3'},
+          ],
+        },
+      });
+      expect(state.foregroundExecutionId, 'exec-2');
+    });
+
+    test('all values empty → null', () {
+      final state = ConversationState();
+      _injectSnapshot(state, snapshot: {
+        'control': {
+          'activeWorks': [
+            {'foregroundExecutionId': ''},
+            {'foregroundExecutionId': null},
+          ],
+        },
+      });
+      expect(state.foregroundExecutionId, isNull);
+    });
+
+    test('no activeWorks → null', () {
+      final state = ConversationState();
+      _injectSnapshot(state, snapshot: {
+        'control': {'phase': 'running'},
+      });
+      expect(state.foregroundExecutionId, isNull);
+    });
+
+    test('isStopTargetChangedAck: rejected + guard.stopTargetChanged', () {
+      expect(
+        isStopTargetChangedAck(const {
+          'commandId': 'c1',
+          'status': 'rejected',
+          'reasonCode': 'guard.stopTargetChanged',
+          'revisionAtDecision': 3,
+        }),
+        isTrue,
+      );
+    });
+
+    test('isStopTargetChangedAck: rejected with another reason code', () {
+      expect(
+        isStopTargetChangedAck(const {
+          'status': 'rejected',
+          'reasonCode': 'proto.sessionNotFound',
+        }),
+        isFalse,
+      );
+      expect(isStopTargetChangedAck(const {'status': 'rejected'}), isFalse);
+    });
+
+    test('isStopTargetChangedAck: non-rejected status', () {
+      expect(
+        isStopTargetChangedAck(const {
+          'status': 'accepted',
+          'reasonCode': 'guard.stopTargetChanged',
+        }),
+        isFalse,
+      );
+      expect(isStopTargetChangedAck(null), isFalse);
+    });
+  });
+
   group('pendingInteractions wire forms', () {
     late ConversationState state;
 
@@ -2262,6 +2335,46 @@ void main() {
         'action': 'trust_selected',
         'reviewItemIds': ['a', 'b'],
       });
+    });
+  });
+
+  group('stop payload (11-24 R2)', () {
+    Future<Map<Object?, Object?>> sendStop({String? expected}) async {
+      final calls = <(String, String, List<Object?>)>[];
+      final transport = ConversationTransport(
+        session: _FakeBridgeSession(
+          _respondingChannelClient((channel, method, args) {
+            calls.add((channel, method, args));
+            return const {'status': 'accepted'};
+          }),
+        ),
+        scope: {'workspacePath': '/repo'},
+      );
+      await transport.stop('s1', expectedForegroundExecutionId: expected);
+      final arg = calls
+          .firstWhere((c) => c.$2 == 'sendConversationCommandV4')
+          .$3
+          .single;
+      return (arg as Map)['envelope'] as Map;
+    }
+
+    test('known id: payload is exactly the one field', () async {
+      final envelope = await sendStop(expected: 'exec-1');
+      expect(envelope['type'], 'stop');
+      expect(envelope['payload'], {
+        'expectedForegroundExecutionId': 'exec-1',
+      });
+    });
+
+    test('no id: empty payload', () async {
+      final envelope = await sendStop();
+      expect(envelope['type'], 'stop');
+      expect(envelope['payload'], const <String, dynamic>{});
+    });
+
+    test('empty string is not sent (desktop schema min(1))', () async {
+      final envelope = await sendStop(expected: '');
+      expect(envelope['payload'], const <String, dynamic>{});
     });
   });
 

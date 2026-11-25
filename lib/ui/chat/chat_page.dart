@@ -9753,17 +9753,19 @@ class _InputBarState extends State<_InputBar> {
   /// Fire-and-forget composer commands (mode/model/stop) have no awaiting
   /// caller: a suspension sentinel must still surface its notice instead of
   /// becoming an unhandled Future error. Non-suspension failures keep the
-  /// historical silent shape.
+  /// historical silent shape. [onAck] observes the resolved ack (e.g. the
+  /// stop target-changed rejection).
   void _fireCommand(
     Future<dynamic> command, {
     String noticeKey = 'chat.suspend.pending',
+    void Function(Object? ack)? onAck,
   }) {
     unawaited(
       // then<void> (not catchError): the future's reified type varies with
       // the transport (test fakes may hand back Future<Map>), and
       // catchError's handler must return that exact type.
       command.then<void>(
-        (_) {},
+        (ack) => onAck?.call(ack),
         onError: (Object e, StackTrace stack) {
           if (e is! CommandSuspendedException) {
             debugPrint('[chat] composer command failed: $e');
@@ -9878,7 +9880,25 @@ class _InputBarState extends State<_InputBar> {
     // hide the stop button immediately; the next authoritative control
     // frame recalibrates (canStop back to true restores it).
     st?.optimisticStop();
-    _fireCommand(conversation.conversationCommands.stop(sid));
+    _fireCommand(
+      // Carry the snapshot's foreground execution (official stop payload,
+      // research official-stop-command Q3). No id → empty payload, wire
+      // shape identical to before.
+      conversation.conversationCommands.stop(
+        sid,
+        expectedForegroundExecutionId: st?.foregroundExecutionId,
+      ),
+      // The desktop refused the target: another turn is already running or
+      // this one finished before the stop was processed. Never resend
+      // (design 11-24 §2); the optimistic projection is calibrated by the
+      // next authoritative control frame.
+      onAck: (ack) {
+        if (!isStopTargetChangedAck(ack) || !mounted) return;
+        ScaffoldMessenger.of(this.context).showSnackBar(
+          SnackBar(content: Text(tr(this.context, 'chat.stop.targetChanged'))),
+        );
+      },
+    );
   }
 }
 

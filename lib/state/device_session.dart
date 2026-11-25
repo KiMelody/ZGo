@@ -5195,8 +5195,15 @@ class DeviceSession extends ChangeNotifier
 
   @override
   Future<List<Map<String, dynamic>>> mentionSubagents() async {
+    // The desktop handler reads one argument object (`workspacePath` is
+    // mandatory, `mode` defaults to allRuntimeScopes). The old empty-array
+    // call fails its path normalization and collapses to an empty list.
+    final scope = extensionScope;
+    if (scope == null) return const [];
     try {
-      final res = await callChannel('subagents', 'list', []);
+      final res = await callChannel('subagents', 'list', [
+        {...scope, 'mode': 'allRuntimeScopes'},
+      ]);
       final list = res is Map ? res['agents'] : res;
       return list is List
           ? list.whereType<Map>().map((e) => e.cast<String, dynamic>()).toList()
