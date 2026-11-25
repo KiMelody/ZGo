@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The notification small icon is referenced only by name, from Dart
+     (AndroidInitializationSettings in lib/notifications/
+     notification_service.dart). The release resource shrinker cannot see a
+     Dart string literal, so without this rule it strips the drawable and the
+     notification plugin refuses to initialize (2026-11-25 incident). Debug
+     builds do not shrink, so only release artifacts show it —
+     tool/verify_apk.py checks the artifact for it (resource table for APKs,
+     packaged file for AABs). Any other resource that only Dart references by
+     name must be listed here too. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_notification" />
