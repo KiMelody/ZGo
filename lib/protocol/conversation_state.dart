@@ -991,6 +991,15 @@ const Set<String> activeToolCallStatuses = {
   'running',
 };
 
+/// Snapshot admission of a pending workspace-hook review (R4, design
+/// 11-24 §4): the three fields the composer entry and the review request
+/// need off the snapshot's `workspaceHookAdmission`.
+typedef WorkspaceHookAdmission = ({
+  int pendingCount,
+  String bundleDigest,
+  String workspaceIdentity,
+});
+
 /// Conversation snapshot + row state, from the `fke()`/`pke()` delta
 /// application.
 class ConversationState extends ChangeNotifier {
@@ -1869,6 +1878,32 @@ class ConversationState extends ChangeNotifier {
     final list = snapshot?['backgroundWorks'];
     if (list is! List) return const [];
     return list.whereType<Map>().map((e) => e.cast<String, dynamic>()).toList();
+  }
+
+  /// Pending workspace-hook review admission (R4, design 11-24 §4), read
+  /// from the snapshot top level: the official web input-area component
+  /// takes the conversation snapshot and reads its
+  /// `workspaceHookAdmission` member (the identifier appears exactly once
+  /// in the official bundle — no incremental operation updates it, so
+  /// snapshot frames are its only carrier). All three fields must be
+  /// present with their wire types; a non-map value, a missing field or a
+  /// type mismatch reads as null (the composer entry then stays hidden).
+  WorkspaceHookAdmission? get workspaceHookAdmission {
+    final raw = snapshot?['workspaceHookAdmission'];
+    if (raw is! Map) return null;
+    final pendingCount = raw['pendingCount'];
+    final bundleDigest = raw['bundleDigest'];
+    final workspaceIdentity = raw['workspaceIdentity'];
+    if (pendingCount is! int ||
+        bundleDigest is! String ||
+        workspaceIdentity is! String) {
+      return null;
+    }
+    return (
+      pendingCount: pendingCount,
+      bundleDigest: bundleDigest,
+      workspaceIdentity: workspaceIdentity,
+    );
   }
 
   /// `subagents` typed: {revision, childSessionIds, running, endedTotal}.

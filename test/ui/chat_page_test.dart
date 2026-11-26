@@ -95,6 +95,83 @@ class _ThrowingInteractionGateway extends FakeChatGateway {
   ConversationTransport get conversationCommands => _throwing;
 }
 
+/// Transport answering `requestWorkspaceHookReview` with a rejected ack —
+/// the R4 rejection path (the entry then hides for the session).
+class _RejectedHookTransport implements ConversationTransport {
+  @override
+  Future<dynamic> requestWorkspaceHookReview(
+    String sessionId, {
+    required String workspaceIdentity,
+    required String bundleDigest,
+  }) async =>
+      const {'status': 'rejected', 'reasonCode': 'workspace_hooks_bundle_changed'};
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _RejectedHookGateway extends FakeChatGateway {
+  final _rejected = _RejectedHookTransport();
+
+  @override
+  ConversationTransport get conversationCommands => _rejected;
+}
+
+/// Transport whose `requestWorkspaceHookReview` hits the ledger suspension
+/// path (degraded bridge) — the R4 suspension notice.
+class _SuspendedHookTransport implements ConversationTransport {
+  @override
+  Future<dynamic> requestWorkspaceHookReview(
+    String sessionId, {
+    required String workspaceIdentity,
+    required String bundleDigest,
+  }) async =>
+      throw CommandSuspendedException(commandId: 'c1', sessionId: sessionId);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _SuspendedHookGateway extends FakeChatGateway {
+  final _suspended = _SuspendedHookTransport();
+
+  @override
+  ConversationTransport get conversationCommands => _suspended;
+}
+
+/// Transport that records every `requestWorkspaceHookReview` in full —
+/// sessionId plus both named arguments. The shared recording transport
+/// keeps only positional args, so a page that swapped `workspaceIdentity`
+/// and `bundleDigest` would pass it unnoticed (check C-07). Answers
+/// `accepted` like the loose default.
+class _RecordingHookTransport implements ConversationTransport {
+  final List<(String, String, String)> requests = [];
+
+  @override
+  Future<dynamic> requestWorkspaceHookReview(
+    String sessionId, {
+    required String workspaceIdentity,
+    required String bundleDigest,
+  }) async {
+    requests.add((sessionId, workspaceIdentity, bundleDigest));
+    return const {'status': 'accepted'};
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _RecordingHookGateway extends FakeChatGateway {
+  final _hook = _RecordingHookTransport();
+
+  @override
+  ConversationTransport get conversationCommands => _hook;
+
+  /// Every hook-review request as (sessionId, workspaceIdentity,
+  /// bundleDigest), in call order.
+  List<(String, String, String)> get requests => _hook.requests;
+}
+
 /// Programmable `switchModelConfig` for the sheet `_apply` tests (PRD
 /// 09-19): records the named args (the shared recording transport only
 /// keeps positional ones) and answers from [results] — an Exception/Error
@@ -726,9 +803,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('权限请求'), findsOneWidget);
-    expect(find.text('允许一次'), findsOneWidget);
+    expect(find.text('允许'), findsOneWidget);
 
-    await tester.tap(find.text('允许一次'));
+    await tester.tap(find.text('允许'));
     await tester.pumpAndSettle();
     final call = gateway.calls
         .where((c) => c.$1 == 'resolveInteraction')
@@ -751,17 +828,18 @@ void main() {
             'toolName': 'Bash',
             'summary': 'rm -rf build',
             'options': [
-              // Live wire shape: schema-required kind + canonical English
-              // label — kind wins.
+              // Live wire shape: the canonical English label maps through
+              // the kind.
               {'optionId': 'o1', 'kind': 'allowOnce', 'label': 'Allow once'},
               {'optionId': 'o3', 'kind': 'deny', 'label': 'Deny'},
-              // Drift guard: kind gone, canonical label still localizes.
+              // The English label table wins regardless of kind; a missing
+              // kind reads as custom.
               {
                 'optionId': 'o2',
                 'label': 'Always allow in this project',
               },
+              // Custom labels stay verbatim (drift / locale variance).
               {'optionId': 'o5', 'label': 'Allow once'},
-              // Unknown labels stay verbatim (drift / locale variance).
               {'optionId': 'o4', 'label': '再试一次'},
             ],
           },
@@ -776,12 +854,797 @@ void main() {
     ]);
     await tester.pumpAndSettle();
 
-    expect(find.text('允许一次'), findsNWidgets(2));
+    expect(find.text('允许'), findsOneWidget);
     expect(find.text('拒绝'), findsOneWidget);
-    expect(find.text('总是允许'), findsOneWidget);
+    expect(find.text('始终允许本项目'), findsOneWidget);
     expect(find.text('再试一次'), findsOneWidget);
-    expect(find.text('Allow once'), findsNothing);
+    // Kind-less "Allow once" is custom now — the table misses it, so the
+    // wire label renders verbatim instead of localizing.
+    expect(find.text('Allow once'), findsOneWidget);
     expect(find.text('Always allow in this project'), findsNothing);
+  });
+
+  group('permission card rows (R1)', () {
+    Future<FakeChatGateway> pumpPermission(
+      WidgetTester tester, {
+      required Map<String, dynamic> payload,
+      Map<String, dynamic> extra = const {},
+      String locale = 'zh-CN',
+    }) async {
+      final gateway = FakeChatGateway();
+      gateway.snapshotExtra = {
+        ...extra,
+        'pendingInteractions': [
+          {'interactionId': 'i1', 'payload': payload},
+        ],
+      };
+      await tester.pumpWidget(
+        wrap(
+          ChatPage(host: gateway, sessionId: 's1', title: 't'),
+          locale: locale,
+        ),
+      );
+      gateway.feedSnapshot([
+        {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+      ]);
+      await tester.pumpAndSettle();
+      return gateway;
+    }
+
+    List<String?> resolvedOptionIds(FakeChatGateway gateway) => [
+          for (final call in gateway.calls)
+            if (call.$1 == 'resolveInteraction') call.$2[2] as String?,
+        ];
+
+    const threeOptions = [
+      {'optionId': 'o1', 'kind': 'allowOnce', 'label': 'Allow once'},
+      {'optionId': 'o2', 'kind': 'allowAlways', 'label': 'Always allow'},
+      {'optionId': 'o3', 'kind': 'deny', 'label': 'Deny'},
+    ];
+
+    testWidgets('canonical options render label + description', (
+      tester,
+    ) async {
+      final gateway = await pumpPermission(
+        tester,
+        payload: {
+          'kind': 'permission',
+          'toolName': 'Bash',
+          'summary': 'rm -rf build',
+          'options': threeOptions,
+        },
+      );
+
+      expect(find.text('允许'), findsOneWidget);
+      expect(find.text('仅允许这一次'), findsOneWidget);
+      expect(find.text('始终允许'), findsOneWidget);
+      expect(find.text('后续相同权限请求不再询问'), findsOneWidget);
+      expect(find.text('拒绝'), findsOneWidget);
+      expect(find.text('这次先拒绝'), findsOneWidget);
+
+      await tester.tap(find.text('始终允许'));
+      await tester.pumpAndSettle();
+      expect(resolvedOptionIds(gateway), ['o2']);
+    });
+
+    testWidgets('the en locale renders the new copy', (tester) async {
+      await pumpPermission(
+        tester,
+        locale: 'en-US',
+        payload: {
+          'kind': 'permission',
+          'toolName': 'Bash',
+          'summary': 'rm -rf build',
+          'options': threeOptions,
+        },
+      );
+
+      expect(find.text('Allow'), findsOneWidget);
+      expect(find.text('Allow only this time'), findsOneWidget);
+      expect(find.text('Always allow'), findsOneWidget);
+      expect(
+        find.text('Do not ask again for the same permission request'),
+        findsOneWidget,
+      );
+      expect(find.text('Deny'), findsOneWidget);
+      expect(find.text('Reject it for now'), findsOneWidget);
+    });
+
+    testWidgets('rule prefixes replace the description', (tester) async {
+      final gateway = await pumpPermission(
+        tester,
+        payload: {
+          'kind': 'permission',
+          'toolName': 'Bash',
+          'summary': 'rm -rf build',
+          'options': [
+            {
+              'optionId': 'o2',
+              'kind': 'allowAlways',
+              'label': 'Always allow',
+              'response': {
+                'permissionUpdates': [
+                  {
+                    'type': 'addRules',
+                    'behavior': 'allow',
+                    'rules': [
+                      {'toolName': 'Bash', 'ruleContent': 'ls:*'},
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      );
+
+      expect(find.text('始终允许'), findsOneWidget);
+      expect(find.text('ls …'), findsOneWidget);
+      expect(find.text('后续相同命令不再询问'), findsNothing);
+
+      await tester.tap(find.text('ls …'));
+      await tester.pumpAndSettle();
+      expect(resolvedOptionIds(gateway), ['o2']);
+    });
+
+    testWidgets('full access row shows the selector and submits guarded', (
+      tester,
+    ) async {
+      final gateway = await pumpPermission(
+        tester,
+        payload: {
+          'kind': 'permission',
+          'toolName': 'Bash',
+          'summary': 'rm -rf build',
+          'modeSwitch': 'choose',
+          'options': [
+            {'optionId': 'o1', 'kind': 'allowOnce', 'label': 'Allow once'},
+            {'optionId': 'o3', 'kind': 'deny', 'label': 'Deny'},
+          ],
+          'fullAccessOption': {
+            'optionId': 'fullAccess',
+            'kind': 'custom',
+            'label': 'Full access',
+          },
+        },
+      );
+
+      expect(find.text('允许，并切换为'), findsOneWidget);
+      expect(find.text('自主模式'), findsOneWidget);
+      expect(find.text('完全访问'), findsOneWidget);
+      expect(find.text('同一项目的新会话也会使用所选模式。'), findsOneWidget);
+      // The full-access row never shows the table description.
+      expect(find.text('授予 Agent 完全访问权限，不再确认。'), findsNothing);
+
+      await tester.tap(find.text('允许，并切换为'));
+      await tester.pumpAndSettle();
+      expect(resolvedOptionIds(gateway), ['allowAndSwitchGuarded']);
+    });
+
+    testWidgets('picking the yolo chip submits fullAccess', (tester) async {
+      final gateway = await pumpPermission(
+        tester,
+        payload: {
+          'kind': 'permission',
+          'toolName': 'Bash',
+          'summary': 'rm -rf build',
+          'modeSwitch': 'choose',
+          'options': [
+            {'optionId': 'o1', 'kind': 'allowOnce', 'label': 'Allow once'},
+            {'optionId': 'o3', 'kind': 'deny', 'label': 'Deny'},
+          ],
+          'fullAccessOption': {
+            'optionId': 'fullAccess',
+            'kind': 'custom',
+            'label': 'Full access',
+          },
+        },
+      );
+
+      await tester.tap(find.text('完全访问'));
+      await tester.pumpAndSettle();
+      expect(resolvedOptionIds(gateway), isEmpty);
+
+      await tester.tap(find.text('允许，并切换为'));
+      await tester.pumpAndSettle();
+      expect(resolvedOptionIds(gateway), ['fullAccess']);
+    });
+
+    testWidgets('a guarded session hides the selector and submits fullAccess', (
+      tester,
+    ) async {
+      final gateway = await pumpPermission(
+        tester,
+        extra: {
+          'config': {'mode': 'guarded'},
+        },
+        payload: {
+          'kind': 'permission',
+          'toolName': 'Bash',
+          'summary': 'rm -rf build',
+          'modeSwitch': 'choose',
+          'options': [
+            {'optionId': 'o1', 'kind': 'allowOnce', 'label': 'Allow once'},
+            {'optionId': 'o3', 'kind': 'deny', 'label': 'Deny'},
+          ],
+          'fullAccessOption': {
+            'optionId': 'fullAccess',
+            'kind': 'custom',
+            'label': 'Full access',
+          },
+        },
+      );
+
+      expect(find.text('允许，并切换为完全访问'), findsOneWidget);
+      // Scope the selector check to the row itself — the composer's mode
+      // chip shows 自主模式 for the guarded session too.
+      final fullAccessRow = find.ancestor(
+        of: find.text('允许，并切换为完全访问'),
+        matching: find.byType(InkWell),
+      );
+      expect(
+        find.descendant(of: fullAccessRow, matching: find.text('自主模式')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: fullAccessRow, matching: find.text('完全访问')),
+        findsNothing,
+      );
+      expect(find.text('同一项目的新会话也会使用所选模式。'), findsOneWidget);
+
+      await tester.tap(find.text('允许，并切换为完全访问'));
+      await tester.pumpAndSettle();
+      expect(resolvedOptionIds(gateway), ['fullAccess']);
+    });
+
+    testWidgets('fullAccessOnly synthesizes the single row', (tester) async {
+      final gateway = await pumpPermission(
+        tester,
+        payload: {
+          'kind': 'permission',
+          'toolName': 'Bash',
+          'summary': 'rm -rf build',
+          'modeSwitch': 'fullAccessOnly',
+          'options': const [],
+        },
+      );
+
+      expect(find.text('允许，并切换为完全访问'), findsOneWidget);
+      expect(find.text('完全访问'), findsNothing);
+      expect(find.text('同一项目的新会话也会使用所选模式。'), findsOneWidget);
+
+      await tester.tap(find.text('允许，并切换为完全访问'));
+      await tester.pumpAndSettle();
+      expect(resolvedOptionIds(gateway), ['fullAccess']);
+    });
+
+    testWidgets('fullAccessOption without modeSwitch is a custom row', (
+      tester,
+    ) async {
+      final gateway = await pumpPermission(
+        tester,
+        payload: {
+          'kind': 'permission',
+          'toolName': 'Bash',
+          'summary': 'rm -rf build',
+          'options': [
+            {'optionId': 'o1', 'kind': 'allowOnce', 'label': 'Allow once'},
+          ],
+          'fullAccessOption': {
+            'optionId': 'fullAccess',
+            'kind': 'custom',
+            'label': 'Full access',
+          },
+        },
+      );
+
+      expect(find.text('完全访问'), findsOneWidget);
+      expect(find.text('授予 Agent 完全访问权限，不再确认。'), findsOneWidget);
+      expect(find.text('自主模式'), findsNothing);
+      expect(find.text('同一项目的新会话也会使用所选模式。'), findsNothing);
+
+      await tester.tap(find.text('完全访问'));
+      await tester.pumpAndSettle();
+      expect(resolvedOptionIds(gateway), ['fullAccess']);
+    });
+
+    testWidgets('ordinary rows keep the description right after the label', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 3.0;
+      tester.view.physicalSize = const Size(1080, 2400);
+      addTearDown(tester.view.reset);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await pumpPermission(
+        tester,
+        payload: {
+          'kind': 'permission',
+          'toolName': 'Bash',
+          'summary': 'rm -rf build',
+          'options': const [
+            {'optionId': 'o1', 'kind': 'allowOnce', 'label': 'Allow once'},
+            {
+              'optionId': 'o2',
+              'kind': 'allowAlways',
+              'label': 'Always allow in this project',
+            },
+            {'optionId': 'o3', 'kind': 'deny', 'label': 'Deny'},
+          ],
+        },
+      );
+
+      const pairs = [
+        ('允许', '仅允许这一次'),
+        ('始终允许本项目', '后续相同权限请求不再询问'),
+        ('拒绝', '这次先拒绝'),
+      ];
+      for (final (label, description) in pairs) {
+        final labelRect = tester.getRect(find.text(label));
+        final descriptionRect = tester.getRect(find.text(description));
+        expect(descriptionRect.left - labelRect.right, closeTo(8, 0.5));
+        expect(
+          descriptionRect.top,
+          lessThan(labelRect.bottom),
+          reason: '"$description" must stay on the label\'s line',
+        );
+      }
+      // One line of the caption style. The old half-width column broke
+      // the project row's description into two lines.
+      final description = find.text('后续相同权限请求不再询问');
+      final descriptionText = tester.widget<Text>(description);
+      final oneLine = TextPainter(
+        text: TextSpan(
+          text: '后续相同权限请求不再询问',
+          style: descriptionText.style,
+        ),
+        strutStyle: descriptionText.strutStyle,
+        textDirection: Directionality.of(tester.element(description)),
+        textScaler: MediaQuery.textScalerOf(tester.element(description)),
+      )..layout();
+      expect(
+        tester.getSize(description).height,
+        closeTo(oneLine.height, 0.1),
+      );
+    });
+
+    testWidgets('rule prefixes start right after the label', (tester) async {
+      tester.view.devicePixelRatio = 3.0;
+      tester.view.physicalSize = const Size(1080, 2400);
+      addTearDown(tester.view.reset);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await pumpPermission(
+        tester,
+        payload: {
+          'kind': 'permission',
+          'toolName': 'Bash',
+          'summary': 'rm -rf build',
+          'options': [
+            {
+              'optionId': 'o2',
+              'kind': 'allowAlways',
+              'label': 'Always allow',
+              'response': {
+                'permissionUpdates': [
+                  {
+                    'type': 'addRules',
+                    'behavior': 'allow',
+                    'rules': [
+                      {'toolName': 'Bash', 'ruleContent': 'ls:*'},
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      );
+
+      final label = find.text('始终允许');
+      final row = find.ancestor(of: label, matching: find.byType(Wrap)).first;
+      final labelRect = tester.getRect(label);
+      final chip = find
+          .ancestor(of: find.text('ls …'), matching: find.byType(Container))
+          .first;
+      final chipRect = tester.getRect(chip);
+      expect(chipRect.left - labelRect.right, closeTo(8, 0.5));
+      // The strut line box gives the chip its height; with the vertical
+      // padding gone it equals the label's line box.
+      expect(chipRect.height, closeTo(labelRect.height, 0.5));
+
+      double baselineFromRowTop(Finder text) {
+        final widget = tester.widget<Text>(text);
+        final painter = TextPainter(
+          text: TextSpan(text: widget.data, style: widget.style),
+          strutStyle: widget.strutStyle,
+          textDirection: Directionality.of(tester.element(text)),
+          textScaler: MediaQuery.textScalerOf(tester.element(text)),
+        )..layout();
+        final baseline =
+            painter.computeDistanceToActualBaseline(TextBaseline.alphabetic);
+        return tester.getRect(text).top - tester.getTopLeft(row).dy + baseline;
+      }
+
+      final chipBaseline = baselineFromRowTop(find.text('ls …'));
+      final labelBaseline = baselineFromRowTop(label);
+      expect(chipBaseline, closeTo(labelBaseline, 0.5));
+    });
+
+    testWidgets('ordinary rows fit a 320dp screen', (tester) async {
+      tester.view.devicePixelRatio = 3.0;
+      tester.view.physicalSize = const Size(960, 2400);
+      addTearDown(tester.view.reset);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await pumpPermission(
+        tester,
+        payload: {
+          'kind': 'permission',
+          'toolName': 'Bash',
+          'summary': 'rm -rf build',
+          'options': const [
+            {'optionId': 'o1', 'kind': 'allowOnce', 'label': 'Allow once'},
+            {
+              'optionId': 'o2',
+              'kind': 'allowAlways',
+              'label': 'Always allow in this project',
+            },
+            {'optionId': 'o3', 'kind': 'deny', 'label': 'Deny'},
+          ],
+        },
+      );
+
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a 40-character label folds and drops its secondary line', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 3.0;
+      tester.view.physicalSize = const Size(1080, 2400);
+      addTearDown(tester.view.reset);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      // 40 Han characters — wider than the row at any text scale. A
+      // non-canonical label carries no description (design 1.2 rule 6), so
+      // the secondary line here is the always-allow rule prefix chip.
+      const longLabel = '这是一段很长的自定义权限选项标签用来确认它可以折成多行并且附加内容整体显示在下方';
+      await pumpPermission(
+        tester,
+        payload: {
+          'kind': 'permission',
+          'toolName': 'Bash',
+          'summary': 'rm -rf build',
+          'options': [
+            {
+              'optionId': 'o9',
+              'kind': 'allowAlways',
+              'label': longLabel,
+              'response': {
+                'permissionUpdates': [
+                  {
+                    'type': 'addRules',
+                    'behavior': 'allow',
+                    'rules': [
+                      {'toolName': 'Bash', 'ruleContent': 'ls:*'},
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      );
+
+      expect(tester.takeException(), isNull);
+      final label = find.text(longLabel);
+      final labelText = tester.widget<Text>(label);
+      final oneLine = TextPainter(
+        text: TextSpan(text: longLabel, style: labelText.style),
+        strutStyle: labelText.strutStyle,
+        textDirection: Directionality.of(tester.element(label)),
+        textScaler: MediaQuery.textScalerOf(tester.element(label)),
+      )..layout();
+      final labelRect = tester.getRect(label);
+      expect(labelRect.height, greaterThan(oneLine.height * 1.5));
+      final chip = find
+          .ancestor(of: find.text('ls …'), matching: find.byType(Container))
+          .first;
+      expect(tester.getRect(chip).top, greaterThanOrEqualTo(labelRect.bottom));
+    });
+
+    testWidgets('label and description share one alphabetic baseline', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 3.0;
+      tester.view.physicalSize = const Size(1080, 2400);
+      addTearDown(tester.view.reset);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await pumpPermission(
+        tester,
+        payload: {
+          'kind': 'permission',
+          'toolName': 'Bash',
+          'summary': 'rm -rf build',
+          'options': const [
+            {'optionId': 'o1', 'kind': 'allowOnce', 'label': 'Allow once'},
+            {
+              'optionId': 'o2',
+              'kind': 'allowAlways',
+              'label': 'Always allow in this project',
+            },
+            {'optionId': 'o3', 'kind': 'deny', 'label': 'Deny'},
+          ],
+        },
+      );
+
+      const pairs = [
+        ('允许', '仅允许这一次'),
+        ('始终允许本项目', '后续相同权限请求不再询问'),
+        ('拒绝', '这次先拒绝'),
+      ];
+      for (final (label, description) in pairs) {
+        final labelFinder = find.text(label);
+        final row = find
+            .ancestor(of: labelFinder, matching: find.byType(Wrap))
+            .first;
+        // getDistanceToBaseline only accepts layout/paint-time calls, so the
+        // first-line baseline is measured with the same TextPainter inputs
+        // the paragraph uses (style + strut) and anchored at the rendered
+        // box top.
+        double baselineFromRowTop(Finder text) {
+          final widget = tester.widget<Text>(text);
+          final painter = TextPainter(
+            text: TextSpan(text: widget.data, style: widget.style),
+            strutStyle: widget.strutStyle,
+            textDirection: Directionality.of(tester.element(text)),
+            textScaler: MediaQuery.textScalerOf(tester.element(text)),
+          )..layout();
+          final baseline =
+              painter.computeDistanceToActualBaseline(TextBaseline.alphabetic);
+          return tester.getRect(text).top -
+              tester.getRect(row).top +
+              baseline;
+        }
+
+        expect(
+          baselineFromRowTop(find.text(description)),
+          closeTo(baselineFromRowTop(labelFinder), 0.5),
+          reason: '"$description" must share the label baseline',
+        );
+      }
+    });
+
+    testWidgets('a narrow full-access row drops its chips below the label', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 3.0;
+      tester.view.physicalSize = const Size(960, 2400);
+      // 320dp at 1.3x: label + both chips exceed the row width (Chinese
+      // copy), so the chip block must move to the next run.
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpPermission(
+        tester,
+        payload: {
+          'kind': 'permission',
+          'toolName': 'Bash',
+          'summary': 'rm -rf build',
+          'modeSwitch': 'choose',
+          'options': [
+            {'optionId': 'o1', 'kind': 'allowOnce', 'label': 'Allow once'},
+            {'optionId': 'o3', 'kind': 'deny', 'label': 'Deny'},
+          ],
+          'fullAccessOption': {
+            'optionId': 'fullAccess',
+            'kind': 'custom',
+            'label': 'Full access',
+          },
+        },
+      );
+
+      expect(tester.takeException(), isNull);
+      final label = find.text('允许，并切换为');
+      final row = find
+          .ancestor(of: label, matching: find.byType(Wrap))
+          .first;
+      Finder chipOf(String text) => find
+          .ancestor(
+            of: find.descendant(of: row, matching: find.text(text)),
+            matching: find.byType(Container),
+          )
+          .first;
+      final guarded = chipOf('自主模式');
+      final yolo = chipOf('完全访问');
+      final guardedRect = tester.getRect(guarded);
+      final yoloRect = tester.getRect(yolo);
+      expect(
+        guardedRect.top,
+        greaterThanOrEqualTo(tester.getRect(label).bottom),
+      );
+      expect(yoloRect.top, closeTo(guardedRect.top, 0.5));
+      expect(yoloRect.left - guardedRect.right, closeTo(6, 0.5));
+    });
+
+    testWidgets('a fitting full-access row pins the label left and chips right', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 3.0;
+      tester.view.physicalSize = const Size(1080, 2400);
+      addTearDown(tester.view.reset);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await pumpPermission(
+        tester,
+        payload: {
+          'kind': 'permission',
+          'toolName': 'Bash',
+          'summary': 'rm -rf build',
+          'modeSwitch': 'choose',
+          'options': [
+            {'optionId': 'o1', 'kind': 'allowOnce', 'label': 'Allow once'},
+            {'optionId': 'o3', 'kind': 'deny', 'label': 'Deny'},
+          ],
+          'fullAccessOption': {
+            'optionId': 'fullAccess',
+            'kind': 'custom',
+            'label': 'Full access',
+          },
+        },
+      );
+
+      final label = find.text('允许，并切换为');
+      final row = find
+          .ancestor(of: label, matching: find.byType(Wrap))
+          .first;
+      final chip = find
+          .ancestor(
+            of: find.descendant(of: row, matching: find.text('完全访问')),
+            matching: find.byType(Container),
+          )
+          .first;
+      final rowRect = tester.getRect(row);
+      expect(tester.getRect(label).left, closeTo(rowRect.left, 0.5));
+      expect(tester.getRect(chip).right, closeTo(rowRect.right, 0.5));
+      // Same run: the chips stay on the label's line.
+      expect(tester.getRect(chip).top, lessThan(tester.getRect(label).bottom));
+    });
+
+    testWidgets('a command request reads as the command scope', (tester) async {
+      await pumpPermission(
+        tester,
+        payload: {
+          'kind': 'permission',
+          'toolName': 'Bash',
+          'summary': 'ls -la',
+          'detail': {'command': 'ls -la'},
+          'options': [
+            {
+              'optionId': 'o2',
+              'kind': 'allowAlways',
+              'label': 'Always allow in this project',
+            },
+          ],
+        },
+      );
+
+      expect(find.text('始终允许此命令'), findsOneWidget);
+      expect(find.text('项目范围内，后续相同命令不再询问'), findsOneWidget);
+      expect(find.text('始终允许本项目'), findsNothing);
+    });
+
+    testWidgets('a file request reads as the file scope', (tester) async {
+      await pumpPermission(
+        tester,
+        payload: {
+          'kind': 'permission',
+          'toolName': 'Write',
+          'summary': 'src/a.txt',
+          'detail': {'file_path': 'src/a.txt'},
+          'options': [
+            {
+              'optionId': 'o2',
+              'kind': 'allowAlways',
+              'label': 'Always allow in this project',
+            },
+          ],
+        },
+      );
+
+      expect(find.text('始终允许本项目'), findsOneWidget);
+      expect(find.text('后续相同文件操作不再询问'), findsOneWidget);
+      expect(find.text('后续相同命令不再询问'), findsNothing);
+    });
+
+    Map<String, dynamic> choosePayload(String interactionId) => {
+      'interactionId': interactionId,
+      'payload': {
+        'kind': 'permission',
+        'toolName': 'Bash',
+        'summary': 'rm -rf build',
+        'modeSwitch': 'choose',
+        'options': [
+          {'optionId': 'o1', 'kind': 'allowOnce', 'label': 'Allow once'},
+          {'optionId': 'o3', 'kind': 'deny', 'label': 'Deny'},
+        ],
+        'fullAccessOption': {
+          'optionId': 'fullAccess',
+          'kind': 'custom',
+          'label': 'Full access',
+        },
+      },
+    };
+
+    Map<String, dynamic> replyPayload(String interactionId) => {
+      'interactionId': interactionId,
+      'payload': {'kind': 'userInput', 'prompt': '说说想法', 'freeText': true},
+    };
+
+    Future<FakeChatGateway> pumpInteractionCard(
+      WidgetTester tester,
+      Map<String, dynamic> interaction,
+    ) async {
+      final gateway = FakeChatGateway();
+      gateway.snapshotExtra = {
+        'pendingInteractions': [interaction],
+      };
+      await tester.pumpWidget(
+        wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+      );
+      gateway.feedSnapshot([
+        {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+      ]);
+      await tester.pumpAndSettle();
+      return gateway;
+    }
+
+    /// Replaces the pending list with one card, taking the same slot.
+    Future<void> swapCard(
+      WidgetTester tester,
+      FakeChatGateway gateway,
+      Map<String, dynamic> interaction,
+    ) async {
+      gateway.snapshotExtra = {
+        'pendingInteractions': [interaction],
+      };
+      gateway.feedSnapshot([
+        {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+      ]);
+      await tester.pumpAndSettle();
+    }
+
+    Finder replyField() => find.byWidgetPredicate(
+          (w) =>
+              w is TextField &&
+              w.decoration?.hintText == chatLabel('chat.interact.hint'),
+        );
+
+    // The official client resets the card's local state when requestId
+    // changes; keying the card by interactionId gives ZGo the same effect
+    // when one card replaces another in the same slot.
+    testWidgets(
+        'a card taking the previous card\'s slot starts from the guarded default',
+        (tester) async {
+      final gateway = await pumpInteractionCard(tester, choosePayload('i1'));
+      // Pick full access on card i1 without submitting.
+      await tester.tap(find.text('完全访问'));
+      await tester.pumpAndSettle();
+      expect(resolvedOptionIds(gateway), isEmpty);
+
+      await swapCard(tester, gateway, choosePayload('i2'));
+      await tester.tap(find.text('允许，并切换为'));
+      await tester.pumpAndSettle();
+      expect(resolvedOptionIds(gateway), ['allowAndSwitchGuarded']);
+    });
+
+    testWidgets(
+        'a card taking the previous card\'s slot starts with an empty reply '
+        'field', (tester) async {
+      final gateway = await pumpInteractionCard(tester, replyPayload('i1'));
+      await tester.enterText(replyField(), '草稿');
+      await tester.pumpAndSettle();
+
+      await swapCard(tester, gateway, replyPayload('i2'));
+      expect(tester.widget<TextField>(replyField()).controller!.text, isEmpty);
+    });
   });
 
   /// Form-style `userInput` interaction (the `questions` payload) using the
@@ -1325,6 +2188,59 @@ void main() {
     expect(call.$2[2], ['r1']);
   });
 
+  testWidgets(
+      'a hook review card taking the previous card\'s slot starts fully checked',
+      (tester) async {
+    final gateway = await pumpHookReview(tester);
+
+    // Uncheck one item on card i1 without trusting.
+    await tester.tap(find.byType(Checkbox).last);
+    await tester.pumpAndSettle();
+
+    // Card i2 replaces i1 in the same slot with different item ids.
+    final second = hookReviewInteraction();
+    second['interactionId'] = 'i2';
+    (second['payload'] as Map)['interactionId'] = 'i2';
+    (second['payload'] as Map)['items'] = [
+      {
+        'reviewItemId': 'r3',
+        'event': 'SessionEnd',
+        'displayName': '收尾检查',
+        'displayCommand': 'bash teardown.sh',
+        'trustState': 'pending_trust',
+      },
+      {
+        'reviewItemId': 'r4',
+        'event': 'PostToolUse',
+        'displayName': '记录脚本',
+        'displayCommand': 'python log.py',
+        'trustState': 'pending_trust',
+      },
+    ];
+    gateway.snapshotExtra = {
+      'pendingInteractions': [second],
+    };
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+
+    final boxes = tester.widgetList<Checkbox>(find.byType(Checkbox));
+    expect(boxes, hasLength(2));
+    for (final box in boxes) {
+      expect(box.value, isTrue);
+    }
+
+    await tester.tap(find.text('信任勾选项'));
+    await tester.pumpAndSettle();
+    final call = gateway.calls
+        .where((c) => c.$1 == 'respondWorkspaceHookReview')
+        .toList()
+        .single;
+    expect(call.$2[1], second['payload']);
+    expect(call.$2[2], ['r3', 'r4']);
+  });
+
   testWidgets('unknown interaction kind keeps the generic fallback', (
     tester,
   ) async {
@@ -1380,16 +2296,16 @@ void main() {
     ]);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('允许一次'));
+    await tester.tap(find.text('允许'));
     await tester.pumpAndSettle();
 
     expect(find.text('提交失败，请重试'), findsOneWidget);
-    // Busy reset: the option is tappable again (the finally block ran).
+    // Busy reset: the option row is tappable again (the finally block ran).
     expect(
-      tester.widget<OutlinedButton>(find.ancestor(
-        of: find.text('允许一次'),
-        matching: find.byType(OutlinedButton),
-      )).onPressed,
+      tester.widget<InkWell>(find.ancestor(
+        of: find.text('允许'),
+        matching: find.byType(InkWell),
+      )).onTap,
       isNotNull,
     );
   });
@@ -1423,7 +2339,7 @@ void main() {
     ]);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Allow once'));
+    await tester.tap(find.text('Allow'));
     await tester.pumpAndSettle();
 
     expect(find.text('Submit failed, please try again'), findsOneWidget);
@@ -1993,6 +2909,130 @@ void main() {
     expect(call.$2, ['s1', '继续', null]);
   });
 
+  group('workspace hook review entry (11-24 R4)', () {
+    /// One snapshot admission object carrying the given pending count.
+    Map<String, dynamic> admission(int pendingCount) => {
+          'workspaceHookAdmission': {
+            'pendingCount': pendingCount,
+            'bundleDigest': 'digest-1',
+            'workspaceIdentity': 'wid',
+          },
+        };
+
+    Future<FakeChatGateway> pumpEntry(
+      WidgetTester tester, {
+      Map<String, dynamic> extra = const {},
+    }) async {
+      final gateway = FakeChatGateway();
+      gateway.snapshotExtra = extra;
+      await tester.pumpWidget(
+        wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+      );
+      gateway.feedSnapshot([
+        {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+      ]);
+      await tester.pumpAndSettle();
+      return gateway;
+    }
+
+    final entry = find.byTooltip(chatLabel('chat.hookPending.label'));
+
+    testWidgets('no pending hook → no entry', (tester) async {
+      final gateway = await pumpEntry(tester);
+      expect(entry, findsNothing);
+
+      // Same page, a snapshot that carries the admission object with
+      // nothing pending — the count gate alone keeps the entry hidden.
+      gateway.snapshotExtra = admission(0);
+      gateway.feedSnapshot([
+        {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+      ]);
+      await tester.pumpAndSettle();
+      expect(entry, findsNothing);
+    });
+
+    testWidgets('pending hook → the entry shows', (tester) async {
+      await pumpEntry(tester, extra: admission(2));
+      expect(entry, findsOneWidget);
+    });
+
+    testWidgets('dismiss hides the entry', (tester) async {
+      await pumpEntry(tester, extra: admission(2));
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(chatLabel('chat.hookPending.dismiss')));
+      await tester.pumpAndSettle();
+      expect(entry, findsNothing);
+    });
+
+    testWidgets('review sends the command exactly once', (tester) async {
+      // This transport records sessionId plus both named args; the shared
+      // recording transport keeps only positional args, so a page that
+      // swapped `workspaceIdentity` and `bundleDigest` would still pass
+      // there (check C-07).
+      final gateway = _RecordingHookGateway();
+      gateway.snapshotExtra = admission(2);
+      await tester.pumpWidget(
+        wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+      );
+      gateway.feedSnapshot([
+        {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+      ]);
+      await tester.pumpAndSettle();
+
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(chatLabel('chat.hookPending.review')));
+      await tester.pumpAndSettle();
+
+      expect(gateway.requests, hasLength(1));
+      expect(gateway.requests.single, ('s1', 'wid', 'digest-1'));
+    });
+
+    testWidgets('rejected request hides the entry and surfaces the failure',
+        (tester) async {
+      final gateway = _RejectedHookGateway();
+      gateway.snapshotExtra = admission(2);
+      await tester.pumpWidget(
+        wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+      );
+      gateway.feedSnapshot([
+        {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+      ]);
+      await tester.pumpAndSettle();
+
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(chatLabel('chat.hookPending.review')));
+      await tester.pumpAndSettle();
+
+      expect(entry, findsNothing);
+      expect(find.text(chatLabel('chat.hookPending.failed')), findsOneWidget);
+    });
+
+    testWidgets('suspended request surfaces the pending notice, entry stays',
+        (tester) async {
+      final gateway = _SuspendedHookGateway();
+      gateway.snapshotExtra = admission(2);
+      await tester.pumpWidget(
+        wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+      );
+      gateway.feedSnapshot([
+        {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+      ]);
+      await tester.pumpAndSettle();
+
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(chatLabel('chat.hookPending.review')));
+      await tester.pumpAndSettle();
+
+      expect(find.text(chatLabel('chat.suspend.pending')), findsOneWidget);
+      expect(entry, findsOneWidget);
+      expect(find.text(chatLabel('chat.hookPending.failed')), findsNothing);
+    });
+  });
+
   group('suspended send (task 11-13): chip + composer lock', () {
     /// Pumps a live page and arms one suspended send result.
     Future<FakeChatGateway> pumpSuspended(
@@ -2296,6 +3336,270 @@ void main() {
     expect(transport.attachmentPutCalls, 2);
     expect(transport.sendCalls, 1);
     expect(find.text('a.txt'), findsNothing);
+  });
+
+  testWidgets('attachment above the 20 MB precheck cap is rejected with the '
+      '20 MB copy (design 3.1)', (tester) async {
+    final gateway = FakeChatGateway();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('miguelruivo.flutter.plugins.filepicker'),
+      (call) async => call.method == 'any'
+          ? [
+              {
+                'name': 'big.bin',
+                'size': 21 * 1024 * 1024,
+                'bytes': Uint8List(21 * 1024 * 1024),
+              },
+            ]
+          : null,
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('miguelruivo.flutter.plugins.filepicker'),
+        null,
+      );
+    });
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(ZSymbols.add_circle));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 150));
+    }
+    await tester.tap(find.text('附件'));
+    await tester.pumpAndSettle();
+
+    // Rejected before landing in the pending bar; the toast names 20 MB.
+    expect(find.text('big.bin'), findsNothing);
+    final copy = chatLabel('chat.attach.tooLarge', ['20']);
+    expect(find.text(copy), findsOneWidget);
+    expect(copy, contains('20'));
+  });
+
+  testWidgets('removing a file mid-upload aborts that upload and stops the '
+      'send without failure copy (design 3.2 trigger 2)', (tester) async {
+    final transport = _BlockingAttachTransport();
+    final gateway = _BlockingAttachGateway(transport);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('miguelruivo.flutter.plugins.filepicker'),
+      (call) async => call.method == 'any'
+          ? [
+              {
+                'name': 'a.txt',
+                'size': 3,
+                'bytes': Uint8List.fromList([1, 2, 3]),
+              },
+            ]
+          : null,
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('miguelruivo.flutter.plugins.filepicker'),
+        null,
+      );
+    });
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(ZSymbols.add_circle));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 150));
+    }
+    await tester.tap(find.text('附件'));
+    await tester.pumpAndSettle();
+    expect(find.text('a.txt'), findsOneWidget);
+
+    // Start the send: the upload blocks inside attachmentPut.
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
+    for (var i = 0; i < 10 && transport.begun.isEmpty; i++) {
+      await tester.pump();
+    }
+    expect(transport.begun, ['upload-a.txt']);
+
+    // Remove the chip: the in-flight upload is aborted by its id.
+    final chip = find.ancestor(
+      of: find.text('a.txt'),
+      matching: find.byType(Chip),
+    );
+    await tester.tap(
+      find.descendant(of: chip, matching: find.byIcon(ZSymbols.close)),
+    );
+    await tester.pump();
+    expect(transport.aborts, [('s1', 'upload-a.txt')]);
+
+    // The aborted upload fails; the flow stops with no snackbar and no send.
+    transport.release.completeError(Exception('aborted'));
+    await tester.pumpAndSettle();
+    expect(transport.sendCalls, 0);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('重试'), findsNothing);
+  });
+
+  testWidgets('leaving the page aborts uploads still in flight '
+      '(design 3.2 trigger 3)', (tester) async {
+    final transport = _BlockingAttachTransport();
+    final gateway = _BlockingAttachGateway(transport);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('miguelruivo.flutter.plugins.filepicker'),
+      (call) async => call.method == 'any'
+          ? [
+              {
+                'name': 'a.txt',
+                'size': 3,
+                'bytes': Uint8List.fromList([1, 2, 3]),
+              },
+            ]
+          : null,
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('miguelruivo.flutter.plugins.filepicker'),
+        null,
+      );
+    });
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(ZSymbols.add_circle));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 150));
+    }
+    await tester.tap(find.text('附件'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
+    for (var i = 0; i < 10 && transport.begun.isEmpty; i++) {
+      await tester.pump();
+    }
+    expect(transport.begun, ['upload-a.txt']);
+
+    // Tear the page down while the upload is blocked: dispose sweeps the
+    // session's in-flight uploads.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(transport.abortsInFlight, ['s1']);
+
+    // Let the aborted upload fail so no future dangles past the test.
+    transport.release.completeError(Exception('aborted'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  /// `attachmentPut` that parks on [beginGate] BEFORE reporting the upload id
+  /// — the begin round trip is still in flight, so the id is unknown.
+  Future<(FakeChatGateway, _BeginGateTransport)> pumpBeginGateUpload(
+    WidgetTester tester,
+  ) async {
+    final transport = _BeginGateTransport();
+    final gateway = _BeginGateGateway(transport);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('miguelruivo.flutter.plugins.filepicker'),
+      (call) async => call.method == 'any'
+          ? [
+              {
+                'name': 'a.txt',
+                'size': 3,
+                'bytes': Uint8List.fromList([1, 2, 3]),
+              },
+            ]
+          : null,
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('miguelruivo.flutter.plugins.filepicker'),
+        null,
+      );
+    });
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(ZSymbols.add_circle));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 150));
+    }
+    await tester.tap(find.text('附件'));
+    await tester.pumpAndSettle();
+    expect(find.text('a.txt'), findsOneWidget);
+
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
+    for (var i = 0; i < 10 && transport.putCalls == 0; i++) {
+      await tester.pump();
+    }
+    expect(transport.putCalls, 1);
+    expect(transport.begun, isEmpty);
+    return (gateway, transport);
+  }
+
+  testWidgets(
+      'removing an attachment during the begin round trip aborts the upload '
+      '(design 3.2 trigger 2)', (tester) async {
+    final (_, transport) = await pumpBeginGateUpload(tester);
+
+    // The upload id is still unknown here, so removal sends no abort yet.
+    final chip = find.ancestor(
+      of: find.text('a.txt'),
+      matching: find.byType(Chip),
+    );
+    await tester.tap(
+      find.descendant(of: chip, matching: find.byIcon(ZSymbols.close)),
+    );
+    await tester.pump();
+    expect(find.text('a.txt'), findsNothing);
+    expect(transport.aborts, isEmpty);
+
+    // Begin answers: the upload is aborted once its id exists.
+    transport.beginGate.complete();
+    await tester.pumpAndSettle();
+    expect(transport.aborts, [('s1', 'upload-a.txt')]);
+    expect(transport.abortsInFlight, isEmpty);
+    expect(transport.sendCalls, 0);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets(
+      'leaving the page during the begin round trip aborts the upload '
+      '(design 3.2 trigger 3)', (tester) async {
+    final (_, transport) = await pumpBeginGateUpload(tester);
+
+    // dispose cannot abort an upload whose id is still unknown.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+
+    // Begin answers after the page is gone: the id still gets aborted.
+    transport.beginGate.complete();
+    await tester.pumpAndSettle();
+    expect(transport.aborts, [('s1', 'upload-a.txt')]);
+  });
+
+  testWidgets(
+      'a normal send past the begin round trip sends no abort '
+      '(design 3.2 control)', (tester) async {
+    final (_, transport) = await pumpBeginGateUpload(tester);
+
+    transport.beginGate.complete();
+    await tester.pumpAndSettle();
+    expect(transport.aborts, isEmpty);
+    expect(transport.sendCalls, 1);
   });
 
   testWidgets('official swap: empty composer + running shows stop, typing '
@@ -9754,6 +11058,7 @@ class _AttachRecordingTransport implements ConversationTransport {
     required String mime,
     required Uint8List bytes,
     void Function(double progress)? onProgress,
+    void Function(String uploadId)? onBegin,
   }) async {
     attachmentPutCalls++;
     if (attachmentPutCalls == 1) {
@@ -9783,6 +11088,135 @@ class _AttachGateway extends FakeChatGateway {
   _AttachGateway(this.transport);
 
   final _AttachRecordingTransport transport;
+
+  @override
+  ConversationTransport get conversationCommands => transport;
+}
+
+/// Blocks every attachmentPut until the test releases it, recording the
+/// begin id and the abort calls (design 3.2 triggers 2 and 3).
+class _BlockingAttachTransport implements ConversationTransport {
+  final Completer<Map<String, dynamic>> release =
+      Completer<Map<String, dynamic>>();
+  final List<String> begun = [];
+  final List<(String, String)> aborts = [];
+  final List<String> abortsInFlight = [];
+  int sendCalls = 0;
+
+  @override
+  Future<Map<String, dynamic>> attachmentPut(
+    String sessionId, {
+    required String fileName,
+    required String mime,
+    required Uint8List bytes,
+    void Function(double progress)? onProgress,
+    void Function(String uploadId)? onBegin,
+  }) {
+    final uploadId = 'upload-$fileName';
+    begun.add(uploadId);
+    onBegin?.call(uploadId);
+    return release.future;
+  }
+
+  @override
+  Future<void> attachmentAbort(String sessionId, String uploadId) async {
+    aborts.add((sessionId, uploadId));
+  }
+
+  @override
+  Future<void> attachmentAbortInFlight(String sessionId) async {
+    abortsInFlight.add(sessionId);
+  }
+
+  @override
+  Future<SendTextResult> sendTextOrQueue(
+    String sessionId,
+    String text, {
+    List<Map<String, dynamic>>? attachments,
+    List<Map<String, dynamic>>? conversationQuotes,
+    String? heldQueueDisposition,
+  }) async {
+    sendCalls++;
+    return SendTextSent(const {'status': 'accepted'});
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      Future.value(const {'status': 'accepted'});
+}
+
+class _BlockingAttachGateway extends FakeChatGateway {
+  _BlockingAttachGateway(this.transport);
+
+  final _BlockingAttachTransport transport;
+
+  @override
+  ConversationTransport get conversationCommands => transport;
+}
+
+/// Parks every `attachmentPut` on [beginGate] BEFORE reporting the upload id:
+/// the begin RPC is still in flight and no id is known (design 3.2).
+class _BeginGateTransport implements ConversationTransport {
+  final Completer<void> beginGate = Completer<void>();
+  final List<String> begun = [];
+  final List<(String, String)> aborts = [];
+  final List<String> abortsInFlight = [];
+  int putCalls = 0;
+  int sendCalls = 0;
+
+  @override
+  Future<Map<String, dynamic>> attachmentPut(
+    String sessionId, {
+    required String fileName,
+    required String mime,
+    required Uint8List bytes,
+    void Function(double progress)? onProgress,
+    void Function(String uploadId)? onBegin,
+  }) async {
+    putCalls++;
+    await beginGate.future;
+    final uploadId = 'upload-$fileName';
+    begun.add(uploadId);
+    onBegin?.call(uploadId);
+    return {
+      'ref': 'ref-$fileName',
+      'fileName': fileName,
+      'mime': mime,
+      'bytes': bytes.length,
+    };
+  }
+
+  @override
+  Future<void> attachmentAbort(String sessionId, String uploadId) async {
+    aborts.add((sessionId, uploadId));
+  }
+
+  @override
+  Future<void> attachmentAbortInFlight(String sessionId) async {
+    abortsInFlight.add(sessionId);
+  }
+
+  @override
+  Future<SendTextResult> sendTextOrQueue(
+    String sessionId,
+    String text, {
+    List<Map<String, dynamic>>? attachments,
+    List<Map<String, dynamic>>? conversationQuotes,
+    String? heldQueueDisposition,
+  }) async {
+    sendCalls++;
+    return SendTextSent(const {'status': 'accepted'});
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      Future.value(const {'status': 'accepted'});
+}
+
+class _BeginGateGateway extends FakeChatGateway {
+  _BeginGateGateway(this.transport);
+
+  final _BeginGateTransport transport;
 
   @override
   ConversationTransport get conversationCommands => transport;

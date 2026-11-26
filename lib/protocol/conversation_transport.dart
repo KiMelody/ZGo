@@ -1147,7 +1147,28 @@ class ConversationTransport implements ConversationCommands {
 
   // ------------------------------------------------------------ attachments
 
-  static const _attachmentChunkBytes = 384 * 1024;
+  /// Chunk size of the attachment upload (the official web client's
+  /// 384 KiB; the protocol cap is 512 KiB). Public so the frame-size
+  /// invariant test pins it (design 3.3): a max chunk base64-encodes to
+  /// 512 KiB, which plus the envelope stays far below the desktop's 1 MiB
+  /// frame cap.
+  static const attachmentChunkBytes = 384 * 1024;
+
+  /// In-flight attachment uploads (design 3.2), grouped by session: begun,
+  /// not yet committed or aborted. The connection id is kept per entry —
+  /// abort must use the id the upload began with.
+  final Map<String, Map<String, String>> _inFlightUploads = {};
+
+  void _trackUpload(String sessionId, String uploadId, String connectionId) {
+    (_inFlightUploads[sessionId] ??= {})[uploadId] = connectionId;
+  }
+
+  void _untrackUpload(String sessionId, String uploadId) {
+    final bySession = _inFlightUploads[sessionId];
+    if (bySession == null) return;
+    bySession.remove(uploadId);
+    if (bySession.isEmpty) _inFlightUploads.remove(sessionId);
+  }
 
   /// Uploads an attachment (begin/chunk/commit).
   /// Returns the attachment descriptor `{ref, fileName, mime, bytes}` to be
@@ -1158,6 +1179,7 @@ class ConversationTransport implements ConversationCommands {
     required String mime,
     required Uint8List bytes,
     void Function(double progress)? onProgress,
+    void Function(String uploadId)? onBegin,
   }) async {
     await handshake();
     final connId = connectionId;
@@ -1171,7 +1193,7 @@ class ConversationTransport implements ConversationCommands {
       'sessionId': sessionId,
     };
     final totalChunks =
-        (bytes.length + _attachmentChunkBytes - 1) ~/ _attachmentChunkBytes;
+        (bytes.length + attachmentChunkBytes - 1) ~/ attachmentChunkBytes;
     final checksum = 'sha256:${sha256.convert(bytes).toString()}';
 
     final beginRes = await channels.call(channel, 'attachmentBeginV4', [
@@ -1185,50 +1207,94 @@ class ConversationTransport implements ConversationCommands {
         'checksum': checksum,
       },
     ]);
-    if (beginRes is Map && beginRes['state'] == 'committed') {
+    // Registration only after begin succeeded: a begun upload is server-side
+    // state that must be aborted, a failed begin leaves none behind.
+    _trackUpload(sessionId, uploadId, connId);
+    try {
+      onBegin?.call(uploadId);
+      if (beginRes is Map && beginRes['state'] == 'committed') {
+        // Dedupe hit (content already staged): nothing left to commit or
+        // abort.
+        _untrackUpload(sessionId, uploadId);
+        onProgress?.call(1);
+        return {
+          'ref': beginRes['ref'],
+          'fileName': fileName,
+          'mime': mime,
+          'bytes': bytes.length,
+        };
+      }
+      var nextChunk = beginRes is Map
+          ? (beginRes['nextChunkIndex'] as num?)?.toInt() ?? 0
+          : 0;
+      for (var n = nextChunk; n < totalChunks; n++) {
+        final start = n * attachmentChunkBytes;
+        final end = start + attachmentChunkBytes > bytes.length
+            ? bytes.length
+            : start + attachmentChunkBytes;
+        final chunkRes = await channels.call(channel, 'attachmentChunkV4', [
+          {
+            ...scope,
+            ...base,
+            'chunkIndex': n,
+            'dataBase64': base64.encode(Uint8List.sublistView(bytes, start, end)),
+          },
+        ]);
+        nextChunk = chunkRes is Map
+            ? (chunkRes['nextChunkIndex'] as num?)?.toInt() ?? n + 1
+            : n + 1;
+        if (nextChunk != n + 1) {
+          throw StateError('fault.attachment.invalidServerProgress');
+        }
+        onProgress?.call(nextChunk / totalChunks);
+      }
       onProgress?.call(1);
+      final commitRes = await channels.call(channel, 'attachmentCommitV4', [
+        {...scope, ...base},
+      ]);
+      _untrackUpload(sessionId, uploadId);
+      final ref = commitRes is Map ? commitRes['ref'] : null;
       return {
-        'ref': beginRes['ref'],
+        'ref': ref,
         'fileName': fileName,
         'mime': mime,
         'bytes': bytes.length,
       };
+    } catch (e) {
+      // Design 3.2 trigger 1: anything thrown after begin leaves a staged
+      // upload behind — abort it (logged, never thrown), rethrow the rest.
+      await attachmentAbort(sessionId, uploadId);
+      rethrow;
     }
-    var nextChunk = beginRes is Map
-        ? (beginRes['nextChunkIndex'] as num?)?.toInt() ?? 0
-        : 0;
-    for (var n = nextChunk; n < totalChunks; n++) {
-      final start = n * _attachmentChunkBytes;
-      final end = start + _attachmentChunkBytes > bytes.length
-          ? bytes.length
-          : start + _attachmentChunkBytes;
-      final chunkRes = await channels.call(channel, 'attachmentChunkV4', [
-        {
-          ...scope,
-          ...base,
-          'chunkIndex': n,
-          'dataBase64': base64.encode(Uint8List.sublistView(bytes, start, end)),
-        },
+  }
+
+  /// Aborts one staged upload (`v4/attachment/abort`, design 3.2). The
+  /// payload is strictly `{connectionId, uploadId, sessionId}` — no
+  /// workspace fields, and the connection id is the one the upload began
+  /// with. Failures (including the method missing on old desktops) are
+  /// logged only.
+  Future<void> attachmentAbort(String sessionId, String uploadId) async {
+    final connId = _inFlightUploads[sessionId]?[uploadId];
+    _untrackUpload(sessionId, uploadId);
+    if (connId == null) {
+      // Nothing in flight (already committed or aborted): no RPC.
+      return;
+    }
+    try {
+      await channels.call(channel, 'attachmentAbortV4', [
+        {'connectionId': connId, 'uploadId': uploadId, 'sessionId': sessionId},
       ]);
-      nextChunk = chunkRes is Map
-          ? (chunkRes['nextChunkIndex'] as num?)?.toInt() ?? n + 1
-          : n + 1;
-      if (nextChunk != n + 1) {
-        throw StateError('fault.attachment.invalidServerProgress');
-      }
-      onProgress?.call(nextChunk / totalChunks);
+    } catch (e) {
+      log('[attach] abort $uploadId failed: $e');
     }
-    onProgress?.call(1);
-    final commitRes = await channels.call(channel, 'attachmentCommitV4', [
-      {...scope, ...base},
-    ]);
-    final ref = commitRes is Map ? commitRes['ref'] : null;
-    return {
-      'ref': ref,
-      'fileName': fileName,
-      'mime': mime,
-      'bytes': bytes.length,
-    };
+  }
+
+  /// Aborts every begun, not yet committed upload of [sessionId].
+  Future<void> attachmentAbortInFlight(String sessionId) async {
+    final ids = _inFlightUploads[sessionId]?.keys.toList() ?? const <String>[];
+    for (final uploadId in ids) {
+      await attachmentAbort(sessionId, uploadId);
+    }
   }
 
   /// Reads an attachment (for previews). Returns `{bytes, mediaType}`.
@@ -1247,7 +1313,7 @@ class ConversationTransport implements ConversationCommands {
           'sessionId': sessionId,
           'ref': ref,
           'offset': offset,
-          'limit': _attachmentChunkBytes,
+          'limit': attachmentChunkBytes,
         },
       ]);
       if (res is! Map) break;
@@ -1308,6 +1374,20 @@ class ConversationTransport implements ConversationCommands {
       'action': 'trust_selected',
       'reviewItemIds': reviewItemIds.toSet().toList(),
     },
+  });
+
+  /// Asks the desktop to open the pending workspace-hook review (R4,
+  /// design 11-24 §4). Strict payload: exactly the three fields the desktop
+  /// schema declares — an extra key rejects the command. Not in any
+  /// command group (no CAS, no row target, not replayable).
+  Future<dynamic> requestWorkspaceHookReview(
+    String sessionId, {
+    required String workspaceIdentity,
+    required String bundleDigest,
+  }) => sendCommand(sessionId, 'requestWorkspaceHookReview', {
+    'sessionId': sessionId,
+    'workspaceIdentity': workspaceIdentity,
+    'bundleDigest': bundleDigest,
   });
 
   Future<dynamic> rowsRange(

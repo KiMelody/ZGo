@@ -896,6 +896,53 @@ void main() {
     });
   });
 
+  group('workspaceHookAdmission (11-24 R4)', () {
+    test('full object parses', () {
+      final state = ConversationState();
+      _injectSnapshot(state, snapshot: {
+        'workspaceHookAdmission': {
+          'pendingCount': 2,
+          'bundleDigest': 'digest-1',
+          'workspaceIdentity': 'wid-1',
+        },
+      });
+      final admission = state.workspaceHookAdmission;
+      expect(admission, isNotNull);
+      expect(admission!.pendingCount, 2);
+      expect(admission.bundleDigest, 'digest-1');
+      expect(admission.workspaceIdentity, 'wid-1');
+    });
+
+    test('missing field → null', () {
+      final state = ConversationState();
+      _injectSnapshot(state, snapshot: {
+        'workspaceHookAdmission': {
+          'pendingCount': 2,
+          'bundleDigest': 'digest-1',
+        },
+      });
+      expect(state.workspaceHookAdmission, isNull);
+    });
+
+    test('type mismatch → null', () {
+      final state = ConversationState();
+      _injectSnapshot(state, snapshot: {
+        'workspaceHookAdmission': {
+          'pendingCount': '2',
+          'bundleDigest': 'digest-1',
+          'workspaceIdentity': 'wid-1',
+        },
+      });
+      expect(state.workspaceHookAdmission, isNull);
+    });
+
+    test('absent from the snapshot → null', () {
+      final state = ConversationState();
+      _injectSnapshot(state, seq: 1);
+      expect(state.workspaceHookAdmission, isNull);
+    });
+  });
+
   group('pendingInteractions wire forms', () {
     late ConversationState state;
 
@@ -2334,6 +2381,41 @@ void main() {
       expect(payload['decision'], {
         'action': 'trust_selected',
         'reviewItemIds': ['a', 'b'],
+      });
+    });
+  });
+
+  group('requestWorkspaceHookReview payload (11-24 R4)', () {
+    Future<Map<Object?, Object?>> sendEnvelope() async {
+      final calls = <(String, String, List<Object?>)>[];
+      final transport = ConversationTransport(
+        session: _FakeBridgeSession(
+          _respondingChannelClient((channel, method, args) {
+            calls.add((channel, method, args));
+            return const {'status': 'accepted'};
+          }),
+        ),
+        scope: {'workspacePath': '/repo'},
+      );
+      await transport.requestWorkspaceHookReview(
+        's1',
+        workspaceIdentity: 'wid',
+        bundleDigest: 'digest-1',
+      );
+      final arg = calls
+          .firstWhere((c) => c.$2 == 'sendConversationCommandV4')
+          .$3
+          .single;
+      return (arg as Map)['envelope'] as Map;
+    }
+
+    test('strict payload: exactly the three fields', () async {
+      final envelope = await sendEnvelope();
+      expect(envelope['type'], 'requestWorkspaceHookReview');
+      expect(envelope['payload'], {
+        'sessionId': 's1',
+        'workspaceIdentity': 'wid',
+        'bundleDigest': 'digest-1',
       });
     });
   });

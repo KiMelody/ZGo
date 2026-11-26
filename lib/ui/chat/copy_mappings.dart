@@ -102,18 +102,21 @@ String? commandErrorCopy(String errorText, String locale) {
 
 /// Server-side attachment size rejections (D6, F5): the desktop's media
 /// budget answers carry the `MEDIA_BUDGET_CURRENT_{ATTACHMENT,IMAGE,VIDEO}_
-/// TOO_LARGE` code names in the error text — map them onto the same oversize
-/// copy as the client precheck. Null for anything else (raw passthrough).
+/// TOO_LARGE` code names in the error text. Each code maps onto the official
+/// 4.0.0 copy (`zcode.error.*`) for that budget — the copy carries no
+/// numbers (design 3.1); `chat.attach.tooLarge` stays reserved for the
+/// client-side per-file precheck. Null for anything else (raw passthrough).
 /// Pure like [businessErrorCopy]: takes a locale, not a BuildContext.
 String? attachmentErrorCopy(String errorText, String locale) {
   final t = errorText.toUpperCase();
-  const codes = [
-    'MEDIA_BUDGET_CURRENT_ATTACHMENT_TOO_LARGE',
-    'MEDIA_BUDGET_CURRENT_IMAGE_TOO_LARGE',
-    'MEDIA_BUDGET_CURRENT_VIDEO_TOO_LARGE',
-  ];
-  if (codes.any(t.contains)) {
-    return trByKeyP(locale, 'chat.attach.tooLarge', ['30']);
+  if (t.contains('MEDIA_BUDGET_CURRENT_IMAGE_TOO_LARGE')) {
+    return trByKey(locale, 'chat.attach.imageTooLarge');
+  }
+  if (t.contains('MEDIA_BUDGET_CURRENT_VIDEO_TOO_LARGE')) {
+    return trByKey(locale, 'chat.attach.videoTooLarge');
+  }
+  if (t.contains('MEDIA_BUDGET_CURRENT_ATTACHMENT_TOO_LARGE')) {
+    return trByKey(locale, 'chat.attach.requestTooLarge');
   }
   return null;
 }

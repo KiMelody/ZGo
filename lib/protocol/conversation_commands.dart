@@ -204,6 +204,17 @@ abstract interface class ConversationCommands {
     List<String> reviewItemIds,
   );
 
+  /// Asks the desktop to open the pending workspace-hook review (R4,
+  /// design 11-24 §4). The desktop schema is strict
+  /// `{sessionId, workspaceIdentity, bundleDigest}`; the review content
+  /// arrives later as a new `workspaceHookReview` pending interaction, not
+  /// in the ack.
+  Future<dynamic> requestWorkspaceHookReview(
+    String sessionId, {
+    required String workspaceIdentity,
+    required String bundleDigest,
+  });
+
   /// Backwards history page (`conversationRowsRangeV4`); the cursor
   /// contract lives in the protocol guidelines (rowsRange 翻页游标契约).
   Future<dynamic> rowsRange(
@@ -216,14 +227,25 @@ abstract interface class ConversationCommands {
 
   /// Uploads an attachment (begin/chunk/commit). Returns the attachment
   /// descriptor `{ref, fileName, mime, bytes}` to be passed to sendText /
-  /// createSession.
+  /// createSession. [onBegin] reports the upload id right after the begin
+  /// call succeeds, so the caller can abort a removed upload (design 3.2).
   Future<Map<String, dynamic>> attachmentPut(
     String sessionId, {
     required String fileName,
     required String mime,
     required Uint8List bytes,
     void Function(double progress)? onProgress,
+    void Function(String uploadId)? onBegin,
   });
+
+  /// Aborts one staged attachment upload (`v4/attachment/abort`, design
+  /// 3.2). Failures — including the method not existing on old desktops —
+  /// are logged only, never thrown.
+  Future<void> attachmentAbort(String sessionId, String uploadId);
+
+  /// Aborts every begun, not yet committed upload of [sessionId]
+  /// (leaving the chat page, design 3.2).
+  Future<void> attachmentAbortInFlight(String sessionId);
 
   /// Reads an attachment (for previews). Returns `{bytes, mediaType}`.
   Future<({Uint8List bytes, String? mediaType})> attachmentRead(

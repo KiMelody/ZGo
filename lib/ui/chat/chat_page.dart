@@ -34,6 +34,7 @@ import 'interaction_answer.dart';
 import 'goal_panel.dart';
 import 'jump_to_bottom_button.dart';
 import 'mention_sheet.dart';
+import 'permission_options.dart';
 import 'quote_chip_bar.dart';
 import 'selection_quote_page.dart';
 import 'side_chat_command.dart';
@@ -302,6 +303,11 @@ class _PendingFile {
   final String fileName;
   final String mime;
   final Uint8List bytes;
+
+  /// Upload id of the in-flight `attachmentPut` for this file (design 3.2),
+  /// reported by `onBegin`; null before the begin call succeeds and once it
+  /// returns. Removal aborts an upload only while this is set.
+  String? uploadId;
 
   _PendingFile(this.fileName, this.mime, this.bytes);
 }
@@ -657,6 +663,15 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   /// R1). In-memory for the composer's lifetime only: cleared after a sent
   /// message, on session/tab switches; retained on failure/queue/suspension.
   final List<ConversationQuote> _quotes = [];
+
+  /// Dismissed workspace-hook review prompts, keyed `sessionId:bundleDigest`
+  /// (R4, design 11-24 §4) — memory only; a restart surfaces the prompt
+  /// again.
+  final Set<String> _dismissedHookReviews = {};
+
+  /// Set once the desktop rejected a `requestWorkspaceHookReview` from this
+  /// page: the composer entry stays hidden for the rest of the session.
+  bool _hookReviewRequestRejected = false;
   double? _uploadProgress;
   WorkspacePrep? _prep;
   List<SkillEntry> _skills = [];
@@ -732,6 +747,13 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   final ValueNotifier<String?> _editingRowId = ValueNotifier(null);
 
   ConversationState? get _state => _handle?.state;
+
+  /// Same collaboration-mode reading as the composer chip's `_modeValue`
+  /// (draft config first, then the live session's config). Feeds the
+  /// permission card's full-access selector gate (R1 design 1.3).
+  String get _interactionMode => _sessionId == null
+      ? (_draftConfig['mode'] ?? 'build')
+      : (_state?.currentMode ?? 'build');
 
   /// Side-chat tabs of this page's session, mirrored from the host
   /// registry on relevant notifies (step B1's container renders from it).
@@ -1246,6 +1268,13 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     if (sessionId != null) {
       widget.host.forgetDeletedSession(sessionId);
       widget.host.forgetMissingSession(sessionId);
+      // Design 3.2 trigger 3: leaving the page aborts uploads still in
+      // flight (fire-and-forget — teardown must not wait on the wire).
+      if (_pendingFiles.any((f) => f.uploadId != null)) {
+        unawaited(
+          widget.host.conversationCommands.attachmentAbortInFlight(sessionId),
+        );
+      }
     }
     _handle?.close();
     // Unsubscribe while the State is still alive: RouteObserver.unsubscribe
@@ -2203,10 +2232,10 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     };
   }
 
-  /// Attachment size precheck cap (D6, F5): 30 MB — the desktop's own
-  /// media budget constant (`31457280`, runtime @646551) and the value the
-  /// official composer enforces client-side.
-  static const _kMaxAttachmentBytes = 30 * 1024 * 1024;
+  /// Attachment size precheck cap (D6, F5): 20 MB — the desktop's upload
+  /// limit (`attachmentMaxBytes`, runtime @316324877). The official
+  /// composer enforces the same bound client-side before the wire.
+  static const _kMaxAttachmentBytes = 20 * 1024 * 1024;
 
   Future<void> _pickFiles() async {
     try {
@@ -2248,25 +2277,57 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
         );
       }
       if (rejected > 0 && mounted) {
-        _toast(trP(context, 'chat.attach.tooLarge', ['30']));
+        _toast(trP(context, 'chat.attach.tooLarge', ['20']));
       }
     } catch (e) {
       if (mounted) _toast(trP(context, 'chat.attach.pickFailed', ['$e']));
     }
   }
 
-  Future<List<Map<String, dynamic>>> _uploadPending(String sessionId) async {
+  /// Uploads the pending files in order. Returns null when the user removed
+  /// a file mid-upload (design 3.2): the removal-triggered abort ends the
+  /// send flow silently — it is not a failure worth a toast.
+  Future<List<Map<String, dynamic>>?> _uploadPending(String sessionId) async {
     final uploaded = <Map<String, dynamic>>[];
-    for (var i = 0; i < _pendingFiles.length; i++) {
-      final file = _pendingFiles[i];
-      final descriptor = await widget.host.conversationCommands.attachmentPut(
-        sessionId,
-        fileName: file.fileName,
-        mime: file.mime,
-        bytes: file.bytes,
-        onProgress: (p) =>
-            setState(() => _uploadProgress = (i + p) / _pendingFiles.length),
-      );
+    // Snapshot the list: a mid-upload removal reindexes _pendingFiles, so
+    // the file objects (not indexes) identify the in-flight upload.
+    final files = List<_PendingFile>.of(_pendingFiles);
+    // Taken before any await: the onBegin callback may run after the page
+    // is disposed, when `widget` must not be read.
+    final transport = widget.host.conversationCommands;
+    for (var i = 0; i < files.length; i++) {
+      final file = files[i];
+      if (!_pendingFiles.contains(file)) return null;
+      final Map<String, dynamic> descriptor;
+      try {
+        descriptor = await transport.attachmentPut(
+          sessionId,
+          fileName: file.fileName,
+          mime: file.mime,
+          bytes: file.bytes,
+          onBegin: (uploadId) {
+            file.uploadId = uploadId;
+            // The upload id exists only after the begin answer: a removal or
+            // page teardown during that round trip could not abort the upload
+            // yet, so abort it here instead of uploading a file nobody
+            // references.
+            if (mounted && _pendingFiles.contains(file)) return;
+            unawaited(transport.attachmentAbort(sessionId, uploadId));
+          },
+          onProgress: (p) {
+            if (!mounted) return;
+            setState(() => _uploadProgress = (i + p) / files.length);
+          },
+        );
+      } catch (_) {
+        // A removed file aborted this upload; that failure is the removal,
+        // not an error to surface. Real failures reach _send's catch.
+        file.uploadId = null;
+        if (!_pendingFiles.contains(file)) return null;
+        rethrow;
+      }
+      file.uploadId = null;
+      if (!_pendingFiles.contains(file)) return null;
       uploaded.add(descriptor);
     }
     return uploaded;
@@ -2518,7 +2579,11 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
       if (_pendingFiles.isNotEmpty) {
         setState(() => _progress = tr(context, 'chat.attach.uploading'));
         attachments = await _uploadPending(sessionId);
+        if (!mounted) return;
         setState(() => _progress = null);
+        // The user removed a file mid-upload: its abort already ran, the
+        // removal is the feedback — stop the send without failure copy.
+        if (attachments == null) return;
       }
       // Plain send: the transport classifies the outcome (queued on a
       // channel-level failure, ADR-0010; suspended on a degraded-window
@@ -3140,6 +3205,86 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     );
   }
 
+  /// Whether the workspace-hook review entry shows (R4, design 11-24 §4):
+  /// the snapshot admits a pending review, the user has not dismissed that
+  /// `sessionId:bundleDigest` pair, and a review request was not rejected.
+  /// Missing `workspaceIdentity` is the known gap — the entry then stays
+  /// hidden (official would fall back to the workspace scope).
+  bool _workspaceHookEntryVisible(ConversationState? state) {
+    final sessionId = _sessionId;
+    if (state == null || sessionId == null || _hookReviewRequestRejected) {
+      return false;
+    }
+    final admission = state.workspaceHookAdmission;
+    if (admission == null || admission.pendingCount <= 0) return false;
+    return !_dismissedHookReviews
+        .contains('$sessionId:${admission.bundleDigest}');
+  }
+
+  /// Hook-review prompt sheet (R4): body copy carries the pending count;
+  /// the two actions are dismiss (remembered locally) and review (asks the
+  /// desktop, which answers with a new `workspaceHookReview` interaction
+  /// that [_HookReviewCard] renders).
+  void _showWorkspaceHookSheet() {
+    final state = _state;
+    final sessionId = _sessionId;
+    if (state == null || sessionId == null || !mounted) return;
+    final admission = state.workspaceHookAdmission;
+    if (admission == null) return;
+    showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: false,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => _WorkspaceHookSheet(
+        pendingCount: admission.pendingCount,
+        onDismiss: () {
+          Navigator.of(sheetContext).pop();
+          setState(
+            () => _dismissedHookReviews
+                .add('$sessionId:${admission.bundleDigest}'),
+          );
+        },
+        onReview: () {
+          Navigator.of(sheetContext).pop();
+          unawaited(_requestWorkspaceHookReview(sessionId, admission));
+        },
+      ),
+    );
+  }
+
+  /// Sends `requestWorkspaceHookReview`; a rejected ack hides the entry for
+  /// the rest of the session and surfaces [chat.hookPending.failed].
+  /// Transport failures only log (official `.catch(warn)`), except a ledger
+  /// suspension — the ledger owns the retry there and the pending copy
+  /// surfaces instead (same as [_HookReviewCardState._trust]); the entry
+  /// stays shown.
+  Future<void> _requestWorkspaceHookReview(
+    String sessionId,
+    WorkspaceHookAdmission admission,
+  ) async {
+    try {
+      final ack =
+          await widget.host.conversationCommands.requestWorkspaceHookReview(
+        sessionId,
+        workspaceIdentity: admission.workspaceIdentity,
+        bundleDigest: admission.bundleDigest,
+      );
+      if (!mounted) return;
+      if (ack is Map && ack['status'] == 'rejected') {
+        setState(() => _hookReviewRequestRejected = true);
+        _toast(tr(context, 'chat.hookPending.failed'));
+      }
+    } catch (e) {
+      debugPrint('[chat] requestWorkspaceHookReview: $e');
+      if (e is CommandSuspendedException && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tr(context, 'chat.suspend.pending'))),
+        );
+      }
+    }
+  }
+
   Future<void> _showPlansSheet() async {
     final sessionId = _sessionId;
     if (sessionId == null) return;
@@ -3752,6 +3897,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
                                 state: state,
                                 conversation: widget.host,
                                 interaction: interaction,
+                                currentMode: _interactionMode,
                               ),
                           ],
                         );
@@ -3884,7 +4030,11 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
             sideChat: widget.chromeless,
           ),
           _QueueBar(state: state, conversation: widget.host),
-          _PendingInteractions(state: state, conversation: widget.host),
+          _PendingInteractions(
+            state: state,
+            conversation: widget.host,
+            currentMode: _interactionMode,
+          ),
         ],
       ),
     );
@@ -4768,7 +4918,20 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
             files: _pendingFiles,
             uploadProgress: _uploadProgress,
             onRemove: (i) {
+              final removed = _pendingFiles[i];
+              final uploadId = removed.uploadId;
               setState(() => _pendingFiles.removeAt(i));
+              // Design 3.2 trigger 2: a removed file whose upload is still in
+              // flight aborts it (fire-and-forget; failures are logged only).
+              final sessionId = _sessionId;
+              if (uploadId != null && sessionId != null) {
+                unawaited(
+                  widget.host.conversationCommands.attachmentAbort(
+                    sessionId,
+                    uploadId,
+                  ),
+                );
+              }
               unawaited(
                 widget.host.chatDraftStore.removeAttachmentAt(
                   _draftKey,
@@ -4823,6 +4986,9 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
                 onModelSheet: _showModelSheet,
                 onUsage: _showUsageSheet,
                 onBackgroundWorks: _showBackgroundWorksSheet,
+                onWorkspaceHookReview: _workspaceHookEntryVisible(state)
+                    ? _showWorkspaceHookSheet
+                    : null,
               ),
               maxWidth: _kComposerColumnWidth,
             );
@@ -6271,6 +6437,57 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
   }
 }
 
+/// Hook-review prompt of the composer entry (R4, design 11-24 §4): the
+/// pending count in the body, dismiss / review as the two actions. Its
+/// buttons pop the sheet first and then run their callback.
+class _WorkspaceHookSheet extends StatelessWidget {
+  final int pendingCount;
+  final VoidCallback onDismiss;
+  final VoidCallback onReview;
+
+  const _WorkspaceHookSheet({
+    required this.pendingCount,
+    required this.onDismiss,
+    required this.onReview,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(0, 4, 0, 10),
+              child: Text(
+                trP(context, 'chat.hookPending.message', ['$pendingCount']),
+                style: ZType.body.copyWith(color: ZInk.solid(context)),
+              ),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: onDismiss,
+                  child: Text(tr(context, 'chat.hookPending.dismiss')),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: onReview,
+                  child: Text(tr(context, 'chat.hookPending.review')),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Compact ghost/danger action button of the management sheet (mock
 /// .btn-ghost / .btn-stop).
 /// Elapsed mm:ss of a running sheet row (1s cadence — the mock shows
@@ -6833,16 +7050,27 @@ class _PendingFilesBar extends StatelessWidget {
 /// (bottom strip and anchored-in-stream, D9) so resolve/snooze wiring stays
 /// single-sourced. [readOnly] (design D2, subagent detail page) keeps the
 /// question + options display while hiding every answering affordance.
+/// [currentMode] is the session's collaboration mode, feeding the permission
+/// card's full-access selector gate (R1 design 1.3).
 Widget _interactionCardFor({
   required ConversationState state,
   required ConversationPort conversation,
   required Map<String, dynamic> interaction,
+  required String currentMode,
   bool readOnly = false,
 }) {
   final sessionId = state.snapshot?['sessionId'] as String? ?? '';
+  // Keying by interactionId rebuilds the card's State when another
+  // interaction takes its slot: the full-access mode, reply draft and hook
+  // checklist stay with the card that owns them (official resets its card
+  // state on requestId change).
+  final key = interaction['interactionId'] is String
+      ? ValueKey(interaction['interactionId'])
+      : null;
   if ((interaction['payload'] as Map?)?['kind'] == 'workspaceHookReview') {
     final payload = interaction['payload'];
     return _HookReviewCard(
+      key: key,
       interaction: interaction,
       readOnly: readOnly,
       onTrust: (reviewItemIds) => conversation.conversationCommands
@@ -6856,8 +7084,10 @@ Widget _interactionCardFor({
     );
   }
   return _InteractionCard(
+    key: key,
     interaction: interaction,
     readOnly: readOnly,
+    currentMode: currentMode,
     onResolve: ({optionId, freeText, action, content}) =>
         conversation.conversationCommands.resolveInteraction(
           sessionId,
@@ -6877,8 +7107,13 @@ Widget _interactionCardFor({
 class _PendingInteractions extends StatelessWidget {
   final ConversationState state;
   final ConversationPort conversation;
+  final String currentMode;
 
-  const _PendingInteractions({required this.state, required this.conversation});
+  const _PendingInteractions({
+    required this.state,
+    required this.conversation,
+    required this.currentMode,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -6904,6 +7139,7 @@ class _PendingInteractions extends StatelessWidget {
             state: state,
             conversation: conversation,
             interaction: interaction,
+            currentMode: currentMode,
           ),
       ],
     );
@@ -6930,9 +7166,16 @@ class _InteractionCard extends StatefulWidget {
   /// child-session questions are answered via the parent conversation.
   final bool readOnly;
 
+  /// Session collaboration mode at render time (same source as the composer
+  /// chip, `_modeValue`): the permission card's full-access row hides its
+  /// selector when the session is already guarded or yolo (R1 design 1.3).
+  final String currentMode;
+
   const _InteractionCard({
+    super.key,
     required this.interaction,
     required this.onResolve,
+    required this.currentMode,
     this.onSnooze,
     this.readOnly = false,
   });
@@ -6944,6 +7187,21 @@ class _InteractionCard extends StatefulWidget {
 class _InteractionCardState extends State<_InteractionCard> {
   final _freeTextController = TextEditingController();
   bool _busy = false;
+
+  /// Full-access row selector choice; `guarded` is the official default and
+  /// only ever lives in this card's local state.
+  String _fullAccessMode = 'guarded';
+
+  /// One line-box metric for every permission-row text. [Wrap] has no
+  /// baseline alignment; equal strut-forced line boxes plus centre alignment
+  /// keep the label, description and rule-prefix baselines on one line.
+  static final StrutStyle _permissionRowStrut = StrutStyle(
+    fontFamily: ZType.sub.fontFamily,
+    fontFamilyFallback: ZType.sub.fontFamilyFallback,
+    fontSize: ZType.sub.fontSize,
+    height: ZType.sub.height,
+    forceStrutHeight: true,
+  );
 
   @override
   void dispose() {
@@ -7020,6 +7278,13 @@ class _InteractionCardState extends State<_InteractionCard> {
     // channel.
     final hasQuestions = questions is List && questions.isNotEmpty;
 
+    // Permission cards render a row list (design 1.4): every payload option
+    // plus the full-access row, in official order. Other kinds keep the
+    // Wrap-of-buttons path below.
+    final permissionRows = kind == 'permission'
+        ? permissionOptionRows(payload)
+        : const <PermissionOptionRow>[];
+
     final title = kind == 'permission'
         ? trP(context, 'chat.interact.permission', [
             '${payload['toolName'] ?? ''}',
@@ -7071,7 +7336,11 @@ class _InteractionCardState extends State<_InteractionCard> {
               ),
             ),
           const SizedBox(height: 8),
-          if (options is List && options.isNotEmpty)
+          if (kind == 'permission' && permissionRows.isNotEmpty)
+            _permissionOptions(context, payload, permissionRows)
+          else if (kind != 'permission' &&
+              options is List &&
+              options.isNotEmpty)
             Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -7169,6 +7438,183 @@ class _InteractionCardState extends State<_InteractionCard> {
     );
   }
 
+  // Permission cards: vertical option rows (design 1.4). The pure row model
+  // comes from permission_options.dart; only the full-access selector state
+  // lives here.
+  Widget _permissionOptions(
+    BuildContext context,
+    Map payload,
+    List<PermissionOptionRow> rows,
+  ) {
+    final selectorShown = fullAccessSelectorShown(
+      modeSwitch: payload['modeSwitch'],
+      currentMode: widget.currentMode,
+    );
+    final children = <Widget>[];
+    for (final row in rows) {
+      if (children.isNotEmpty) {
+        children.add(const SizedBox(height: ZListRow.gap));
+      }
+      children.add(_permissionRow(context, row, selectorShown));
+      if (row.isFullAccess) {
+        children.add(
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 2, 12, 0),
+            child: Row(
+              children: [
+                Icon(ZSymbols.info, size: 12, color: ZInk.muted(context)),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    tr(context, 'chat.interact.fullAccess.hint'),
+                    style: ZType.caption.copyWith(color: ZInk.muted(context)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    );
+  }
+
+  Widget _permissionRow(
+    BuildContext context,
+    PermissionOptionRow row,
+    bool selectorShown,
+  ) {
+    final enabled = !widget.readOnly && !_busy;
+    final fullAccess = row.isFullAccess;
+    final label = fullAccess
+        ? (selectorShown
+            ? tr(context, 'chat.interact.switchAction')
+            : trP(context, 'chat.interact.allowAndSwitch', [
+                tr(context, 'chat.mode.yolo'),
+              ]))
+        : (row.labelKey != null ? tr(context, row.labelKey!) : row.labelText);
+    // The full-access row shows its label only (design 1.3); on other rows
+    // rule prefixes replace the description (design 1.2 rule 6).
+    final descriptionKey = fullAccess ? null : row.descriptionKey;
+    final showPrefixes = !fullAccess && row.rulePrefixes.isNotEmpty;
+    final labelText = Text(
+      label,
+      style: ZType.sub.copyWith(color: ZInk.solid(context)),
+      strutStyle: _permissionRowStrut,
+    );
+    return InkWell(
+      borderRadius: BorderRadius.circular(ZRadius.mini),
+      onTap: enabled
+          ? () => _resolve(
+                optionId: fullAccess
+                    ? fullAccessSubmitId(
+                        selectorShown: selectorShown,
+                        selectorChoice: _fullAccessMode,
+                      )
+                    : row.optionId,
+              )
+          : null,
+      child: Padding(
+        padding: ZListRow.padding,
+        child: fullAccess
+            ? Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  labelText,
+                  if (selectorShown)
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        _permissionModeChip(context, 'guarded', enabled),
+                        _permissionModeChip(context, 'yolo', enabled),
+                      ],
+                    ),
+                ],
+              )
+            // Both row forms wrap: when the label runs out of room the
+            // description / rule prefixes / mode chips move as a whole to
+            // the next run instead of overflowing the row.
+            : Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  labelText,
+                  if (showPrefixes)
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        for (final prefix in row.rulePrefixes)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 0,
+                            ),
+                            decoration: BoxDecoration(
+                              color: ZInk.inset(context),
+                              borderRadius:
+                                  BorderRadius.circular(ZRadius.mini),
+                            ),
+                            child: Text(
+                              prefix,
+                              style: ZType.caption.copyWith(
+                                color: ZInk.solid(context),
+                                fontFamily: 'monospace',
+                              ),
+                              strutStyle: _permissionRowStrut,
+                            ),
+                          ),
+                      ],
+                    )
+                  else if (descriptionKey != null)
+                    Text(
+                      tr(context, descriptionKey),
+                      style: ZType.caption.copyWith(
+                        color: ZInk.muted(context),
+                      ),
+                      strutStyle: _permissionRowStrut,
+                    ),
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _permissionModeChip(
+    BuildContext context,
+    String mode,
+    bool enabled,
+  ) {
+    final selected = _fullAccessMode == mode;
+    return InkWell(
+      borderRadius: BorderRadius.circular(ZRadius.pill),
+      onTap: enabled ? () => setState(() => _fullAccessMode = mode) : null,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        decoration: BoxDecoration(
+          color: selected
+              ? ZInk.accentSoft(context, alpha: 0.1)
+              : ZInk.inset(context),
+          borderRadius: BorderRadius.circular(ZRadius.pill),
+        ),
+        child: Text(
+          tr(context, 'chat.mode.$mode'),
+          style: ZType.caption.copyWith(
+            color: selected ? ZInk.accentText(context) : ZInk.soft(context),
+          ),
+        ),
+      ),
+    );
+  }
+
   // Permission options ride the desktop lexicon's canonical English labels
   // ("chat.permission.*" family); when the schema-required `kind` ever goes
   // missing, these spellings still map to the localized strings. Model-
@@ -7235,6 +7681,7 @@ class _HookReviewCard extends StatefulWidget {
   final bool readOnly;
 
   const _HookReviewCard({
+    super.key,
     required this.interaction,
     required this.onTrust,
     this.readOnly = false,
@@ -9321,6 +9768,10 @@ class _InputBar extends StatefulWidget {
   /// session).
   final VoidCallback? onBackgroundWorks;
 
+  /// Opens the workspace-hook review prompt (R4, design 11-24 §4); null
+  /// while nothing is pending.
+  final VoidCallback? onWorkspaceHookReview;
+
   const _InputBar({
     required this.controller,
     required this.sending,
@@ -9341,6 +9792,7 @@ class _InputBar extends StatefulWidget {
     required this.onModelSheet,
     required this.onUsage,
     this.onBackgroundWorks,
+    this.onWorkspaceHookReview,
   });
 
   @override
@@ -9434,6 +9886,7 @@ class _InputBarState extends State<_InputBar> {
   VoidCallback get onModelSheet => widget.onModelSheet;
   VoidCallback get onUsage => widget.onUsage;
   VoidCallback? get onBackgroundWorks => widget.onBackgroundWorks;
+  VoidCallback? get onWorkspaceHookReview => widget.onWorkspaceHookReview;
 
   String get _modeValue => isDraft
       ? (draftConfig?['mode'] ?? 'build')
@@ -9686,6 +10139,11 @@ class _InputBarState extends State<_InputBar> {
                         confirmWindow: widget.subagentConfirmWindow,
                         onTap: onBackgroundWorks!,
                       ),
+                    // Pending workspace-hook review (R4, design 11-24 §4):
+                    // ghost icon button with an unread dot, right of the
+                    // background pill; hidden while nothing is pending.
+                    if (onWorkspaceHookReview != null)
+                      _HookPendingEntry(onTap: onWorkspaceHookReview!),
                   ],
                   if (toolsVisible) const Spacer(),
                   if (toolsVisible && _usageRatio != null)
@@ -10173,6 +10631,43 @@ class _BreathingDotState extends State<_BreathingDot>
           color: ZInk.accentBright(context),
           shape: BoxShape.circle,
         ),
+      ),
+    );
+  }
+}
+
+/// Composer entry of a pending workspace-hook review (R4, design 11-24 §4):
+/// a ghost icon button with an unread dot, its accessibility name being the
+/// official `chat.workspaceHookPending.label` copy.
+class _HookPendingEntry extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const _HookPendingEntry({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final label = tr(context, 'chat.hookPending.label');
+    return IconButton(
+      visualDensity: VisualDensity.compact,
+      tooltip: label,
+      onPressed: onTap,
+      icon: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Icon(ZSymbols.webhook, size: 20, color: ZInk.muted(context)),
+          Positioned(
+            right: -1,
+            top: 0,
+            child: Container(
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(
+                color: ZInk.accentBright(context),
+                shape: BoxShape.circle,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

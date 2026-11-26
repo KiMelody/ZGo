@@ -185,6 +185,7 @@ class RecordingConversationTransport implements ConversationTransport {
     required String mime,
     required Uint8List bytes,
     void Function(double progress)? onProgress,
+    void Function(String uploadId)? onBegin,
   }) async => {'ref': 'r1', 'fileName': fileName, 'mime': mime, 'bytes': 1};
 
   @override
