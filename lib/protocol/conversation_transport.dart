@@ -1269,9 +1269,11 @@ class ConversationTransport implements ConversationCommands {
   }
 
   /// Aborts one staged upload (`v4/attachment/abort`, design 3.2). The
-  /// payload is strictly `{connectionId, uploadId, sessionId}` — no
-  /// workspace fields, and the connection id is the one the upload began
-  /// with. Failures (including the method missing on old desktops) are
+  /// payload is the transport scope's workspace fields plus
+  /// `{connectionId, uploadId, sessionId}`, like begin/chunk/commit: the
+  /// desktop handler chain resolves the workspace from those fields when it
+  /// opens the read-only client. The connection id is the one the upload
+  /// began with. Failures (including the method missing on old desktops) are
   /// logged only.
   Future<void> attachmentAbort(String sessionId, String uploadId) async {
     final connId = _inFlightUploads[sessionId]?[uploadId];
@@ -1282,7 +1284,12 @@ class ConversationTransport implements ConversationCommands {
     }
     try {
       await channels.call(channel, 'attachmentAbortV4', [
-        {'connectionId': connId, 'uploadId': uploadId, 'sessionId': sessionId},
+        {
+          ...scope,
+          'connectionId': connId,
+          'uploadId': uploadId,
+          'sessionId': sessionId,
+        },
       ]);
     } catch (e) {
       log('[attach] abort $uploadId failed: $e');

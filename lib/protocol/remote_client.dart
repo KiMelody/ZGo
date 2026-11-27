@@ -11,6 +11,7 @@ import 'conversation.dart';
 import 'desktop_capabilities.dart';
 import 'device_info.dart';
 import 'id.dart';
+import 'mobile_task_view.dart';
 import 'relay_client.dart';
 import 'relay_transport.dart';
 import 'relay_v2.dart';
@@ -85,6 +86,10 @@ class RemoteClient {
   final _appErrorController = StreamController<RemoteAppError>.broadcast();
   Stream<RemoteAppError> get appErrors => _appErrorController.stream;
 
+  /// R5 task-view sender: builds `mobile-task-view-update` frames, gates them
+  /// on relay pairing and bridge health, and resends after a bridge recovery.
+  late final MobileTaskViewLink _taskView;
+
   RemoteClient(
     this.params, {
     this.onLog,
@@ -95,6 +100,7 @@ class RemoteClient {
         (params.v2
             ? RelayV2Transport(params, jwtProvider: jwtProvider, onLog: onLog)
             : RelayClient(params, onLog: onLog));
+    _taskView = MobileTaskViewLink(relay);
     _payloadSub = relay.payloads.listen(_dispatchPayload);
     relay.stateListenable.addListener(_onRelayState);
   }
@@ -132,6 +138,13 @@ class RemoteClient {
   /// recovered — the connection-recovery path.
   void _onRelayState() {
     final state = relay.state;
+    // R5: the desktop's task-view epoch lives and dies with the pair state.
+    // A failed flush keeps its dirty flag, so recovery resends the view.
+    if (state == RelayState.paired) {
+      _taskView.paired();
+    } else {
+      _taskView.disconnected();
+    }
     if (state == RelayState.reconnecting || state == RelayState.error) {
       if (_activeBridges.isNotEmpty) {
         _needsBridgeRecovery = true;
@@ -274,6 +287,14 @@ class RemoteClient {
       _handleBridgeDegraded(payload);
       return;
     }
+    if (type == 'mobile-task-view-request') {
+      final epoch = payload['epoch'];
+      if (epoch is String && epoch.isNotEmpty) {
+        _taskView.request(epoch);
+        _taskView.flush();
+      }
+      return;
+    }
     if (type == 'rpc-frame' || type == 'rpc-frame-ack') {
       // Race: the desktop may push frames (e.g. IPC Initialize) before
       // openBridge's await continuation attaches the transport. Buffer
@@ -342,8 +363,11 @@ class RemoteClient {
     final result = (res['result'] as Map?)?.cast<String, dynamic>() ?? res;
     final version = res['desktopAppVersion'];
     if (version is String && version.trim().isNotEmpty) {
-      return {...result, 'desktopAppVersion': version.trim()};
+      final merged = {...result, 'desktopAppVersion': version.trim()};
+      _taskView.seedFromBootstrap(merged);
+      return merged;
     }
+    _taskView.seedFromBootstrap(result);
     return result;
   }
 
@@ -446,7 +470,11 @@ class RemoteClient {
     _attachStack(session, bridgeSessionId, bridge);
     _activeBridges.add(session);
 
-    await sendMobileViewState(
+    // R5: only the legacy view-state frame here. Its task id comes from the
+    // ready reply's `initialTaskId` — the desktop window's current task, not
+    // necessarily what the phone is looking at — so it never feeds the
+    // task-view tracker.
+    _sendViewStateFrame(
       workspaceKey: (bridge['workspaceKey'] as String?) ?? workspaceKey,
       taskId: (bridge['initialTaskId'] as String?) ?? taskId,
     );
@@ -500,6 +528,20 @@ class RemoteClient {
         transport.acceptPayload(payload);
       }
     }
+    // R5: follow the freshly attached bridge (a reopen keeps the same
+    // workspace and only swaps identity), and keep one `recovered` listener
+    // on the tracked bridge so a recovery resends the view the desktop
+    // dropped while degraded.
+    _taskView.adoptBridge(MobileTaskViewBridge(
+      sessionId: transport.bridgeSessionId,
+      generation: transport.bridgeGeneration,
+      workspaceKey: session.workspaceKey,
+      workspacePath: bridge['workspacePath'] as String?,
+      workspaceIdentity: bridge['workspaceIdentity'] as String?,
+      recovered: session.recovered,
+      degraded: session.degraded,
+      isDisposed: () => session._disposed,
+    ));
   }
 
   /// Reopens a degraded/dead bridge: new `workspace-bridge-open` (fresh
@@ -546,16 +588,71 @@ class RemoteClient {
     _log('[bridge] reopened: $bridge');
   }
 
-  /// mobile-view-state-update.
+  /// mobile-view-state-update. Signature unchanged for the state layer: the
+  /// legacy frame goes first, then the R5 task-view frame through the bridge
+  /// whose ready reply serves [workspaceKey].
+  ///
+  /// The task-view half is skipped when no active bridge's ready reply matches
+  /// the workspace key or when that reply carries no workspace path: the
+  /// desktop compares the view against its bridge strictly.
   Future<void> sendMobileViewState({
     required String workspaceKey,
     String? taskId,
   }) async {
+    _sendViewStateFrame(workspaceKey: workspaceKey, taskId: taskId);
+    final bridge = _bridgeForTaskView(workspaceKey);
+    if (bridge == null) return;
+    _taskView.selectBridge(bridge);
+    _taskView.setView(workspaceKey: workspaceKey, taskId: taskId);
+    _taskView.flush();
+  }
+
+  /// The legacy `mobile-view-state-update` frame (desktop badge parity),
+  /// split out so `openBridge` can send it alone without the task-view
+  /// tracker.
+  void _sendViewStateFrame({
+    required String workspaceKey,
+    String? taskId,
+  }) {
     relay.sendPayload(mobileViewStatePayload(
       workspaceKey: workspaceKey,
       taskId: taskId,
       appVersion: params.appVersion,
     ));
+  }
+
+  /// The active bridge whose ready reply serves [workspaceKey]: identity first,
+  /// then path (the state layer's `workspaceKeyOf` rule).
+  MobileTaskViewBridge? _bridgeForTaskView(String workspaceKey) {
+    for (final session in _activeBridges) {
+      if (session._disposed) continue;
+      final key = _readyWorkspaceKey(session.bridge);
+      if (key == null || key != workspaceKey) continue;
+      final path = session.bridge['workspacePath'];
+      if (path is! String || path.isEmpty) return null;
+      return MobileTaskViewBridge(
+        sessionId: session.transport.bridgeSessionId,
+        generation: session.transport.bridgeGeneration,
+        workspaceKey: session.workspaceKey,
+        workspacePath: path,
+        workspaceIdentity: session.bridge['workspaceIdentity'] as String?,
+        recovered: session.recovered,
+        degraded: session.degraded,
+        isDisposed: () => session._disposed,
+      );
+    }
+    return null;
+  }
+
+  /// The workspace key a bridge's ready reply spells.
+  static String? _readyWorkspaceKey(Map<String, dynamic> bridge) {
+    final identity = bridge['workspaceIdentity'];
+    if (identity is String && identity.trim().isNotEmpty) {
+      return identity.trim();
+    }
+    final path = bridge['workspacePath'];
+    if (path is String && path.isNotEmpty) return path;
+    return null;
   }
 
   /// mobile-diagnostic (G7): fire-and-forget telemetry for the session
@@ -583,6 +680,7 @@ class RemoteClient {
 
   Future<void> dispose() async {
     relay.stateListenable.removeListener(_onRelayState);
+    _taskView.dispose();
     await _payloadSub?.cancel();
     for (final s in List<BridgeSession>.from(_activeBridges)) {
       s.dispose();

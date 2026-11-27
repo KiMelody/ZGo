@@ -305,6 +305,24 @@ void main() {
       expect(prefixes, ['git status:* …', 'a:* …']);
     });
 
+    test('drops trailing whitespace from the first line before the ellipsis',
+        () {
+      final prefixes = allowAlwaysRulePrefixes({
+        'response': {
+          'permissionUpdates': [
+            {
+              'type': 'addRules',
+              'behavior': 'allow',
+              'rules': [
+                {'toolName': 'Bash', 'ruleContent': 'ls -la   :*'},
+              ],
+            },
+          ],
+        },
+      });
+      expect(prefixes.single, 'ls -la …');
+    });
+
     test('caps the display at 158 characters plus an ellipsis', () {
       final long = '${'a' * 200}:*';
       final prefixes = allowAlwaysRulePrefixes({

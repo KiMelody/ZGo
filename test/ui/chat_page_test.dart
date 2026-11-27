@@ -3382,7 +3382,7 @@ void main() {
   });
 
   testWidgets('removing a file mid-upload aborts that upload and stops the '
-      'send without failure copy (design 3.2 trigger 2)', (tester) async {
+      'send with a notice (design 3.2 trigger 2)', (tester) async {
     final transport = _BlockingAttachTransport();
     final gateway = _BlockingAttachGateway(transport);
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -3437,11 +3437,89 @@ void main() {
     await tester.pump();
     expect(transport.aborts, [('s1', 'upload-a.txt')]);
 
-    // The aborted upload fails; the flow stops with no snackbar and no send.
+    // The aborted upload fails; the flow stops with a notice and no send.
     transport.release.completeError(Exception('aborted'));
     await tester.pumpAndSettle();
     expect(transport.sendCalls, 0);
-    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('附件已移除，消息未发送'), findsOneWidget);
+    expect(find.text('重试'), findsNothing);
+  });
+
+  testWidgets('removing a not-yet-uploaded attachment mid-send stops the '
+      'whole send with a notice (design 3.2)', (tester) async {
+    final transport = _BlockingAttachTransport();
+    final gateway = _BlockingAttachGateway(transport);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('miguelruivo.flutter.plugins.filepicker'),
+      (call) async => call.method == 'any'
+          ? [
+              {
+                'name': 'a.txt',
+                'size': 3,
+                'bytes': Uint8List.fromList([1, 2, 3]),
+              },
+              {
+                'name': 'b.txt',
+                'size': 4,
+                'bytes': Uint8List.fromList([4, 5, 6, 7]),
+              },
+            ]
+          : null,
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('miguelruivo.flutter.plugins.filepicker'),
+        null,
+      );
+    });
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(ZSymbols.add_circle));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 150));
+    }
+    await tester.tap(find.text('附件'));
+    await tester.pumpAndSettle();
+    expect(find.text('a.txt'), findsOneWidget);
+    expect(find.text('b.txt'), findsOneWidget);
+
+    // Start the send: the first upload blocks; b.txt has not begun yet.
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
+    for (var i = 0; i < 10 && transport.begun.isEmpty; i++) {
+      await tester.pump();
+    }
+    expect(transport.begun, ['upload-a.txt']);
+
+    // Remove the second attachment while the first is in flight.
+    final chip = find.ancestor(
+      of: find.text('b.txt'),
+      matching: find.byType(Chip),
+    );
+    await tester.tap(
+      find.descendant(of: chip, matching: find.byIcon(ZSymbols.close)),
+    );
+    await tester.pump();
+    expect(find.text('b.txt'), findsNothing);
+
+    transport.release.complete({
+      'ref': 'ref-a',
+      'fileName': 'a.txt',
+      'mime': 'text/plain',
+      'bytes': 3,
+    });
+    await tester.pumpAndSettle();
+
+    expect(transport.sendCalls, 0,
+        reason: 'the removed attachment must stop the send, not be dropped');
+    expect(transport.begun, ['upload-a.txt'],
+        reason: 'the removed attachment must never start uploading either');
+    expect(find.text('附件已移除，消息未发送'), findsOneWidget);
     expect(find.text('重试'), findsNothing);
   });
 
@@ -3498,6 +3576,127 @@ void main() {
     transport.release.completeError(Exception('aborted'));
     await tester.pumpAndSettle();
     expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('page dispose tolerates a host without a conversation '
+      'transport (link suspended)', (tester) async {
+    final transport = _BlockingAttachTransport();
+    final gateway = _SuspendedAttachGateway(transport);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('miguelruivo.flutter.plugins.filepicker'),
+      (call) async => call.method == 'any'
+          ? [
+              {
+                'name': 'a.txt',
+                'size': 3,
+                'bytes': Uint8List.fromList([1, 2, 3]),
+              },
+            ]
+          : null,
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('miguelruivo.flutter.plugins.filepicker'),
+        null,
+      );
+      if (!transport.release.isCompleted) {
+        transport.release.completeError(Exception('aborted'));
+      }
+    });
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(ZSymbols.add_circle));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 150));
+    }
+    await tester.tap(find.text('附件'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
+    for (var i = 0; i < 10 && transport.begun.isEmpty; i++) {
+      await tester.pump();
+    }
+    expect(transport.begun, ['upload-a.txt']);
+    expect(gateway.listenerCount, greaterThan(0));
+
+    // The web-version hand-off suspended the native link: reading the
+    // conversation transport now throws, as `_requireConversation` does.
+    gateway.linkDown = true;
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    // Teardown must not surface the StateError from `dispose`.
+    expect(tester.takeException(), isNull);
+    // ...and the host listeners must still be unregistered by the same
+    // dispose that hit the throw.
+    expect(gateway.listenerCount, 0);
+    // The abort itself is expected to be missing: the transport is gone.
+    expect(transport.abortsInFlight, isEmpty);
+  });
+
+  testWidgets('an upload that succeeds after the page is disposed leaves '
+      'the dead state untouched', (tester) async {
+    final transport = _LateProgressAttachTransport();
+    final gateway = _LateProgressAttachGateway(transport);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('miguelruivo.flutter.plugins.filepicker'),
+      (call) async => call.method == 'any'
+          ? [
+              {
+                'name': 'a.txt',
+                'size': 3,
+                'bytes': Uint8List.fromList([1, 2, 3]),
+              },
+            ]
+          : null,
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('miguelruivo.flutter.plugins.filepicker'),
+        null,
+      );
+      if (!transport.release.isCompleted) transport.release.complete();
+    });
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(ZSymbols.add_circle));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 150));
+    }
+    await tester.tap(find.text('附件'));
+    await tester.pumpAndSettle();
+    expect(find.text('a.txt'), findsOneWidget);
+
+    await tester.tap(find.byIcon(ZSymbols.arrow_upward));
+    for (var i = 0; i < 10 && transport.begun.isEmpty; i++) {
+      await tester.pump();
+    }
+    expect(transport.begun, ['upload-a.txt']);
+
+    // The page dies while the begin/chunk round trip is still open.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(transport.abortsInFlight, ['s1']);
+
+    // The upload then succeeds and reports progress to the dead page. The
+    // progress closure must not call setState on the disposed State.
+    transport.release.complete();
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(transport.progressError, isNull,
+        reason: 'the progress callback must check mounted after dispose');
   });
 
   /// `attachmentPut` that parks on [beginGate] BEFORE reporting the upload id
@@ -3573,7 +3772,7 @@ void main() {
     expect(transport.aborts, [('s1', 'upload-a.txt')]);
     expect(transport.abortsInFlight, isEmpty);
     expect(transport.sendCalls, 0);
-    expect(find.byType(SnackBar), findsNothing);
+    expect(find.text('附件已移除，消息未发送'), findsOneWidget);
   });
 
   testWidgets(
@@ -11152,6 +11351,90 @@ class _BlockingAttachGateway extends FakeChatGateway {
 
   @override
   ConversationTransport get conversationCommands => transport;
+}
+
+/// An upload that succeeds only when the test releases it, reporting one
+/// progress tick as it finishes. Records whether the page's progress
+/// callback threw (the post-dispose `setState` path).
+class _LateProgressAttachTransport implements ConversationTransport {
+  final Completer<void> release = Completer<void>();
+  final List<String> begun = [];
+  final List<String> abortsInFlight = [];
+  Object? progressError;
+
+  @override
+  Future<Map<String, dynamic>> attachmentPut(
+    String sessionId, {
+    required String fileName,
+    required String mime,
+    required Uint8List bytes,
+    void Function(double progress)? onProgress,
+    void Function(String uploadId)? onBegin,
+  }) async {
+    final uploadId = 'upload-$fileName';
+    begun.add(uploadId);
+    onBegin?.call(uploadId);
+    await release.future;
+    try {
+      onProgress?.call(1);
+    } catch (e) {
+      progressError = e;
+    }
+    return {
+      'ref': 'ref-$fileName',
+      'fileName': fileName,
+      'mime': mime,
+      'bytes': bytes.length,
+    };
+  }
+
+  @override
+  Future<void> attachmentAbortInFlight(String sessionId) async {
+    abortsInFlight.add(sessionId);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      Future.value(const {'status': 'accepted'});
+}
+
+class _LateProgressAttachGateway extends FakeChatGateway {
+  _LateProgressAttachGateway(this.transport);
+
+  final _LateProgressAttachTransport transport;
+
+  @override
+  ConversationTransport get conversationCommands => transport;
+}
+
+/// [_BlockingAttachGateway] whose conversation transport disappears after
+/// the upload starts — the state `_requireConversation` reports as
+/// `StateError('not connected')` while the link is suspended. Also counts
+/// the page's host listeners so teardown registration is observable.
+class _SuspendedAttachGateway extends FakeChatGateway {
+  _SuspendedAttachGateway(this.transport);
+
+  final _BlockingAttachTransport transport;
+  bool linkDown = false;
+  int listenerCount = 0;
+
+  @override
+  void addListener(VoidCallback listener) {
+    super.addListener(listener);
+    listenerCount++;
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    listenerCount--;
+  }
+
+  @override
+  ConversationTransport get conversationCommands {
+    if (linkDown) throw StateError('not connected');
+    return transport;
+  }
 }
 
 /// Parks every `attachmentPut` on [beginGate] BEFORE reporting the upload id:

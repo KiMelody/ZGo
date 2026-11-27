@@ -1270,10 +1270,14 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
       widget.host.forgetMissingSession(sessionId);
       // Design 3.2 trigger 3: leaving the page aborts uploads still in
       // flight (fire-and-forget — teardown must not wait on the wire).
+      // The host's conversation transport may already be gone at teardown
+      // (e.g. suspended after opening the web version); teardown must finish.
       if (_pendingFiles.any((f) => f.uploadId != null)) {
-        unawaited(
-          widget.host.conversationCommands.attachmentAbortInFlight(sessionId),
-        );
+        try {
+          unawaited(
+            widget.host.conversationCommands.attachmentAbortInFlight(sessionId),
+          );
+        } catch (_) {}
       }
     }
     _handle?.close();
@@ -2286,7 +2290,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
 
   /// Uploads the pending files in order. Returns null when the user removed
   /// a file mid-upload (design 3.2): the removal-triggered abort ends the
-  /// send flow silently — it is not a failure worth a toast.
+  /// send flow, and _send tells the user the message was not sent.
   Future<List<Map<String, dynamic>>?> _uploadPending(String sessionId) async {
     final uploaded = <Map<String, dynamic>>[];
     // Snapshot the list: a mid-upload removal reindexes _pendingFiles, so
@@ -2581,9 +2585,12 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
         attachments = await _uploadPending(sessionId);
         if (!mounted) return;
         setState(() => _progress = null);
-        // The user removed a file mid-upload: its abort already ran, the
-        // removal is the feedback — stop the send without failure copy.
-        if (attachments == null) return;
+        // The user removed a file mid-upload: its abort already ran and the
+        // send stops here, with a notice that the message was not sent.
+        if (attachments == null) {
+          _toast(tr(context, 'chat.attach.sendStopped'));
+          return;
+        }
       }
       // Plain send: the transport classifies the outcome (queued on a
       // channel-level failure, ADR-0010; suspended on a degraded-window

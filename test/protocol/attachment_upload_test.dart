@@ -1,8 +1,8 @@
 // Protocol-level attachment upload tests (design 3.2 / 3.3): the in-flight
-// table, abort-before-rethrow, the strict abort payload, and the 1 MiB
-// frame-size invariant. The fake channel follows conversation_test.dart's
-// per-method responder style, but answers asynchronously so tests can
-// interleave an abort with an upload still in flight.
+// table, abort-before-rethrow, the abort payload carrying the begin scope,
+// and the 1 MiB frame-size invariant. The fake channel follows
+// conversation_test.dart's per-method responder style, but answers
+// asynchronously so tests can interleave an abort with an upload in flight.
 import 'dart:async';
 import 'dart:convert';
 
@@ -85,6 +85,27 @@ void main() {
     expect(calls.where((c) => c.$1 == 'attachmentAbortV4'), isEmpty);
   });
 
+  test('a dedupe hit (state: committed) leaves nothing to abort', () async {
+    channels.routes['attachmentBeginV4'] = (args) async => {
+          'uploadId': (args.single as Map)['uploadId'],
+          'state': 'committed',
+          'ref': 'ref-dedupe',
+        };
+
+    final descriptor = await transport.attachmentPut(
+      's1',
+      fileName: 'a.txt',
+      mime: 'text/plain',
+      bytes: Uint8List.fromList([1, 2, 3]),
+    );
+    expect(descriptor['ref'], 'ref-dedupe');
+    expect(calls.where((c) => c.$1 == 'attachmentCommitV4'), isEmpty);
+
+    // The dedupe hit has no staged upload server-side: a sweep sends no RPC.
+    await transport.attachmentAbortInFlight('s1');
+    expect(calls.where((c) => c.$1 == 'attachmentAbortV4'), isEmpty);
+  });
+
   test('registration happens only after begin succeeds: a failed begin '
       'leaves nothing to abort', () async {
     channels.routes['attachmentBeginV4'] =
@@ -105,7 +126,7 @@ void main() {
   });
 
   test('a chunk failure aborts the staged upload before rethrowing, with '
-      'the strict abort payload', () async {
+      'the begin scope in the abort payload', () async {
     channels.routes['attachmentBeginV4'] =
         (args) async => beginStaging((args.single as Map)['uploadId'] as String);
     channels.routes['attachmentChunkV4'] = (args) async {
@@ -137,8 +158,15 @@ void main() {
 
     final beginArgs = singleArgsOf('attachmentBeginV4') as Map;
     final abortArgs = singleArgsOf('attachmentAbortV4') as Map;
-    // .strict() schema — exactly three keys, connection id from the begin.
-    expect(abortArgs.keys.toSet(), {'connectionId', 'uploadId', 'sessionId'});
+    // Workspace fields + the three base keys, like begin/chunk/commit; the
+    // connection id is the one the upload began with.
+    expect(abortArgs.keys.toSet(), {
+      'workspacePath',
+      'connectionId',
+      'uploadId',
+      'sessionId',
+    });
+    expect(abortArgs['workspacePath'], beginArgs['workspacePath']);
     expect(abortArgs['connectionId'], beginArgs['connectionId']);
     expect(abortArgs['uploadId'], beginArgs['uploadId']);
     expect(abortArgs['sessionId'], 's1');
@@ -174,8 +202,8 @@ void main() {
     expect(calls.where((c) => c.$1 == 'attachmentAbortV4'), hasLength(1));
   });
 
-  test('a direct abort of an in-flight upload sends the strict payload once '
-      '(the removal path)', () async {
+  test('a direct abort of an in-flight upload sends one payload with the '
+      'begin workspace (the removal path)', () async {
     final chunkGate = Completer<void>();
     channels.routes['attachmentBeginV4'] = (args) async =>
         beginStaging((args.single as Map)['uploadId'] as String);
@@ -197,7 +225,14 @@ void main() {
     await transport.attachmentAbort('s1', uploadId!);
     expect(calls.where((c) => c.$1 == 'attachmentAbortV4'), hasLength(1));
     final abortArgs = singleArgsOf('attachmentAbortV4');
-    expect(abortArgs.keys.toSet(), {'connectionId', 'uploadId', 'sessionId'});
+    expect(abortArgs.keys.toSet(), {
+      'workspacePath',
+      'connectionId',
+      'uploadId',
+      'sessionId',
+    });
+    final beginArgs = singleArgsOf('attachmentBeginV4');
+    expect(abortArgs['workspacePath'], beginArgs['workspacePath']);
     expect(abortArgs['uploadId'], uploadId);
     expect(abortArgs['sessionId'], 's1');
 
