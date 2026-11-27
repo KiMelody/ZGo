@@ -11,6 +11,13 @@ const terminalTaskPhases = {
   'error',
 };
 
+/// How recent a completion must be for the catch-up edges to report it
+/// (user decision, 2026-11-25). Older terminal rows are history and are
+/// baselined silently: the disk baseline expires after 12h, and without an
+/// age bound every row a rebuilt baseline missed replayed as fresh (the
+/// 2026-11-26 02:34 report — a days-old session popped on launch).
+const taskCatchUpWindow = Duration(hours: 1);
+
 /// A task reached a terminal phase since the last tick.
 class TaskCompletionEvent {
   final String sessionId;
@@ -41,6 +48,9 @@ class TaskCompletionEvent {
 /// - idle start: the baseline saw the task `idle` (created, the turn not
 ///   yet running) and the next sight is terminal — the running leg happened
 ///   entirely off-screen.
+///
+/// Both edges are bounded by [catchUpWindow]: a completion older than that
+/// is history even when the app never watched it (see [catchUpFresh]).
 /// It must stay OFF for the first diff of a device's baseline: that whole
 /// table IS history (the 09-16 replay rule), so only a diff past the first
 /// may treat a terminal row as fresh.
@@ -60,12 +70,31 @@ List<TaskCompletionEvent> taskCompletionEvents({
       })
     > sessions,
   bool catchUpEdges = false,
+  Map<String, int> lastActivityAt = const {},
+  int? nowMs,
+  Duration catchUpWindow = taskCatchUpWindow,
 }) {
   final events = <TaskCompletionEvent>[];
   final tasks =
       sessions.where((s) => s.parentSessionId == null).toList();
   final nowPhases = {for (final s in tasks) s.sessionId: s.phase};
   final byId = {for (final s in tasks) s.sessionId: s};
+
+  /// Whether a catch-up edge may report [sessionId]. Age is the row's own
+  /// last activity, i.e. the moment the terminal phase landed; a row without
+  /// one cannot prove freshness and stays silent. Observed transitions
+  /// (running→terminal, error→success) do not go through here: the baseline
+  /// watched the task run, and a missing timestamp must not mute them. A
+  /// null [nowMs] asks for the raw edge vocabulary (unit tests); the hub
+  /// always passes the clock.
+  bool catchUpFresh(String sessionId) {
+    if (nowMs == null) return true;
+    final at = lastActivityAt[sessionId] ?? 0;
+    if (at <= 0) return false;
+    return nowMs - at <= catchUpWindow.inMilliseconds;
+  }
+
+  // Completion edges: a terminal phase the baseline already saw finish.
   previousPhases.forEach((sessionId, wasPhase) {
     final now = nowPhases[sessionId];
     // Correction edge: an error notice already fired (sometimes spuriously
@@ -87,6 +116,7 @@ List<TaskCompletionEvent> taskCompletionEvents({
     // its turn was running, so the running leg played out unseen.
     if (wasPhase == 'idle' &&
         catchUpEdges &&
+        catchUpFresh(sessionId) &&
         byId[sessionId]?.relayAnchored == true &&
         now != null &&
         terminalTaskPhases.contains(now)) {
@@ -116,6 +146,7 @@ List<TaskCompletionEvent> taskCompletionEvents({
     for (final s in tasks) {
       if (previousPhases.containsKey(s.sessionId)) continue;
       if (!s.relayAnchored) continue;
+      if (!catchUpFresh(s.sessionId)) continue;
       if (!terminalTaskPhases.contains(s.phase)) continue;
       events.add(TaskCompletionEvent(
         sessionId: s.sessionId,

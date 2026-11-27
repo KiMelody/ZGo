@@ -18,6 +18,9 @@ typedef _TaskRow = ({
   String sessionId,
   String title,
   String phase,
+  /// The row's own last activity (ms epoch) — the moment the terminal phase
+  /// landed. Bounds the catch-up edges (see [taskCatchUpWindow]).
+  int lastActivityAt,
   String? parentSessionId,
   String? workspacePath,
   String? workspaceIdentity,
@@ -227,6 +230,7 @@ class NotificationHub {
           sessionId: entry.sessionId,
           title: entry.title,
           phase: entry.phase,
+          lastActivityAt: entry.lastActivityAt,
           parentSessionId: entry.parentSessionId,
           // The merged row's body rides the RELAY home copy, whose
           // origin fields are the ownership evidence (live index rows
@@ -350,6 +354,14 @@ class NotificationHub {
       // sidecar snapshots re-arrive on every reconnect and their terminal
       // rows are history (the 2026-11-08 acceptance burst).
       catchUpEdges: _newcomerPrimed.contains(session.deviceId),
+      // Catch-up edges only report completions inside the window: the resume
+      // pull replays the whole table, and a baseline rebuilt after the 12h
+      // ttl (or from a partial first frame) must not turn days-old terminal
+      // rows into fresh notices (the 2026-11-26 02:34 report).
+      lastActivityAt: {
+        for (final row in rows.values) row.sessionId: row.lastActivityAt,
+      },
+      nowMs: DateTime.now().millisecondsSinceEpoch,
       sessions: [
         for (final row in rows.values)
           (

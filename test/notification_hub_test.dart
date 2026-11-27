@@ -116,6 +116,9 @@ class FakeNotifiableSession extends ChangeNotifier
                 'sessionId': id,
                 'title': title,
                 'phase': phase,
+                // The sessions-index schema carries the row's last activity;
+                // the catch-up age bound reads it (see taskCatchUpWindow).
+                'lastActivityAt': DateTime.now().millisecondsSinceEpoch,
                 if (parent != null) 'parentSessionId': parent,
               },
           ],
@@ -401,6 +404,57 @@ void main() {
                     parentSessionId: null, relayAnchored: true)
               ],
               catchUpEdges: true),
+          isEmpty);
+    });
+
+    test('catch-up edges respect the completion window', () {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      ({
+        String sessionId,
+        String title,
+        String phase,
+        String? parentSessionId,
+        bool relayAnchored
+      }) row(String id, String phase) => (
+            sessionId: id,
+            title: id,
+            phase: phase,
+            parentSessionId: null,
+            relayAnchored: true,
+          );
+
+      bool fires(
+        int at, {
+        Map<String, String> prev = const {},
+        String phase = 'completedSuccess',
+      }) =>
+          taskCompletionEvents(
+            previousPhases: prev,
+            sessions: [row('t', phase)],
+            catchUpEdges: true,
+            lastActivityAt: {'t': at},
+            nowMs: now,
+          ).isNotEmpty;
+
+      final fresh = now - const Duration(minutes: 5).inMilliseconds;
+      final stale = now - const Duration(hours: 2).inMilliseconds;
+
+      // A terminal newcomer inside the window notifies; one outside it is
+      // history (the 2026-11-26 02:34 residue).
+      expect(fires(fresh), isTrue);
+      expect(fires(stale), isFalse);
+      // Idle start: the running leg played out off-screen, so the completion
+      // must still be recent.
+      expect(fires(fresh, prev: {'t': 'idle'}), isTrue);
+      expect(fires(stale, prev: {'t': 'idle'}), isFalse);
+      // A row with no timestamp cannot prove freshness.
+      expect(
+          taskCompletionEvents(
+            previousPhases: {},
+            sessions: [row('t', 'completedSuccess')],
+            catchUpEdges: true,
+            nowMs: now,
+          ),
           isEmpty);
     });
   });
@@ -1305,13 +1359,17 @@ void main() {
     tearDown(() => hub.dispose());
 
     /// A relay overview row as workspace-list-updated delivers it.
-    Map<String, dynamic> relayTask(String id, String title, String status) => {
+    /// [updatedAt] defaults to now so the row reads as a completion inside
+    /// the catch-up window; pass an older stamp to model history.
+    Map<String, dynamic> relayTask(String id, String title, String status,
+            {int? updatedAt}) =>
+        {
           'taskId': id,
           'title': title,
           'workspacePath': '/repo/beta',
           'workspaceIdentity': 'beta',
           'displayStatus': status,
-          'updatedAt': 1,
+          'updatedAt': updatedAt ?? DateTime.now().millisecondsSinceEpoch,
         };
 
     test('T3 a table that lands as history stays silent, a row added after '
@@ -1351,6 +1409,27 @@ void main() {
       await pumpEventQueue();
 
       expect(service.shown, isEmpty);
+    });
+
+    test('T5 a terminal newcomer outside the catch-up window stays silent',
+        () async {
+      // The 2026-11-26 02:34 residue: a baseline rebuilt after the 12h ttl
+      // missed a days-old session, and the resume pull turned it into a
+      // fresh notice. Age is the row's own last activity.
+      session.setRelayTasks([relayTask('hist', '历史任务', 'completed')]);
+      await pumpEventQueue();
+      expect(service.shown, isEmpty);
+
+      final old = DateTime.now().millisecondsSinceEpoch -
+          const Duration(hours: 2).inMilliseconds;
+      session.setRelayTasks([
+        relayTask('hist', '历史任务', 'completed'),
+        relayTask('old', '昨天的任务', 'completed', updatedAt: old),
+      ]);
+      await pumpEventQueue();
+
+      expect(service.shown, isEmpty,
+          reason: 'a completion outside the window is history, not catch-up');
     });
 
     test('a live-index frame beating the overview does not prime, so the '
@@ -1438,13 +1517,17 @@ void main() {
     tearDown(() => hub.dispose());
 
     /// A relay overview row as workspace-list-updated delivers it.
-    Map<String, dynamic> relayTask(String id, String title, String status) => {
+    /// [updatedAt] defaults to now so the row reads as a completion inside
+    /// the catch-up window; pass an older stamp to model history.
+    Map<String, dynamic> relayTask(String id, String title, String status,
+            {int? updatedAt}) =>
+        {
           'taskId': id,
           'title': title,
           'workspacePath': '/repo/beta',
           'workspaceIdentity': 'beta',
           'displayStatus': status,
-          'updatedAt': 1,
+          'updatedAt': updatedAt ?? DateTime.now().millisecondsSinceEpoch,
         };
 
     /// Primes the device over one historical relay row, which is what the
@@ -1488,6 +1571,29 @@ void main() {
       expect(service.shown, hasLength(1));
       expect(service.shown.single.$3, '任务完成');
       expect(service.shown.single.$4, '靶子任务');
+    });
+
+    test('an idle start that finished outside the window stays silent',
+        () async {
+      await prime();
+      final old = DateTime.now().millisecondsSinceEpoch -
+          const Duration(hours: 2).inMilliseconds;
+
+      session.setRelayTasks([
+        relayTask('hist', '历史任务', 'completed'),
+        relayTask('slow', '慢任务', 'idle', updatedAt: old),
+      ]);
+      await pumpEventQueue();
+      expect(service.shown, isEmpty, reason: 'idle is not an event');
+
+      session.setRelayTasks([
+        relayTask('hist', '历史任务', 'completed'),
+        relayTask('slow', '慢任务', 'completed', updatedAt: old),
+      ]);
+      await pumpEventQueue();
+
+      expect(service.shown, isEmpty,
+          reason: 'the running leg ended outside the catch-up window');
     });
 
     test('a row flapping out of the view and back never replays its '
