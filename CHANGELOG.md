@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.17.1] - 2026-11-27
+
+### Added
+
+- Extension management moved from settings into the device menu with per-scope subpages
+- Attachment upload limit aligned with the desktop cap; uploads abort on failure, removal or page exit
+- Permission card option rows with in-card state reset when the card changes
+- Workspace hook review entry in the conversation page
+- Task view frames grouped by project
+
+### Fixed
+
+- Off-peak submission candidate order and subagent list arguments
+- Stop command carries the foreground execution id
+- Notification small icon retained through resource shrinking and verified in the artifact gate
+- Cold-start backfill limited to conversations finished within the last hour
+
 ## [1.17.0] - 2026-11-23
 
 ### Added
