@@ -276,7 +276,9 @@ class _TaskListPageState extends State<TaskListPage>
       final saved = jsonDecode(raw);
       if (saved is! Map) return;
       setState(() {
-        if (saved['groupBy'] == 'workspace' || saved['groupBy'] == 'timeline') {
+        if (saved['groupBy'] == 'workspace' ||
+            saved['groupBy'] == 'timeline' ||
+            saved['groupBy'] == 'unread') {
           _groupBy = saved['groupBy'];
         }
         if (saved['sortBy'] == 'created' || saved['sortBy'] == 'updated') {
@@ -1399,26 +1401,30 @@ class _TaskListPageState extends State<TaskListPage>
           if (session != null && directory != null && _showArchived)
             ..._archiveView(context, session, directory)
           else ...[
-            if (session != null && directory != null)
-              ..._pinnedGroup(context, session, directory),
-            if (session == null || session.workspaces.isEmpty)
-              _fallback(context, session)
-            else if (_groupBy == 'timeline')
-              ..._timelineGroups(context, session, directory!)
-            else
-              for (final ws in _orderedWorkspaces(session, directory!))
-                Padding(
-                  // The key must sit on the LIST ITEM root: the sliver's
-                  // findChildIndexCallback below uses it to move the element
-                  // (and the row State inside the card) when activity
-                  // reorders the cards.
-                  key: ValueKey(
-                    'workspace-card:'
-                    '${workspaceKeyOf(ws) ?? workspaceTitle(ws)}',
+            if (session != null && directory != null && _groupBy == 'unread')
+              ..._unreadList(context, session, directory)
+            else ...[
+              if (session != null && directory != null)
+                ..._pinnedGroup(context, session, directory),
+              if (session == null || session.workspaces.isEmpty)
+                _fallback(context, session)
+              else if (_groupBy == 'timeline')
+                ..._timelineGroups(context, session, directory!)
+              else
+                for (final ws in _orderedWorkspaces(session, directory!))
+                  Padding(
+                    // The key must sit on the LIST ITEM root: the sliver's
+                    // findChildIndexCallback below uses it to move the element
+                    // (and the row State inside the card) when activity
+                    // reorders the cards.
+                    key: ValueKey(
+                      'workspace-card:'
+                      '${workspaceKeyOf(ws) ?? workspaceTitle(ws)}',
+                    ),
+                    padding: const EdgeInsets.only(bottom: ZSpacing.cardGap),
+                    child: _workspaceCard(context, session, ws, directory),
                   ),
-                  padding: const EdgeInsets.only(bottom: ZSpacing.cardGap),
-                  child: _workspaceCard(context, session, ws, directory),
-                ),
+            ],
           ],
         ];
         // The replace window: while a reload/open RPC is in flight the list
@@ -1563,7 +1569,7 @@ class _TaskListPageState extends State<TaskListPage>
     );
   }
 
-  /// 整理任务 panel: group (workspace / timeline), task-row sort
+  /// 整理任务 panel: group (workspace / timeline / unread), task-row sort
   /// (created / updated) and card order (activity / name A→Z / Z→A),
   /// radio-style like the web popover.
   ///
@@ -1603,6 +1609,7 @@ class _TaskListPageState extends State<TaskListPage>
                   for (final (value, label) in [
                     ('workspace', tr(context, 'tasks.tidy.group')),
                     ('timeline', tr(context, 'tasks.tidy.timeline')),
+                    ('unread', tr(context, 'tasks.tidy.unread')),
                   ])
                     RadioListTile<String>(
                       value: value,
@@ -1889,6 +1896,44 @@ class _TaskListPageState extends State<TaskListPage>
                 context, session, directory, e, wsKeyOf[e.sessionId]),
           ),
       ],
+    ];
+  }
+
+  /// 未读视图 (R4): every non-archived task carrying `unreadAt`, flat.
+  /// `allEntries()` already includes pinned tasks, so a pinned unread task
+  /// renders here exactly once and the 已置顶 group is not shown.
+  List<Widget> _unreadList(
+    BuildContext context,
+    DeviceSession session,
+    TaskDirectory directory,
+  ) {
+    if (session.workspaces.isEmpty) return [_fallback(context, session)];
+    final pairs = directory.allEntries();
+    final unread = [
+      for (final (entry, _) in pairs)
+        if (entry.raw['unreadAt'] != null) entry,
+    ];
+    if (unread.isEmpty) {
+      return [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 24),
+          child: Center(
+            child: Text(
+              tr(context, 'tasks.noUnread'),
+              style: ZType.body.copyWith(color: ZInk.soft(context)),
+            ),
+          ),
+        ),
+      ];
+    }
+    final wsKeyOf = {for (final (entry, key) in pairs) entry.sessionId: key};
+    return [
+      for (final entry in _sortedEntries(unread, stabilizeActive: true))
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: _directoryTaskRow(
+              context, session, directory, entry, wsKeyOf[entry.sessionId]),
+        ),
     ];
   }
 

@@ -2584,6 +2584,193 @@ void main() {
     expect(order, ['任务乙', '任务甲']);
   });
 
+  // ---- R4 (11-24-alignment-ui-self-fixes): home unread view ----
+  group('R4 unread view', () {
+    const organizePrefsKey = 'zgo_task_organize_v1';
+
+    Future<void> pumpUnreadHome(
+      WidgetTester tester, {
+      required List<Map<String, dynamic>> relayTasks,
+      String locale = 'zh-CN',
+      Map<String, Object?>? organize,
+    }) async {
+      usePhone(tester);
+      final (store, device) = await setupDevice();
+      if (organize != null) {
+        SharedPreferences.setMockInitialValues({
+          organizePrefsKey: jsonEncode(organize),
+        });
+      }
+      final session = FakeDeviceSession(
+        deviceId: device.id,
+        params: device.params!,
+        workspaces: [
+          {'workspacePath': '/repo/alpha', 'workspaceIdentity': 'alpha'},
+          {'workspacePath': '/repo/beta', 'workspaceIdentity': 'beta'},
+        ],
+        relayTasks: relayTasks,
+      );
+      await tester.pumpWidget(wrapLocale(
+        TaskListPage(
+          store: store,
+          hub: DeviceSessionHub(nativeListEnabled: () => false),
+          device: device,
+          sessionOverride: session,
+        ),
+        locale,
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    testWidgets('switching to unread lists only unread tasks once, pinned '
+        'included and the pinned group hidden', (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await pumpUnreadHome(tester, relayTasks: [
+        {
+          'taskId': 'u-alpha',
+          'title': '未读任务',
+          'workspacePath': '/repo/alpha',
+          'workspaceIdentity': 'alpha',
+          'displayStatus': 'idle',
+          'updatedAt': now - 1000,
+          'unreadAt': now - 500,
+        },
+        {
+          'taskId': 'r-alpha',
+          'title': '已读任务',
+          'workspacePath': '/repo/alpha',
+          'workspaceIdentity': 'alpha',
+          'displayStatus': 'idle',
+          'updatedAt': now - 2000,
+        },
+        {
+          'taskId': 'u-pinned',
+          'title': '置顶未读',
+          'workspacePath': '/repo/beta',
+          'workspaceIdentity': 'beta',
+          'displayStatus': 'idle',
+          'updatedAt': now - 3000,
+          'unreadAt': now - 3000,
+          'pinned': true,
+        },
+      ]);
+
+      await tester.tap(find.byTooltip('整理任务'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('按未读'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('未读任务'), findsOneWidget);
+      expect(find.text('置顶未读'), findsOneWidget);
+      expect(find.text('已读任务'), findsNothing);
+      expect(find.text('已置顶'), findsNothing);
+      expect(find.text('alpha · 刚刚'), findsOneWidget);
+      expect(find.text('beta · 刚刚'), findsOneWidget);
+    });
+
+    testWidgets('no unread tasks shows the empty state', (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await pumpUnreadHome(tester, relayTasks: [
+        {
+          'taskId': 'r-alpha',
+          'title': '已读任务',
+          'workspacePath': '/repo/alpha',
+          'workspaceIdentity': 'alpha',
+          'displayStatus': 'idle',
+          'updatedAt': now,
+        },
+      ]);
+
+      await tester.tap(find.byTooltip('整理任务'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('按未读'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('暂无未读任务'), findsOneWidget);
+      expect(find.text('已读任务'), findsNothing);
+    });
+
+    testWidgets('a persisted unread group opens the home in the unread view',
+        (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await pumpUnreadHome(
+        tester,
+        organize: {
+          'groupBy': 'unread',
+          'sortBy': 'updated',
+          'cardSort': 'activity',
+        },
+        relayTasks: [
+          {
+            'taskId': 'u-alpha',
+            'title': '未读任务',
+            'workspacePath': '/repo/alpha',
+            'workspaceIdentity': 'alpha',
+            'displayStatus': 'idle',
+            'updatedAt': now - 1000,
+            'unreadAt': now - 500,
+          },
+          {
+            'taskId': 'r-alpha',
+            'title': '已读任务',
+            'workspacePath': '/repo/alpha',
+            'workspaceIdentity': 'alpha',
+            'displayStatus': 'idle',
+            'updatedAt': now - 2000,
+          },
+          {
+            'taskId': 'u-pinned',
+            'title': '置顶未读',
+            'workspacePath': '/repo/beta',
+            'workspaceIdentity': 'beta',
+            'displayStatus': 'idle',
+            'updatedAt': now - 3000,
+            'unreadAt': now - 3000,
+            'pinned': true,
+          },
+        ],
+      );
+
+      expect(find.text('未读任务'), findsOneWidget);
+      expect(find.text('置顶未读'), findsOneWidget);
+      expect(find.text('已读任务'), findsNothing);
+      expect(find.text('已置顶'), findsNothing);
+
+      await tester.tap(find.byTooltip('整理任务'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<RadioGroup<String>>(find.byType(RadioGroup<String>).first)
+            .groupValue,
+        'unread',
+      );
+    });
+
+    testWidgets('English tidy panel uses By unread and the empty state uses '
+        'No unread tasks', (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await pumpUnreadHome(tester, locale: 'en-US', relayTasks: [
+        {
+          'taskId': 'r-alpha',
+          'title': 'Read task',
+          'workspacePath': '/repo/alpha',
+          'workspaceIdentity': 'alpha',
+          'displayStatus': 'idle',
+          'updatedAt': now,
+        },
+      ]);
+
+      await tester.tap(find.byTooltip('Tidy tasks'));
+      await tester.pumpAndSettle();
+      expect(find.text('By unread'), findsOneWidget);
+
+      await tester.tap(find.text('By unread'));
+      await tester.pumpAndSettle();
+      expect(find.text('No unread tasks'), findsOneWidget);
+    });
+  });
+
   group('providers entry capability gate (3.12.3 model-provider removal)', () {
     Future<(DeviceStore, Device, FakeDeviceSession)> setupGateSession(
       WidgetTester tester, {
