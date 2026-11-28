@@ -7,7 +7,7 @@ import 'package:zgo/ui/provider_settings_page.dart';
 import 'package:zgo/ui/theme.dart';
 import 'package:zgo/ui/ui_settings.dart';
 
-import 'overflow_smoke_test.dart' show loadBundledFonts;
+import 'bundled_fonts.dart';
 import '../helpers/fake_device_session.dart';
 
 /// Family disambiguation on the provider-settings page (PRD requirement 5):

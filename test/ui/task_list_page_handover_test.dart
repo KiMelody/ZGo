@@ -136,9 +136,6 @@ void main() {
           reason: 'status=$status stage=$stage must render its title');
       expect(find.textContaining(bodyPart), findsOneWidget,
           reason: 'status=$status stage=$stage must render its body');
-      // The online card must not win while a stage is live.
-      expect(find.text('本次连接可以查看当前设备上已打开的项目、任务和会话；二维码失效后需要回到桌面端重新连接。'),
-          findsNothing);
     }
   });
 

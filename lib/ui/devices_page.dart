@@ -88,11 +88,21 @@ class _DevicesPageState extends State<DevicesPage>
   /// don't spam the snackbar on every resume.
   String? _clipboardHandled;
 
-  /// Cloud device directory (R2). Null = not fetched / failed / signed
-  /// out — the section stays hidden. [_cloudToken] is the account the
-  /// cached list belongs to: one fetch per identity, no polling.
+  /// Cloud device directory (R2). Null = not fetched / signed out; a
+  /// failed fetch shows the section's retry row instead of folding it
+  /// away. [_cloudToken] is the account the cached list belongs to: one
+  /// fetch per identity, no polling.
   List<RemoteDeviceEntry>? _cloudDevices;
   String? _cloudToken;
+
+  /// Latest directory fetch failed (R3): the section stays visible and
+  /// offers a retry until a fetch succeeds.
+  bool _cloudLoadFailed = false;
+
+  /// Monotonic attempt id for the account directory: the same token can have
+  /// two overlapping fetches (pull-to-refresh while the first is in flight),
+  /// and only the newest attempt may render (P2).
+  int _cloudRequestSeq = 0;
 
   /// Device whose native link is being suspended for the WebView handover
   /// (B-01). The suspend can take seconds; its card shows the spinner and
@@ -137,15 +147,22 @@ class _DevicesPageState extends State<DevicesPage>
     if (!mounted) return;
     if (widget.plan?.signedIn != true) {
       _cloudToken = null;
-      if (_cloudDevices != null) setState(() => _cloudDevices = null);
+      if (_cloudDevices != null || _cloudLoadFailed) {
+        setState(() {
+          _cloudDevices = null;
+          _cloudLoadFailed = false;
+        });
+      }
       return;
     }
     _maybeLoadCloudDevices();
   }
 
-  /// R2: fetch the cloud directory once per account (no polling); failures
-  /// collapse silently. The account token rides the plan controller — the
-  /// same `zgo_plan_token` the relay V2 handshake uses.
+  /// R2: fetch the cloud directory once per account (no polling). A failure
+  /// flips [_cloudLoadFailed] so the section can offer a retry (R3); only
+  /// [_refetchCloudDevices] bypasses the once-per-account guard. The account
+  /// token rides the plan controller — the same `zgo_plan_token` the relay
+  /// V2 handshake uses.
   Future<void> _maybeLoadCloudDevices() async {
     final plan = widget.plan;
     final api = widget.cloudApi;
@@ -160,17 +177,36 @@ class _DevicesPageState extends State<DevicesPage>
     // A new account's fetch must not be swallowed by an in-flight one for a
     // stale token — last writer wins (sign-in switch without sign-out).
     if (_cloudToken == token) return;
+    final seq = ++_cloudRequestSeq;
+    // A sign-in switch without sign-out keeps the old failure flag until the
+    // new account's response settles; clear it before writing the new token
+    // so the previous account's retry row does not linger in that window.
+    if (_cloudLoadFailed && mounted) {
+      setState(() => _cloudLoadFailed = false);
+    }
     _cloudToken = token;
     try {
       final entries = await api.list(token: token);
-      // A concurrent token change replaced this fetch; its response belongs
-      // to the previous account and must not render here.
-      if (!mounted || _cloudToken != token) return;
-      setState(() => _cloudDevices = entries);
+      // A concurrent token change or a newer same-token attempt replaced
+      // this fetch; its response must not render here.
+      if (!mounted || seq != _cloudRequestSeq || _cloudToken != token) return;
+      setState(() {
+        _cloudDevices = entries;
+        _cloudLoadFailed = false;
+      });
     } catch (_) {
-      // Silent collapse: no snackbar, and the cached token keeps a failed
-      // attempt from turning into a retry loop.
+      // A failure marks the section instead of folding it away (R3); late
+      // responses for a replaced account or an older attempt are ignored.
+      if (!mounted || seq != _cloudRequestSeq || _cloudToken != token) return;
+      setState(() => _cloudLoadFailed = true);
     }
+  }
+
+  /// Retry / pull-to-refresh path (R3): dropping the cached identity lets
+  /// the next fetch pass the once-per-account guard.
+  Future<void> _refetchCloudDevices() {
+    _cloudToken = null;
+    return _maybeLoadCloudDevices();
   }
 
   /// Account-directory entries not yet in the local list (R1): the section
@@ -185,7 +221,8 @@ class _DevicesPageState extends State<DevicesPage>
   }
 
   bool get _cloudVisible =>
-      (widget.plan?.signedIn ?? false) && _cloudUnadded.isNotEmpty;
+      (widget.plan?.signedIn ?? false) &&
+      (_cloudLoadFailed || _cloudUnadded.isNotEmpty);
 
   /// Adds the entry's V2 link and opens it through the existing card tap
   /// path (native task list when the link is healthy, WebView otherwise).
@@ -1151,6 +1188,11 @@ class _DevicesPageState extends State<DevicesPage>
     if (!mounted) return;
     _syncConnections();
     _syncHomeWidget();
+    // R3: pull-to-refresh is also the manual reload for the account
+    // directory; the indicator stays up until the fetch settles.
+    if (widget.plan?.signedIn == true) {
+      await _refetchCloudDevices();
+    }
   }
 
   /// Failure state for an unreachable preference store (an "empty shell"
@@ -1316,19 +1358,54 @@ class _DevicesPageState extends State<DevicesPage>
           ),
           Card(
             clipBehavior: Clip.antiAlias,
-            child: Column(
-              children: [
-                for (var i = 0; i < entries.length; i++) ...[
-                  if (i > 0)
-                    Divider(height: 1, color: ZInk.divider(context)),
-                  _cloudRow(context, entries[i]),
-                ],
-              ],
-            ),
+            // A failed fetch without a cached list shows the retry row; a
+            // refresh failure with a cached list keeps rendering it (R3).
+            child: entries.isEmpty
+                ? _cloudLoadFailedRow(context)
+                : Column(
+                    children: [
+                      for (var i = 0; i < entries.length; i++) ...[
+                        if (i > 0)
+                          Divider(height: 1, color: ZInk.divider(context)),
+                        _cloudRow(context, entries[i]),
+                      ],
+                    ],
+                  ),
           ),
         ],
       ),
     );
+  }
+
+  /// R3 failure row: one line inside the card, with the row inset so it
+  /// lines up with the device rows (deliberately not the extension shell's
+  /// card padding). Uses [ZType.sub] with [ZInk.soft] instead of the shell's
+  /// faint ink so the new copy keeps 4.5 contrast in the light theme.
+  Widget _cloudLoadFailedRow(BuildContext context) {
+    return Padding(
+      padding: ZListRow.padding,
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              tr(context, 'devices.cloud.loadFailed'),
+              style: ZType.sub.copyWith(color: ZInk.soft(context)),
+            ),
+          ),
+          TextButton(
+            onPressed: _retryCloud,
+            child: Text(tr(context, 'common.retry')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Clears the failure first so the row and its button leave the tree
+  /// before the refetch starts — a second tap cannot land mid-request.
+  void _retryCloud() {
+    setState(() => _cloudLoadFailed = false);
+    _refetchCloudDevices();
   }
 
   /// R4: dedupe against the local list on `device_mid` — the same value the

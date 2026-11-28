@@ -727,7 +727,7 @@ void main() {
     );
   });
 
-  testWidgets('online connection banner is always visible', (tester) async {
+  testWidgets('online connection shows no banner card', (tester) async {
     usePhone(tester);
     final (store, device) = await setupDevice();
     final session = FakeDeviceSession(
@@ -747,7 +747,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('ZCode 远程控制'), findsOneWidget);
     expect(find.text('已连接到当前桌面窗口'), findsOneWidget);
-    expect(find.textContaining('本次连接可以查看当前设备上已打开的项目'), findsOneWidget);
+    // 连接正常时没有提示卡，也没有降级卡；列表首项是分区标题行。
+    expect(find.textContaining('本次连接可以查看'), findsNothing);
+    expect(find.text('原生列表不可用'), findsNothing);
+    expect(find.text('当前设备上的工作区和任务'), findsOneWidget);
+    final listTop = tester.getTopLeft(find.byType(ListView).first).dy;
+    final headerTop =
+        tester.getTopLeft(find.text('当前设备上的工作区和任务')).dy;
+    expect(headerTop - listTop, lessThanOrEqualTo(16),
+        reason: '连接正常时列表首项是分区标题行，不应再有卡片或 12dp 间距');
   });
 
   testWidgets('long-press a task row opens the action sheet', (tester) async {
@@ -979,9 +987,11 @@ void main() {
             of: find.byType(RefreshIndicator), matching: find.byType(IgnorePointer)).first);
     expect(listGate().ignoring, isFalse);
 
-    // Refresh button → the reload RPC hangs on the gate: the window is
-    // open and the list ignores pointers.
-    await tester.tap(find.byIcon(ZSymbols.refresh));
+    // Refresh (now in the overflow menu, variant A) → the reload RPC hangs
+    // on the gate: the window is open and the list ignores pointers.
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('刷新工作区和任务'));
     await tester.pump();
     expect(listGate().ignoring, isTrue);
 
@@ -1032,7 +1042,10 @@ void main() {
     expect(find.byType(LinearProgressIndicator), findsNothing,
         reason: 'idle page — no replace window, no bar');
 
-    await tester.tap(find.byIcon(ZSymbols.refresh));
+    // Refresh moved into the overflow menu (variant A).
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('刷新工作区和任务'));
     await tester.pump();
     final bars = find.byType(LinearProgressIndicator);
     expect(bars, findsOneWidget);
@@ -1621,12 +1634,11 @@ void main() {
   });
 
   testWidgets(
-      'a cold-runtime failure keeps the online banner and marks the card',
+      'a cold-runtime failure shows no banner card and marks the card',
       (tester) async {
-    // The bridge is attached but the workspace's agent runtime is not
-    // running: this is workspace-local information now — the banner stays in
-    // its online state and the card carries the 「休眠」 marker
-    // (design 11-17-cold-workspace-badge §4/§5).
+    // 链路是通的，只是工作区的智能体运行时没有启动：这属于工作区级信息，
+    // 顶部不再显示提示卡，由工作区卡片的「休眠」标记承担
+    // (design 11-17-cold-workspace-badge §4/§5)。
     usePhone(tester);
     final (store, device) = await setupDevice();
     final session = FakeDeviceSession(
@@ -1647,8 +1659,8 @@ void main() {
     )));
     await tester.pumpAndSettle();
 
-    // Online state: the explanatory card, not the degraded one.
-    expect(find.textContaining('本次连接可以查看'), findsOneWidget);
+    // 连接正常：没有提示卡，也不是降级卡。
+    expect(find.textContaining('本次连接可以查看'), findsNothing);
     expect(find.text('当前工作区需在桌面端打开'), findsNothing);
     expect(find.textContaining('任务列表与静态进度可用'), findsNothing);
     expect(find.text('原生列表不可用'), findsNothing,
@@ -2087,8 +2099,8 @@ void main() {
   });
 
   testWidgets('an open failure never reads as online', (tester) async {
-    // The AppBar subtitle and the connection banner both derive from the
-    // typed failure: a degraded open must never render the online copy.
+    // AppBar 副标题与降级卡都由类型化失败推导：失败的打开不得显示在线文案，
+    // 分区标题行仍渲染在降级卡之后。
     usePhone(tester);
     final (store, device) = await setupDevice();
     final session = FakeDeviceSession(
@@ -2109,8 +2121,7 @@ void main() {
 
     expect(find.textContaining('已连接到当前桌面窗口'), findsNothing,
         reason: 'the AppBar subtitle must not claim an online link');
-    expect(find.textContaining('本次连接可以查看当前设备上已打开的项目'), findsNothing,
-        reason: 'the banner must not render the online explanation card');
+    expect(find.text('当前设备上的工作区和任务'), findsOneWidget);
     expect(find.textContaining('该工作区未在桌面端打开'), findsOneWidget);
     expect(find.text('重试'), findsOneWidget);
   });
@@ -2483,7 +2494,10 @@ void main() {
       (tester) async {
     await setupTwoWorkspaces(tester);
 
-    await tester.tap(find.byTooltip('收起全部工作区'));
+    // Collapse-all moved into the overflow menu (variant A).
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('收起全部工作区'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('任务甲'), findsNothing);
@@ -2967,7 +2981,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsNothing);
       usage = {'totalTokens': 234567, 'modelRequestCount': 24};
-      await tester.tap(find.byIcon(ZSymbols.refresh));
+      // Refresh moved into the overflow menu (variant A).
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('刷新工作区和任务'));
       await tester.pumpAndSettle();
 
       // Re-open: a fresh RPC fires and the new value lands on the sheet.

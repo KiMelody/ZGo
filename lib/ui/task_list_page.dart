@@ -650,7 +650,7 @@ class _TaskListPageState extends State<TaskListPage>
               }, size: 20),
               onPressed: widget.theme!.cycle,
             ),
-          _overflowMenu(),
+          _overflowMenu(listActions: true),
         ],
       ),
       body: _listBody(context),
@@ -1243,10 +1243,35 @@ class _TaskListPageState extends State<TaskListPage>
     );
   }
 
-  Widget _overflowMenu() {
+  /// App-bar overflow menu. [listActions] prepends the two actions that used
+  /// to sit on the narrow-screen title line (refresh / collapse-all, R2
+  /// variant A); the dual-pane sidebar leaves it false.
+  Widget _overflowMenu({bool listActions = false}) {
     return PopupMenuButton<String>(
       onSelected: _onMenu,
       itemBuilder: (c) => [
+        if (listActions) ...[
+          PopupMenuItem(
+            value: 'refresh',
+            child: Row(
+              children: [
+                const Icon(ZSymbols.refresh, size: 18),
+                const SizedBox(width: 8),
+                Text(tr(context, 'tasks.refreshAll')),
+              ],
+            ),
+          ),
+          PopupMenuItem(
+            value: 'collapseAll',
+            child: Row(
+              children: [
+                const Icon(ZSymbols.keyboard_double_arrow_up, size: 18),
+                const SizedBox(width: 8),
+                Text(tr(context, 'tasks.collapseAll')),
+              ],
+            ),
+          ),
+        ],
         PopupMenuItem(
           value: 'automations',
           child: Row(
@@ -1364,8 +1389,11 @@ class _TaskListPageState extends State<TaskListPage>
         // objects, ListView.builder only inflates what's near the viewport,
         // so collapse toggles never rebuild the whole list's elements.
         final rows = <Widget>[
-          banner,
-          const SizedBox(height: 12),
+          // 连接正常时不放状态卡与 12dp 间距，列表首项直接是分区标题行。
+          if (!_bannerOnline(session)) ...[
+            banner,
+            const SizedBox(height: 12),
+          ],
           _headerRow(context, session, directory),
           const SizedBox(height: 12),
           if (session != null && directory != null && _showArchived)
@@ -1465,7 +1493,9 @@ class _TaskListPageState extends State<TaskListPage>
     );
   }
 
-  /// Section header + collapse / tidy / refresh.
+  /// Section header + tidy / search. Refresh and collapse-all moved into the
+  /// overflow menu ([_overflowMenu] `listActions`) so the 360dp title line
+  /// keeps enough width for one line (R2, variant A).
   Widget _headerRow(
     BuildContext context,
     DeviceSession? session,
@@ -1510,15 +1540,9 @@ class _TaskListPageState extends State<TaskListPage>
             ],
           ),
         ),
-        // Header actions: the collapse-all button keeps its label
-        // and icon in every state (one-way collapse, like the web).
-        IconButton(
-          tooltip: tr(context, 'tasks.collapseAll'),
-          icon: const Icon(ZSymbols.keyboard_double_arrow_up),
-          iconSize: 20,
-          color: ZInk.muted(context),
-          onPressed: () => _collapseAllWorkspaces(session),
-        ),
+        // Header actions: only tidy / search stay on the title line; refresh
+        // and collapse-all live in the overflow menu (variant A). The
+        // 48dp tap targets leave 240dp for the title text at 360dp.
         IconButton(
           tooltip: tr(context, 'tasks.tidy'),
           icon: const Icon(ZSymbols.filter_list),
@@ -1526,22 +1550,8 @@ class _TaskListPageState extends State<TaskListPage>
           color: ZInk.muted(context),
           onPressed: () => _showTidyPanel(context),
         ),
-        IconButton(
-          tooltip: tr(context, 'tasks.refreshAll'),
-          icon: const Icon(ZSymbols.refresh),
-          iconSize: 20,
-          color: ZInk.muted(context),
-          onPressed: () {
-            final s = _session;
-            if (s != null) {
-              _reloadTasks(s);
-            } else {
-              widget.hub.ensure(widget.device);
-            }
-          },
-        ),
         // 搜索 (D6): the touchscreen entry — the official mobile home has
-        // none; fourth sibling of the collapse / tidy / refresh row.
+        // none; second sibling of the tidy button.
         IconButton(
           tooltip: tr(context, 'tasks.search'),
           icon: const Icon(ZSymbols.search),
@@ -3645,6 +3655,17 @@ class _TaskListPageState extends State<TaskListPage>
     widget.hub.scheduleResume(widget.device);
   }
 
+  /// Header refresh entry: reload when a session exists, otherwise nudge the
+  /// hub to open one. On mobile it runs from the overflow menu (variant A).
+  void _refreshTasks() {
+    final s = _session;
+    if (s != null) {
+      _reloadTasks(s);
+    } else {
+      widget.hub.ensure(widget.device);
+    }
+  }
+
   /// Unified reload entry: every [DeviceSession.reloadTasks] call on this
   /// page goes through here so the replace window (the RPC round-trip)
   /// flips [_reloading] in and out — the list bodies key their
@@ -3694,6 +3715,10 @@ class _TaskListPageState extends State<TaskListPage>
   void _onMenu(String v) {
     final session = _session;
     switch (v) {
+      case 'refresh':
+        _refreshTasks();
+      case 'collapseAll':
+        _collapseAllWorkspaces(session);
       case 'archive':
         setState(() => _showArchived = !_showArchived);
       case 'deskSet':
@@ -3829,13 +3854,22 @@ class _TaskListPageState extends State<TaskListPage>
   }
 }
 
-/// Whether a typed workspace-open failure leaves the device banner in its
-/// online state. A cold per-workspace runtime is workspace-local
-/// information now — the card 「休眠」 marker owns it (design
-/// 11-17-cold-workspace-badge §4), so it must not flip the banner out of
-/// the green online card and offer device-level retry/web actions. Every
-/// other typed failure (transport / window gate / provider not ready) keeps
-/// the degraded banner.
+/// 连接是否正常到不必显示顶部状态卡：AppBar 的绿色副标题已经说明在线，
+/// 列表里只留分区标题行。条件与原连接卡的在线判断一致。
+bool _bannerOnline(DeviceSession? session) =>
+    session != null &&
+    session.status == DeviceStatus.connected &&
+    !session.kicked &&
+    // 掉线重连时 status 仍是 connected，进行中的阶段要压过它。
+    session.connectionStage == null &&
+    (session.error?.isEmpty ?? true) &&
+    _keepsBannerOnline(session.lastWorkspaceOpenFailure);
+
+/// 类型化的工作区打开失败是否仍让链路保持在线（AppBar 副标题显示在线，
+/// 列表顶部不放降级卡）。冷启动的按工作区运行时属于工作区级信息，已由
+/// 工作区卡片的「休眠」标记承担（design 11-17-cold-workspace-badge §4），
+/// 不能因此把链路降级并提供设备级重试 / 网页兜底。其余类型化失败
+/// （传输 / 窗口门 / 模型服务未就绪）保留降级卡。
 bool _keepsBannerOnline(WorkspaceOpenResult? failure) =>
     failure == null || failure is WorkspaceOpenRuntimeNotRunning;
 
@@ -3911,9 +3945,9 @@ class _ReloadBar extends StatelessWidget {
   }
 }
 
-/// Connection status card at the top of the list (mobile layout).
-/// Always visible: the healthy link shows the green online state plus the
-/// explanation copy; degraded states add retry + web fallback actions.
+/// 列表顶部的连接状态卡（移动布局）。
+/// 只在连接异常时由 `_listBody` 放入；连接正常时 AppBar 的绿色副标题
+/// 已经承担状态说明，这里不再出现卡片。
 class _ConnectionBanner extends StatelessWidget {
   final DeviceSession? session;
 
@@ -3939,36 +3973,8 @@ class _ConnectionBanner extends StatelessWidget {
   static String _failureBody(BuildContext context, DeviceSession s) =>
       _errorCopy(context, s);
 
-  bool get _online =>
-      session != null &&
-      session!.status == DeviceStatus.connected &&
-      !session!.kicked &&
-      // A live stage outranks the healthy-looking status: a post-drop redial
-      // keeps `connected` on purpose (the link is not torn down), and showing
-      // the green "all good" card through it would hide the reconnect.
-      session!.connectionStage == null &&
-      (session!.error?.isEmpty ?? true) &&
-      _keepsBannerOnline(session!.lastWorkspaceOpenFailure);
-
   @override
-  Widget build(BuildContext context) {
-    if (_online) return _onlineCard(context);
-    return _degradedCard(context);
-  }
-
-  /// Online state: explanation card only (title + green subtitle
-  /// already live in the mobile AppBar).
-  Widget _onlineCard(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(ZSpacing.card),
-        child: Text(
-          tr(context, 'tasks.banner.onlineDesc'),
-          style: ZType.body.copyWith(height: 1.6, color: ZInk.faint(context)),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => _degradedCard(context);
 
   Widget _degradedCard(BuildContext context) {
     final s = session;
@@ -4003,10 +4009,9 @@ class _ConnectionBanner extends StatelessWidget {
       icon = ZSymbols.sync;
       color = ZInk.accentBright(context);
     } else {
-      // Provider-not-ready is a device-level dead end (the desktop cannot
-      // start any runtime until configured); cold-runtime never reaches
-      // this card — [_keepsBannerOnline] keeps the banner online and the
-      // workspace card carries the 「休眠」 marker.
+      // 模型服务未就绪是设备级死路（桌面端配置好之前任何运行时都起不来）；
+      // 冷启动运行时不会走到这张卡：[_keepsBannerOnline] 让链路保持在线，
+      // 列表顶部不放卡，工作区卡片承担「休眠」标记。
       final provider = _showsProviderNotReadyBanner(s);
       title = tr(
         context,

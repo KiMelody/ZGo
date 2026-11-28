@@ -113,6 +113,7 @@ const _zh = {
   'devices.cloud.subtitle': '登录同一账号、尚未添加',
   'devices.cloud.connect': '连接',
   'devices.cloud.offline': '离线',
+  'devices.cloud.loadFailed': '无法加载设备，请检查网络后重试。',
   'status.online': '在线',
   'status.connecting': '连接中…',
   'status.offline': '离线',
@@ -952,7 +953,6 @@ const _zh = {
       '该工作区的智能体运行时无法启动：桌面端没有可用的模型服务商。请先在桌面 ZCode 中配置模型，然后重试。',
   'tasks.banner.onlineTitle': 'ZCode 远程控制',
   'tasks.banner.onlineSubtitle': '已连接到当前桌面窗口',
-  'tasks.banner.onlineDesc': '本次连接可以查看当前设备上已打开的项目、任务和会话；二维码失效后需要回到桌面端重新连接。',
   'tasks.paneHint': '选择左侧任务查看会话',
   // 官方词条逐字录入（asar_i18n_dump，10-08 parity-task-list D8）。
   'taskGroup.cronGroupName': '定时任务',
@@ -1818,6 +1818,8 @@ const _en = {
   'devices.cloud.subtitle': 'Same account, not added yet',
   'devices.cloud.connect': 'Connect',
   'devices.cloud.offline': 'Offline',
+  'devices.cloud.loadFailed':
+      'Could not load devices. Check your connection and retry.',
   'status.online': 'Online',
   'status.connecting': 'Connecting…',
   'status.offline': 'Offline',
@@ -2682,7 +2684,7 @@ const _en = {
   'sideChat.attachmentsUnsupported':
       'Side conversations do not support attachments — remove them first',
   // ---- task list (mobile layout) ----
-  'tasks.sectionTitle': 'Workspaces & tasks on this device',
+  'tasks.sectionTitle': 'Workspaces & tasks',
   'tasks.stats': '\$0 workspaces · \$1 tasks',
   'tasks.lastSync': 'Last sync \$0',
   'tasks.collapseAll': 'Collapse all workspaces',
@@ -2722,8 +2724,6 @@ const _en = {
       'The agent runtime for this workspace could not start because the desktop has no usable model provider. Configure a model in the desktop ZCode app, then retry.',
   'tasks.banner.onlineTitle': 'ZCode Remote Control',
   'tasks.banner.onlineSubtitle': 'Connected to the current desktop window',
-  'tasks.banner.onlineDesc':
-      'This connection can view the projects, tasks and sessions open on this device. After the QR code expires, reconnect from the desktop app.',
   'tasks.paneHint': 'Pick a task on the left to view its session',
   // Official lexicon, verbatim (asar_i18n_dump, 10-08 parity-task-list D8).
   'taskGroup.cronGroupName': 'Scheduled tasks',

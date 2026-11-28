@@ -1,7 +1,4 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:zgo/protocol/usage_stats.dart';
@@ -13,6 +10,8 @@ import 'package:zgo/ui/usage/usage_limit_row.dart';
 import 'package:zgo/ui/usage/usage_model_ring.dart';
 import 'package:zgo/ui/usage/usage_stat_grid.dart';
 import 'package:zgo/ui/usage/usage_trend_chart.dart';
+
+import 'bundled_fonts.dart';
 
 /// 窄屏防溢出冒烟矩阵（task 10-16-narrow-screen-overflow R3）。
 ///
@@ -106,18 +105,6 @@ void main() {
 /// reported the overflow), 384 = xuanyuan (zero-overflow tier; the independent
 /// whole-render gate lives at the 412dp component context).
 const List<double> kOverflowSmokeWidths = [320, 360, 384];
-
-/// Loads the bundled app family (regular/medium/semi-bold) so fixture widths
-/// match the device instead of the 1em-box test font.
-Future<void> loadBundledFonts() async {
-  final loader = FontLoader(zFontFamily);
-  for (final weight in ['Regular', 'Medium', 'SemiBold']) {
-    final bytes =
-        File('assets/fonts/NotoSansSC-$weight.ttf').readAsBytesSync();
-    loader.addFont(Future.value(ByteData.sublistView(bytes)));
-  }
-  await loader.load();
-}
 
 /// Pumps [child] at [width] logical dp in the app theme — the
 /// `physicalSize` + `devicePixelRatio = 1.0` + reset recipe this repo's

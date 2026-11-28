@@ -225,18 +225,143 @@ void main() {
     expect(find.text('账号设备'), findsNothing);
   });
 
-  testWidgets('a failed fetch collapses the section silently', (tester) async {
+  testWidgets('a failed fetch keeps the section and shows the retry row',
+      (tester) async {
     SharedPreferences.setMockInitialValues({});
     final store = DeviceStore();
     await store.load();
     final plan = PlanController(store: _FakeTokenStore('tok'));
     await plan.loadIdentity();
-    final api = cloudApi(const [], status: 500);
+    var requests = 0;
+    final api =
+        cloudApi(const [], status: 500, onRequest: () => requests++);
 
     await pumpDevices(tester, store: store, plan: plan, api: api);
 
-    expect(find.text('账号设备'), findsNothing);
+    expect(requests, 1);
+    expect(find.text('账号设备'), findsOneWidget);
+    expect(find.text('无法加载设备，请检查网络后重试。'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, '重试'), findsOneWidget);
     expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('retrying a failed fetch lists the directory', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = DeviceStore();
+    await store.load();
+    final plan = PlanController(store: _FakeTokenStore('tok'));
+    await plan.loadIdentity();
+    var requests = 0;
+    final api = RemoteDeviceApi(
+      client: MockClient((req) async {
+        requests++;
+        if (requests == 1) {
+          return http.Response(
+            jsonEncode({'code': 500, 'msg': 'boom'}),
+            500,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'code': 0,
+            'msg': '',
+            'data': [
+              cloudRow(sid: 'sid-new', mid: 'mid-new', name: 'Studio'),
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+
+    await pumpDevices(tester, store: store, plan: plan, api: api);
+    expect(requests, 1);
+    expect(find.text('无法加载设备，请检查网络后重试。'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(TextButton, '重试'));
+    await tester.pumpAndSettle();
+
+    expect(requests, 2);
+    expect(find.text('Studio'), findsOneWidget);
+    expect(find.text('无法加载设备，请检查网络后重试。'), findsNothing);
+  });
+
+  testWidgets('pull-to-refresh refetches the account directory',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = DeviceStore();
+    await store.load();
+    await store.addUrl(
+        'https://zcode.z.ai/remote/v4?sid=sid-local&mid=mid-added'
+        '&name=Melody&app_version=3.16.2');
+    final plan = PlanController(store: _FakeTokenStore('tok'));
+    await plan.loadIdentity();
+    var requests = 0;
+    final api = cloudApi([
+      cloudRow(sid: 'sid-new', mid: 'mid-new', name: 'Studio'),
+    ], onRequest: () => requests++);
+
+    await pumpDevices(tester, store: store, plan: plan, api: api);
+    expect(requests, 1);
+
+    await tester.fling(
+        find.byType(ReorderableListView), const Offset(0, 300), 1000);
+    await tester.pumpAndSettle();
+
+    expect(requests, 2);
+    expect(find.text('Studio'), findsOneWidget);
+  });
+
+  testWidgets('a failed pull-to-refresh keeps the cached directory',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = DeviceStore();
+    await store.load();
+    await store.addUrl(
+        'https://zcode.z.ai/remote/v4?sid=sid-local&mid=mid-added'
+        '&name=Melody&app_version=3.16.2');
+    final plan = PlanController(store: _FakeTokenStore('tok'));
+    await plan.loadIdentity();
+    var requests = 0;
+    final api = RemoteDeviceApi(
+      client: MockClient((req) async {
+        requests++;
+        if (requests == 1) {
+          return http.Response(
+            jsonEncode({
+              'code': 0,
+              'msg': '',
+              'data': [
+                cloudRow(sid: 'sid-new', mid: 'mid-new', name: 'Studio'),
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response(
+          jsonEncode({'code': 500, 'msg': 'boom'}),
+          500,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+
+    await pumpDevices(tester, store: store, plan: plan, api: api);
+    expect(requests, 1);
+    expect(find.text('Studio'), findsOneWidget);
+
+    await tester.fling(
+        find.byType(ReorderableListView), const Offset(0, 300), 1000);
+    await tester.pumpAndSettle();
+
+    // The refresh failed, but the cached list stays and the failure row
+    // never replaces it.
+    expect(requests, 2);
+    expect(find.text('Studio'), findsOneWidget);
+    expect(find.text('无法加载设备，请检查网络后重试。'), findsNothing);
   });
 
   testWidgets(
@@ -280,5 +405,123 @@ void main() {
         .complete(ok([cloudRow(sid: 'b', mid: 'mid-b', name: 'B的桌面')]));
     await tester.pumpAndSettle();
     expect(find.text('B的桌面'), findsOneWidget);
+  });
+
+  testWidgets(
+      'a sign-in switch clears the previous account failure before the '
+      'new fetch settles', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = DeviceStore();
+    await store.load();
+    final plan = PlanController(store: _FakeTokenStore('tokA'));
+    await plan.loadIdentity();
+    var requests = 0;
+    final parked = <Completer<http.Response>>[];
+    final api = RemoteDeviceApi(
+      client: MockClient((req) {
+        requests++;
+        if (requests == 1) {
+          return Future.value(http.Response(
+            jsonEncode({'code': 500, 'msg': 'boom'}),
+            500,
+            headers: {'content-type': 'application/json'},
+          ));
+        }
+        final c = Completer<http.Response>();
+        parked.add(c);
+        return c.future;
+      }),
+    );
+
+    await pumpDevices(tester, store: store, plan: plan, api: api);
+    expect(requests, 1);
+    expect(find.text('无法加载设备，请检查网络后重试。'), findsOneWidget);
+
+    // Sign straight into B (no sign-out); B's request stays parked.
+    plan.signIn('tokB');
+    await tester.pump();
+    expect(requests, 2);
+    expect(parked.length, 1);
+    // A's failure row must not outlive the account switch.
+    expect(find.text('无法加载设备，请检查网络后重试。'), findsNothing);
+
+    parked.single.complete(http.Response(
+      jsonEncode({
+        'code': 0,
+        'msg': '',
+        'data': [cloudRow(sid: 'b', mid: 'mid-b', name: 'B的桌面')],
+      }),
+      200,
+      headers: {'content-type': 'application/json'},
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('B的桌面'), findsOneWidget);
+  });
+
+  testWidgets(
+      'an older same-account response never replaces the refreshed list',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = DeviceStore();
+    await store.load();
+    await store.addUrl(
+        'https://zcode.z.ai/remote/v4?sid=sid-local&mid=mid-added'
+        '&name=Melody&app_version=3.16.2');
+    final plan = PlanController(store: _FakeTokenStore('tok'));
+    await plan.loadIdentity();
+    final parked = <Completer<http.Response>>[];
+    final api = RemoteDeviceApi(
+      client: MockClient((req) {
+        final c = Completer<http.Response>();
+        parked.add(c);
+        return c.future;
+      }),
+    );
+
+    await pumpDevices(tester, store: store, plan: plan, api: api);
+    expect(parked.length, 1); // The first fetch for the account is still up.
+
+    await tester.fling(
+        find.byType(ReorderableListView), const Offset(0, 300), 1000);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    expect(parked.length, 2); // Pull-to-refresh started a second fetch.
+
+    // The newer attempt wins and renders its list.
+    parked[1].complete(http.Response(
+      jsonEncode({
+        'code': 0,
+        'msg': '',
+        'data': [cloudRow(sid: 'sid-new', mid: 'mid-new', name: 'Studio')],
+      }),
+      200,
+      headers: {'content-type': 'application/json'},
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Studio'), findsOneWidget);
+
+    // The older attempt belongs to the same token but an earlier snapshot;
+    // its failure must not mark the refreshed section as failed.
+    parked[0].complete(http.Response(
+      jsonEncode({'code': 500, 'msg': 'boom'}),
+      500,
+      headers: {'content-type': 'application/json'},
+    ));
+    await tester.pumpAndSettle();
+
+    expect(parked.length, 2);
+    expect(find.text('Studio'), findsOneWidget);
+    expect(find.text('无法加载设备，请检查网络后重试。'), findsNothing);
+
+    // Make the refreshed entry local: with nothing left to list, a stale
+    // failure flag would keep the section visible as the failure row, while
+    // the sequence guard leaves it hidden.
+    await store.addUrl(
+        'https://zcode.z.ai/remote/v4?sid=sid-new&mid=mid-new'
+        '&name=Studio&app_version=3.16.2');
+    await tester.pumpAndSettle();
+    expect(find.text('账号设备'), findsNothing);
+    expect(find.text('无法加载设备，请检查网络后重试。'), findsNothing);
   });
 }
