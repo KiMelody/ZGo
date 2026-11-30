@@ -7,6 +7,7 @@ import '../../protocol/conversation.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
 import '../widgets/pressable.dart';
+import '../widgets/sheet_scaffold.dart';
 import 'copy_mappings.dart';
 import 'subagent_feed.dart';
 
@@ -23,6 +24,9 @@ import 'subagent_feed.dart';
 /// child-session subscription streams a live action tail into the tile, and
 /// a replayed running entry within the terminal hysteresis window stays off
 /// the panel (see [_GoalPanelState]).
+///
+/// The panel carries no card chrome: it renders inside the goal status pill's
+/// bottom sheet, which supplies the outer margin.
 class GoalPanel extends StatefulWidget {
   final ConversationState state;
   final Future<void> Function(String sessionId) onPauseGoal;
@@ -46,6 +50,39 @@ class GoalPanel extends StatefulWidget {
 
   @override
   State<GoalPanel> createState() => _GoalPanelState();
+}
+
+/// `timeUsedSeconds` → 「19 分 46 秒」/「19m 46s」. Shared by the panel header,
+/// the agent tiles and the goal pill's elapsed copy.
+String goalDurationText(BuildContext context, int seconds) {
+  final m = seconds ~/ 60;
+  final s = seconds % 60;
+  if (m <= 0) return trP(context, 'chat.time.secOnly', ['$s']);
+  return trP(context, 'chat.time.minSec', ['$m', '$s']);
+}
+
+/// `state.plan.items` as typed maps — the todo pill and the step sheet
+/// source. The goal panel's own list prefers `goal.iterations.last.items`
+/// and falls back to these (see [_GoalPanelState._processItems]).
+List<Map<String, dynamic>> planItems(ConversationState state) {
+  final plan = state.plan;
+  final items = plan == null ? null : plan['items'];
+  return items is List
+      ? items.whereType<Map>().map((e) => e.cast<String, dynamic>()).toList()
+      : const [];
+}
+
+/// Lexicon key of the todo pill's main label: any in-progress item means
+/// running; all completed means completed; anything else is pending.
+String planStepsLabelKey(List<Map<String, dynamic>> items) {
+  if (items.any((item) => item['status'] == 'inProgress')) {
+    return 'chat.capsule.todo.running';
+  }
+  if (items.isNotEmpty &&
+      items.every((item) => item['status'] == 'completed')) {
+    return 'chat.capsule.todo.completed';
+  }
+  return 'chat.capsule.todo.pending';
 }
 
 class _GoalPanelState extends State<GoalPanel> {
@@ -120,18 +157,7 @@ class _GoalPanelState extends State<GoalPanel> {
         return items.whereType<Map>().map((e) => e.cast<String, dynamic>()).toList();
       }
     }
-    final plan = widget.state.snapshot?['plan'];
-    final items = plan is Map ? plan['items'] : null;
-    return items is List
-        ? items.whereType<Map>().map((e) => e.cast<String, dynamic>()).toList()
-        : const [];
-  }
-
-  static String _fmtDuration(BuildContext context, int seconds) {
-    final m = seconds ~/ 60;
-    final s = seconds % 60;
-    if (m <= 0) return trP(context, 'chat.time.secOnly', ['$s']);
-    return trP(context, 'chat.time.minSec', ['$m', '$s']);
+    return planItems(widget.state);
   }
 
   Future<void> _togglePause(String sessionId, bool paused) async {
@@ -172,157 +198,145 @@ class _GoalPanelState extends State<GoalPanel> {
     final items = _processItems(goal);
     final done = items.where((i) => i['status'] == 'completed').length;
     final total = items.length;
+    final titleSource = '${goal['summaryTitle'] ?? ''}'.trim();
+    final objective = '${goal['objective'] ?? ''}'.trim();
 
-    return Container(
-      margin: const EdgeInsets.fromLTRB(14, 4, 14, 0),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: ZInk.tile(context),
-        borderRadius: BorderRadius.circular(ZRadius.tile),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // ── header: 目标 · elapsed · pause/resume
-          Row(
-            children: [
-              Text(tr(context, 'goalPanel.title'),
-                  style: ZType.bodyStrong),
-              const SizedBox(width: 8),
-              if (used > 0)
-                Text(_fmtDuration(context, used),
-                    style: ZType.caption.copyWith(color: ZInk.muted(context))),
-              const Spacer(),
-              InkWell(
-                onTap: _busy ? null : () => _togglePause(sessionId, paused),
-                child: Icon(
-                  paused ? ZSymbols.play_arrow : ZSymbols.pause,
-                  size: 16,
-                  color: ZInk.muted(context),
-                ),
+    // No card chrome of its own: the sheet supplies the outer margin and the
+    // panel keeps only its content column (design §6).
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // ── header: 目标 · elapsed · pause/resume
+        Row(
+          children: [
+            Text(tr(context, 'goalPanel.title'),
+                style: ZType.bodyStrong),
+            const SizedBox(width: 8),
+            if (used > 0)
+              Text(goalDurationText(context, used),
+                  style: ZType.caption.copyWith(color: ZInk.muted(context))),
+            const Spacer(),
+            InkWell(
+              onTap: _busy ? null : () => _togglePause(sessionId, paused),
+              child: Icon(
+                paused ? ZSymbols.play_arrow : ZSymbols.pause,
+                size: 16,
+                color: ZInk.muted(context),
               ),
-            ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        // ── goal summary + progress
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(ZSymbols.track_changes,
+                size: 14, color: Theme.of(context).colorScheme.primary),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(title,
+                  style: ZType.sub.copyWith(color: ZInk.soft(context))),
+            ),
+            Text('$done/$total',
+                style: ZType.caption.copyWith(color: ZInk.muted(context))),
+          ],
+        ),
+        // ── the original objective when the short title replaced it
+        if (titleSource.isNotEmpty &&
+            objective.isNotEmpty &&
+            objective != titleSource)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(top: 8),
+            padding:
+                const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+            decoration: BoxDecoration(
+              color: ZInk.tile(context),
+              borderRadius: BorderRadius.circular(ZRadius.field),
+            ),
+            child: Text(objective,
+                style: ZType.sub.copyWith(color: ZInk.soft(context))),
           ),
-          const SizedBox(height: 6),
-          // ── goal summary + progress
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(ZSymbols.track_changes,
-                  size: 14, color: Theme.of(context).colorScheme.primary),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(title,
-                    style: ZType.sub.copyWith(color: ZInk.soft(context))),
+        // ── process list
+        if (items.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          ZPressRow(
+            // Fold row on the panel's tile fill.
+            pressColor: ZInk.inset,
+            onTap: () =>
+                setState(() => _showCompleted = !_showCompleted),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                children: [
+                  Icon(
+                    _showCompleted
+                        ? ZSymbols.keyboard_arrow_down
+                        : ZSymbols.keyboard_arrow_right,
+                    size: 14,
+                    color: ZInk.ghost(context),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                      trP(context, 'goalPanel.completedN', ['$done']),
+                      style: ZType.caption.copyWith(
+                          color: ZInk.muted(context),
+                      )),
+                ],
               ),
-              Text('$done/$total',
+            ),
+          ),
+          for (final item in items)
+            if (_showCompleted || item['status'] != 'completed')
+              _PlanStepTile(item: item),
+        ],
+        // ── running subagents
+        if (runningAgents.isNotEmpty) ...[
+          Divider(height: 16, color: ZInk.divider(context)),
+          Row(
+            children: [
+              Text(tr(context, 'goalPanel.agents'),
+                  style: ZType.caption.copyWith(color: ZInk.muted(context))),
+              const SizedBox(width: 6),
+              Text(trP(context, 'goalPanel.agentsRunning',
+                  ['${runningAgents.length}']),
                   style: ZType.caption.copyWith(color: ZInk.muted(context))),
             ],
           ),
-          // ── process list
-          if (items.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            ZPressRow(
-              // Fold row on the panel's tile fill.
-              pressColor: ZInk.inset,
-              onTap: () =>
-                  setState(() => _showCompleted = !_showCompleted),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
+          const SizedBox(height: 4),
+          for (final a in runningAgents)
+            Padding(
+              padding:
+                  const EdgeInsets.symmetric(vertical: 3, horizontal: 4),
+              child: ZPressRow(
+                // Agent link row on the panel's tile fill.
+                pressColor: ZInk.inset,
+                onTap: widget.onOpenAgent == null
+                    ? null
+                    : () => widget.onOpenAgent!(a),
                 child: Row(
                   children: [
-                    Icon(
-                      _showCompleted
-                          ? ZSymbols.keyboard_arrow_down
-                          : ZSymbols.keyboard_arrow_right,
-                      size: 14,
-                      color: ZInk.ghost(context),
+                    const SizedBox(
+                      width: 10,
+                      height: 10,
+                      child: CircularProgressIndicator(strokeWidth: 1.5),
                     ),
-                    const SizedBox(width: 4),
-                    Text(
-                        trP(context, 'goalPanel.completedN', ['$done']),
-                        style: ZType.caption.copyWith(
-                            color: ZInk.muted(context),
-                        )),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(_agentTileLabel(context, a),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: ZType.sub.copyWith(color: ZInk.soft(context))),
+                    ),
+                    _AgentElapsed(startedAt: a['startedAt'] as num?),
                   ],
                 ),
               ),
             ),
-            for (final item in items)
-              if (_showCompleted || item['status'] != 'completed')
-                Padding(
-                  padding:
-                      const EdgeInsets.symmetric(vertical: 3, horizontal: 4),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _stepIcon('${item['status'] ?? ''}'),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '${item['content'] ?? item['id'] ?? ''}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: ZType.sub.copyWith(
-                            color: item['status'] == 'completed'
-                                ? ZInk.faint(context)
-                                : ZInk.soft(context),
-                            decoration: item['status'] == 'completed'
-                                ? TextDecoration.lineThrough
-                                : TextDecoration.none,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-          ],
-          // ── running subagents
-          if (runningAgents.isNotEmpty) ...[
-            Divider(height: 16, color: ZInk.divider(context)),
-            Row(
-              children: [
-                Text(tr(context, 'goalPanel.agents'),
-                    style: ZType.caption.copyWith(color: ZInk.muted(context))),
-                const SizedBox(width: 6),
-                Text(trP(context, 'goalPanel.agentsRunning',
-                    ['${runningAgents.length}']),
-                    style: ZType.caption.copyWith(color: ZInk.muted(context))),
-              ],
-            ),
-            const SizedBox(height: 4),
-            for (final a in runningAgents)
-              Padding(
-                padding:
-                    const EdgeInsets.symmetric(vertical: 3, horizontal: 4),
-                child: ZPressRow(
-                  // Agent link row on the panel's tile fill.
-                  pressColor: ZInk.inset,
-                  onTap: widget.onOpenAgent == null
-                      ? null
-                      : () => widget.onOpenAgent!(a),
-                  child: Row(
-                    children: [
-                      const SizedBox(
-                        width: 10,
-                        height: 10,
-                        child: CircularProgressIndicator(strokeWidth: 1.5),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(_agentTileLabel(context, a),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: ZType.sub.copyWith(color: ZInk.soft(context))),
-                      ),
-                      _AgentElapsed(startedAt: a['startedAt'] as num?),
-                    ],
-                  ),
-                ),
-              ),
-          ],
         ],
-      ),
+      ],
     );
   }
 
@@ -336,22 +350,154 @@ class _GoalPanelState extends State<GoalPanel> {
     );
     return action == null ? title : '$title · $action';
   }
+}
 
-  Widget _stepIcon(String status) {
+/// One plan step row shared by the goal panel's list and the step sheet:
+/// completed → check_circle (success tone, strike-through), in progress →
+/// chevron_right, other → hollow circle. The step text ellipsizes at two
+/// lines and completed items use [ZInk.soft] (they moved onto the sheet's
+/// surface, so the old faint tone no longer met the 4.5:1 floor).
+class _PlanStepTile extends StatelessWidget {
+  final Map<String, dynamic> item;
+
+  const _PlanStepTile({super.key, required this.item});
+
+  @override
+  Widget build(BuildContext context) {
+    final completed = item['status'] == 'completed';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _stepIcon(context, '${item['status'] ?? ''}'),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '${item['content'] ?? item['id'] ?? ''}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: ZType.sub.copyWith(
+                color: ZInk.soft(context),
+                decoration: completed
+                    ? TextDecoration.lineThrough
+                    : TextDecoration.none,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static Widget _stepIcon(BuildContext context, String status) {
     switch (status) {
       case 'completed':
         return Icon(ZSymbols.check_circle,
             size: 13, color: ZInk.successTone(context));
       case 'inProgress':
-        return const SizedBox(
-          width: 13,
-          height: 13,
-          child: CircularProgressIndicator(strokeWidth: 1.5),
-        );
+        return Icon(ZSymbols.chevron_right,
+            size: 13, color: ZInk.muted(context));
       default:
-        return Icon(ZSymbols.radio_button_unchecked,
-            size: 13, color: ZInk.ghost(context));
+        return Icon(ZSymbols.circle, size: 13, color: ZInk.ghost(context));
     }
+  }
+}
+
+/// The todo pill's step sheet: the pill's own label plus `完成数/总数` as the
+/// title row, then one [_PlanStepTile] per `plan.items` entry. The sheet
+/// follows the conversation while open and reveals the first in-progress
+/// step after the first frame.
+Future<void> showPlanStepsSheet(
+  BuildContext context, {
+  required ConversationState state,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    useRootNavigator: false,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (sheetCtx) => zSheetScaffold(
+      sheetCtx,
+      child: _PlanStepsSheet(state: state),
+    ),
+  );
+}
+
+class _PlanStepsSheet extends StatefulWidget {
+  final ConversationState state;
+
+  const _PlanStepsSheet({required this.state});
+
+  @override
+  State<_PlanStepsSheet> createState() => _PlanStepsSheetState();
+}
+
+class _PlanStepsSheetState extends State<_PlanStepsSheet> {
+  final GlobalKey _firstRunning = GlobalKey();
+  bool _revealScheduled = false;
+
+  /// Scrolls the first in-progress step into view once, after the frame that
+  /// laid the sheet out. The first build always marks the reveal as done —
+  /// even with no in-progress step — so a step that turns in-progress later
+  /// never scrolls (design §6: only once, right after opening).
+  void _scheduleReveal(bool hasRunning) {
+    if (_revealScheduled) return;
+    _revealScheduled = true;
+    if (!hasRunning) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctx = _firstRunning.currentContext;
+      if (ctx == null) return;
+      Scrollable.ensureVisible(ctx, alignment: 0.5, duration: Duration.zero);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: widget.state,
+      builder: (context, _) {
+        final items = planItems(widget.state);
+        final done =
+            items.where((item) => item['status'] == 'completed').length;
+        final firstRunning =
+            items.indexWhere((item) => item['status'] == 'inProgress');
+        _scheduleReveal(firstRunning >= 0);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(ZSpacing.screen, 0,
+              ZSpacing.screen, ZSpacing.screen),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      tr(context, planStepsLabelKey(items)),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: ZType.heading.copyWith(color: ZInk.solid(context)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('$done/${items.length}',
+                      style: ZType.sub.copyWith(color: ZInk.muted(context))),
+                ],
+              ),
+              const SizedBox(height: 8),
+              for (var i = 0; i < items.length; i++)
+                _PlanStepTile(
+                  key: i == firstRunning ? _firstRunning : null,
+                  item: items[i],
+                ),
+            ],
+          ),
+        );
+      },
+    );
   }
 }
 
@@ -390,7 +536,7 @@ class _AgentElapsedState extends State<_AgentElapsed> {
         max(0, (_now?.millisecondsSinceEpoch ?? 0) - started) ~/ 1000;
     return Text(
         trP(context, 'goalPanel.ranFor', [
-          _GoalPanelState._fmtDuration(context, secs),
+          goalDurationText(context, secs),
         ]),
         style: ZType.caption.copyWith(color: ZInk.faint(context)));
   }

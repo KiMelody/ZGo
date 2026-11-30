@@ -626,7 +626,7 @@ Finder messageList() => find.byType(ListView).first;
 
 /// Snapshot for one running subagent (`subagents.running[]` entry + its
 /// `kind=='subagent'` works entry, live-probed 2026-09-13), optionally plus a
-/// plain bash work. The composer button counts all three kinds, so the
+/// plain bash work. The activity pill counts all three kinds, so the
 /// auto-close/destroy gates (aggregate running count) must not be fed the
 /// bash work unless a test wants it.
 Map<String, dynamic> _subagentWorkSnapshot({bool withBash = false}) => {
@@ -4880,8 +4880,9 @@ void main() {
     final gateway = _gatewayWithSubagentWork();
     await _pumpWithRunningSubagent(tester, gateway);
 
-    // One button right of the mode chip: two live kinds (bash + subagent)
-    // → the official mixed tooltip; the badge is the three-kind total.
+    // One activity pill in the status strip above the composer: two live
+    // kinds (bash + subagent) → the official mixed tooltip; the badge is the
+    // three-kind total.
     expect(find.byTooltip('打开运行中的终端与智能体'), findsOneWidget);
     expect(
       find.descendant(
@@ -5140,10 +5141,9 @@ void main() {
     }, onGap: () => fail('unexpected gap'));
   }
 
-  /// Opens the management sheet from the composer pill (finite pumps: the
-  /// pill's breathing dot and sheet spinners never let pumpAndSettle settle).
-  /// Opens the management sheet from the single background-tasks button.
-  /// The button's tooltip varies with the live kind mix (terminal/agent/
+  /// Opens the management sheet from the status strip's activity pill
+  /// (finite pumps: the sheet's spinners never let pumpAndSettle settle).
+  /// The pill's tooltip varies with the live kind mix (terminal/agent/
   /// workflow/mixed), so match the official aria Semantics label instead.
   Future<void> openSubagentSheet(WidgetTester tester) async {
     await tester.tap(
@@ -5571,7 +5571,7 @@ void main() {
     expect(find.text('运行中的后台任务'), findsOneWidget); // header still up
     expect(find.text('实现加固'), findsNothing); // running section emptied
 
-    // …then it closes itself (and the composer button dies with it).
+    // …then it closes itself (and the activity pill dies with it).
     await tester.pump(const Duration(milliseconds: 150));
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('运行中的后台任务'), findsNothing);
@@ -5602,6 +5602,68 @@ void main() {
     // …and is destroyed once the window has passed.
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.byTooltip('打开运行中的智能体'), findsNothing);
+  });
+
+  testWidgets('pill keeps its confirm window across a keyboard swap',
+      (tester) async {
+    addTearDown(tester.view.reset);
+    final gateway = _gatewayWithSubagentOnlyWork();
+    await tester.pumpWidget(
+      wrap(ChatPage(
+        host: gateway,
+        sessionId: 's1',
+        title: 't',
+        turnFooterConfirmWindow: const Duration(milliseconds: 300),
+      )),
+    );
+    gateway.feedSnapshot([subagentRow(rowId: 3, status: 'running')]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byTooltip('打开运行中的智能体'), findsOneWidget);
+
+    // All terminal at t=0: the window starts.
+    upsertRows(gateway, [subagentRow(rowId: 3, status: 'success')]);
+    await tester.pump();
+    expect(find.byTooltip('打开运行中的智能体'), findsOneWidget);
+
+    // The status strip moves to its floating slot and back: each slot builds
+    // a fresh pills State, the destroy window belongs to the page.
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byTooltip('打开运行中的智能体'), findsOneWidget);
+
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byTooltip('打开运行中的智能体'), findsOneWidget);
+
+    // Neither swap restarted the window: it still ends at t=300.
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.byTooltip('打开运行中的智能体'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('activity pill opens the management sheet on a side tab too',
+      (tester) async {
+    final gateway = _gatewayWithSubagentOnlyWork();
+    await tester.pumpWidget(
+      wrap(ChatPage(
+        host: gateway,
+        sessionId: 's1',
+        title: 't',
+        chromeless: true,
+      )),
+    );
+    gateway.feedSnapshot([subagentRow(rowId: 3, status: 'running')]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byTooltip('打开运行中的智能体'), findsOneWidget);
+
+    // Only the goal pill goes inert on a side tab (design §8): the activity
+    // pill keeps opening the management sheet.
+    await openSubagentSheet(tester);
+    expect(find.text('运行中的后台任务'), findsOneWidget); // sheet header
+    expect(find.text('实现加固'), findsOneWidget); // running section
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('management sheet renders 终端/工作流/子智能体 partitions',
@@ -10873,8 +10935,9 @@ void main() {
   });
 
   group('git panel wiring (D2/D3)', () {
-    testWidgets('the status group renders in a repository workspace and the '
-        'message capsule falls back to the turn summary', (tester) async {
+    testWidgets('a repository workspace shows the change pill, whose sheet '
+        'carries the Git entries, and the message capsule falls back to the '
+        'turn summary', (tester) async {
       final gateway = FakeChatGateway()
         ..gitCallHandler = (method, args) async => switch (method) {
               'getRepositorySummary' => <String, Object?>{
@@ -10911,13 +10974,17 @@ void main() {
       ]);
       await tester.pumpAndSettle();
 
-      expect(find.text('Git 工具'), findsOneWidget);
-      expect(find.text('提交或推送'), findsOneWidget);
+      expect(find.text('干净'), findsOneWidget);
       // No workspace changes → the capsule shows the turn's own summary.
       expect(find.textContaining('+10'), findsWidgets);
+
+      await tester.tap(find.text('干净'));
+      await tester.pumpAndSettle();
+      expect(find.text('Git 工具'), findsOneWidget);
+      expect(find.text('提交或推送'), findsOneWidget);
     });
 
-    testWidgets('a non-repository workspace hides the whole Git group',
+    testWidgets('a non-repository workspace hides the change pill entirely',
         (tester) async {
       final gateway = FakeChatGateway()
         ..gitCallHandler = (method, args) async =>
@@ -10930,6 +10997,7 @@ void main() {
       ]);
       await tester.pumpAndSettle();
 
+      expect(find.text('干净'), findsNothing);
       expect(find.text('Git 工具'), findsNothing);
       expect(find.text('提交或推送'), findsNothing);
     });
@@ -10971,14 +11039,18 @@ void main() {
           },
         };
 
-    testWidgets('the goal process panel (pause/resume) stays off a side tab '
-        'while the host page keeps it', (tester) async {
-      // Control: the same goal snapshot renders the panel on the main tab.
+    testWidgets('the goal pill stays visible but inert on a side tab while '
+        'the host page opens its sheet', (tester) async {
+      // Control: the same goal snapshot renders the goal pill on the main
+      // tab; tapping it opens the sheet with the header and the pause entry.
       final host = FakeChatGateway()..snapshotExtra = goalSnapshot();
       await tester.pumpWidget(
         wrap(ChatPage(host: host, sessionId: 's1', title: '主会话')),
       );
       host.feedSnapshot(const []);
+      await tester.pumpAndSettle();
+      expect(find.text('侧聊目标'), findsOneWidget);
+      await tester.tap(find.text('侧聊目标'));
       await tester.pumpAndSettle();
       expect(find.text(chatLabel('goalPanel.title')), findsOneWidget);
       expect(find.byIcon(ZSymbols.pause), findsOneWidget);
@@ -10986,7 +11058,11 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       final side = await pumpSideTab(tester, snapshotExtra: goalSnapshot());
       expect(side.state.snapshot?['goal'], isNotNull,
-          reason: 'the gate must hide a live goal, not just an absent one');
+          reason: 'the side tab must carry a live goal; the pill stays visible '
+              'but inert');
+      expect(find.text('侧聊目标'), findsOneWidget);
+      await tester.tap(find.text('侧聊目标'));
+      await tester.pumpAndSettle();
       expect(find.text(chatLabel('goalPanel.title')), findsNothing);
       expect(find.byIcon(ZSymbols.pause), findsNothing);
     });

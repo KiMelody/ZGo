@@ -18,8 +18,9 @@ const subagentTerminalStatuses = {
 
 /// `subagents.running[]` as the terminal-hysteresis view sees it: a replayed
 /// running entry within the window of an observed terminal is dropped. This
-/// is the data source of the composer pill and the management sheet's
-/// running section (`subagents.running` 口径, not backgroundWorks).
+/// is the data source of the status strip's activity pill and the
+/// management sheet's running section (`subagents.running` 口径, not
+/// backgroundWorks).
 List<Map<String, dynamic>> subagentsRunningView(
   ConversationState state,
   SubagentFeed? feed,

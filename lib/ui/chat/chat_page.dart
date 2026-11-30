@@ -31,7 +31,6 @@ import 'copy_mappings.dart';
 import 'error_detail_sheet.dart';
 import 'git_panel.dart';
 import 'interaction_answer.dart';
-import 'goal_panel.dart';
 import 'jump_to_bottom_button.dart';
 import 'mention_sheet.dart';
 import 'permission_options.dart';
@@ -39,6 +38,7 @@ import 'quote_chip_bar.dart';
 import 'selection_quote_page.dart';
 import 'side_chat_command.dart';
 import 'side_chat_tab_bar.dart';
+import 'status_pill_row.dart';
 import 'subagent_feed.dart';
 import 'timeline.dart';
 import 'tool_row_semantics.dart';
@@ -348,13 +348,20 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   late final _preview =
       ChatPreview(widget.host, contextRows: () => _state?.rows ?? const []);
 
-  /// Workspace Git view shared by the status group (D2), the message change
+  /// Workspace Git view shared by the change pill (D2), the message change
   /// capsule (D3), the review panel (D4) and the write flows (D5) — one read
   /// chain, one notify. Inert when the page has no workspace.
   late final GitWorkspaceController _git = GitWorkspaceController(
     widget.host.git,
     widget.host.workspacePath ?? '',
   );
+
+  /// Visibility and destroy window of the status strip's activity pill,
+  /// owned by the page: the strip's two mount points swap on IME open/close,
+  /// which rebuilds the pills row's State and would restart the window
+  /// (design §3 and §5).
+  late final BackgroundActivityGate _activityGate =
+      BackgroundActivityGate(window: widget.turnFooterConfirmWindow);
 
   /// Page-level navigation callbacks handed to the timeline and the
   /// status-strip widgets (ADR-0008 rule ii): fork / side-chat / subagent
@@ -1293,6 +1300,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     _ownTabs = null;
     _feed.dispose();
     _git.dispose();
+    _activityGate.dispose();
     _editingRowId.dispose();
     // Draft flush: a non-empty composer survives page death (back-out,
     // pane switch, hot restart); an already-cleared one was removed by
@@ -4010,17 +4018,26 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Git group first (official mwt partition order: environment →
-          // goal → todo → agents). Self-hides on a non-repository workspace.
-          // The page's shared preview rides along (S7/R8b): review-panel
-          // file rows dispatch through the same vector as the chat rows.
-          GitStatusGroup(controller: _git, preview: _preview),
-          _GoalBanner(state: state),
-          _GoalProcessPanel(
+          // Goal / todo / change / background-activity pills (design §3):
+          // the change pill self-hides on a non-repository workspace and the
+          // activity pill follows the running background tasks. The page's
+          // shared preview rides along (S7/R8b): review-panel file rows
+          // dispatch through the same vector as the chat rows.
+          ChatStatusPills(
             state: state,
             conversation: widget.host,
-            actions: _actions,
             feed: _feed,
+            git: _git,
+            preview: _preview,
+            actions: _actions,
+            activity: _activityGate,
+            runningWorkCounts: () => _runningWorkCounts(
+              state,
+              subagentsRunningView(state, _feed),
+            ),
+            onOpenBackgroundWorks: _showBackgroundWorksSheet,
+            // Side chats keep the goal pill visible but inert (design §8).
+            sideChat: widget.chromeless,
             // Route the panel's entries through the page runner: its catch
             // turns a suspension into the pending notice (task 11-13).
             onPauseGoal: (sid) => _run(
@@ -4031,10 +4048,6 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
               tr(context, 'chat.goal.resumeFailed'),
               () => widget.host.conversationCommands.resumeGoal(sid),
             ),
-            // R5/AC6 closure: the goal process panel carries the
-            // pause/resume entries (restricted commands in a side chat);
-            // it renders nothing there.
-            sideChat: widget.chromeless,
           ),
           _QueueBar(state: state, conversation: widget.host),
           _PendingInteractions(
@@ -4986,13 +4999,10 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
                 sessionTruth: widget.host,
                 sessionId: _sessionId,
                 suspendedCommandId: _suspendedSendId,
-                feed: state == null ? null : _feed,
-                subagentConfirmWindow: widget.turnFooterConfirmWindow,
                 onSend: _send,
                 onAddMenu: _openAddContextMenu,
                 onModelSheet: _showModelSheet,
                 onUsage: _showUsageSheet,
-                onBackgroundWorks: _showBackgroundWorksSheet,
                 onWorkspaceHookReview: _workspaceHookEntryVisible(state)
                     ? _showWorkspaceHookSheet
                     : null,
@@ -5512,119 +5522,11 @@ class _TimeDivider extends StatelessWidget {
 
 /// ---------------------------------------------------------------- bars
 
-class _GoalBanner extends StatelessWidget {
-  final ConversationState state;
-
-  const _GoalBanner({required this.state});
-
-  @override
-  Widget build(BuildContext context) {
-    final goal = state.goal;
-    if (goal == null) return const SizedBox.shrink();
-    final objective = '${goal['objective'] ?? ''}';
-    if (objective.isEmpty) return const SizedBox.shrink();
-    final status = '${goal['status'] ?? ''}';
-    return Container(
-      margin: const EdgeInsets.fromLTRB(14, 4, 14, 0),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: ZColors.success.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(ZRadius.tile),
-        border: Border.all(color: ZColors.success.withValues(alpha: 0.25)),
-      ),
-      child: Row(
-        children: [
-          Icon(ZSymbols.flag,
-              size: 14, color: ZInk.successTone(context)),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              objective,
-              style: ZType.sub.copyWith(color: ZInk.soft(context)),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          if (status.isNotEmpty)
-            Text(
-              status,
-              style:
-                  ZType.caption.copyWith(color: ZInk.successTone(context)),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Bridges the conversation snapshot's goal/subagent data to the
-/// web 目标面板 widget (hidden when no goal is set — the plain
-/// _GoalBanner covers that case).
-class _GoalProcessPanel extends StatelessWidget {
-  final ConversationState state;
-  final ConversationPort conversation;
-  final SubagentFeed? feed;
-
-  /// Page-level navigation (ADR-0008 rule ii) — the agent drill-in.
-  final ChatPageActions? actions;
-
-  /// Page-wired pause/resume entries. The goal panel's own buttons are
-  /// fire-and-forget; routing them through the page's `_run` gives the
-  /// suspension sentinel its notice (task 11-13). Null keeps the historical
-  /// direct call (tests / embedders without a page runner).
-  final Future<void> Function(String sessionId)? onPauseGoal;
-  final Future<void> Function(String sessionId)? onResumeGoal;
-
-  /// Side-chat restricted-command closure (task 11-11 R5/AC6): the goal
-  /// panel is hidden there — its pause/resume entries send restricted
-  /// commands (the desktop hides the same area). Default false keeps the
-  /// main conversation unchanged.
-  final bool sideChat;
-
-  const _GoalProcessPanel({
-    required this.state,
-    required this.conversation,
-    this.feed,
-    this.actions,
-    this.onPauseGoal,
-    this.onResumeGoal,
-    this.sideChat = false,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    if (sideChat) return const SizedBox.shrink();
-    if (state.snapshot?['goal'] is! Map) return const SizedBox.shrink();
-    final pooledFeed = feed;
-    return GoalPanel(
-      state: state,
-      feed: feed,
-      onPauseGoal: (sid) =>
-          onPauseGoal?.call(sid) ??
-          conversation.conversationCommands.pauseGoal(sid),
-      onResumeGoal: (sid) =>
-          onResumeGoal?.call(sid) ??
-          conversation.conversationCommands.resumeGoal(sid),
-      onOpenAgent: pooledFeed == null || actions?.openSubagent == null
-          ? null
-          : (agent) => actions!.openSubagent!(
-                context,
-                pooledFeed,
-                childSessionId: agent['childSessionId'] as String?,
-                title: agent['title'] as String?,
-                subagentType: agent['subagentType'] as String?,
-                workId: agent['agentId'] as String?,
-                parentSessionId: state.snapshot?['sessionId'] as String?,
-                running: true,
-              ),
-    );
-  }
-}
-
 /// Running background-work counts by kind. bash/workflow come from the
 /// snapshot `backgroundWorks` (the official composer grouping @314278500);
-/// subagents come from the pooled running view. Used by the composer pill,
-/// the management sheet and its auto-close gate — one source of truth.
+/// subagents come from the pooled running view. Used by the status strip's
+/// activity pill, the management sheet and its auto-close gate — one source
+/// of truth.
 ({int bash, int workflow, int subagent}) _runningWorkCounts(
   ConversationState state,
   List<Map<String, dynamic>> runningSubagents,
@@ -9750,14 +9652,6 @@ class _InputBar extends StatefulWidget {
   /// field is read-only and [_send]'s page-level guard refuses a submit.
   final String? suspendedCommandId;
 
-  /// Shared child-session pool backing the subagent pill's terminal
-  /// hysteresis view (null in draft mode → no pill).
-  final SubagentFeed? feed;
-
-  /// Terminal destroy-confirm window for the subagent pill (same anti-replay
-  /// window as the turn footer).
-  final Duration subagentConfirmWindow;
-
   final VoidCallback onSend;
 
   /// Pending selection quotes of the next send — armed quotes keep the send
@@ -9770,10 +9664,6 @@ class _InputBar extends StatefulWidget {
   final VoidCallback onAddMenu;
   final VoidCallback onModelSheet;
   final VoidCallback onUsage;
-
-  /// Opens the background-task management sheet (wired only with a live
-  /// session).
-  final VoidCallback? onBackgroundWorks;
 
   /// Opens the workspace-hook review prompt (R4, design 11-24 §4); null
   /// while nothing is pending.
@@ -9792,13 +9682,10 @@ class _InputBar extends StatefulWidget {
     required this.sessionTruth,
     required this.sessionId,
     this.suspendedCommandId,
-    required this.feed,
-    required this.subagentConfirmWindow,
     required this.onSend,
     required this.onAddMenu,
     required this.onModelSheet,
     required this.onUsage,
-    this.onBackgroundWorks,
     this.onWorkspaceHookReview,
   });
 
@@ -9881,7 +9768,6 @@ class _InputBarState extends State<_InputBar> {
   bool get sending => widget.sending;
   bool get isDraft => widget.isDraft;
   ConversationState? get state => widget.state;
-  SubagentFeed? get feed => widget.feed;
   ConversationPort get conversation => widget.conversation;
   SessionTruthPort get sessionTruth => widget.sessionTruth;
   WorkspacePrep? get prep => widget.prep;
@@ -9892,7 +9778,6 @@ class _InputBarState extends State<_InputBar> {
   VoidCallback get onAddMenu => widget.onAddMenu;
   VoidCallback get onModelSheet => widget.onModelSheet;
   VoidCallback get onUsage => widget.onUsage;
-  VoidCallback? get onBackgroundWorks => widget.onBackgroundWorks;
   VoidCallback? get onWorkspaceHookReview => widget.onWorkspaceHookReview;
 
   String get _modeValue => isDraft
@@ -10134,21 +10019,9 @@ class _InputBarState extends State<_InputBar> {
                       onTap: () => _pickMode(context),
                       showLabel: wide,
                     ),
-                    // Background-task entry (single composer button, three
-                    // kinds). Sits right of the mode chip; its appearance
-                    // never shifts the other controls (Spacer keeps the
-                    // right cluster in place).
-                    if (state != null && feed != null &&
-                        onBackgroundWorks != null)
-                      _BackgroundTasksPill(
-                        state: state!,
-                        feed: feed!,
-                        confirmWindow: widget.subagentConfirmWindow,
-                        onTap: onBackgroundWorks!,
-                      ),
                     // Pending workspace-hook review (R4, design 11-24 §4):
                     // ghost icon button with an unread dot, right of the
-                    // background pill; hidden while nothing is pending.
+                    // mode chip; hidden while nothing is pending.
                     if (onWorkspaceHookReview != null)
                       _HookPendingEntry(onTap: onWorkspaceHookReview!),
                   ],
@@ -10370,10 +10243,10 @@ class _InputBarState extends State<_InputBar> {
 /// Label-chip width cap (R5, 10-10): server-controlled labels (model /
 /// thought option names) are ellipsized past this so the label-mode (≥640)
 /// tool row closes its worst-case budget — fixed clusters (~287dp) + two
-/// capped chips + the bounded pill stay under the 604dp row at 640. The
-/// chips stay rigid in the row (no Flexible shares): loose flex shares
-/// leave unused share as trailing space after the stop button, detaching
-/// the right cluster from the row edge even when nothing overflows.
+/// capped chips stay under the 604dp row at 640. The chips stay rigid in
+/// the row (no Flexible shares): loose flex shares leave unused share as
+/// trailing space after the stop button, detaching the right cluster from
+/// the row edge even when nothing overflows.
 const double _kControlChipMaxWidth = 150;
 
 class _ControlChip extends StatelessWidget {
@@ -10451,197 +10324,7 @@ class _ControlChip extends StatelessWidget {
   }
 }
 
-/// Single composer entry for running background tasks (bash + workflow +
-/// subagents). Shows the count of all three kinds (tabular-nums) + a
-/// breathing dot on a faint brand wash; the tooltip and the Semantics
-/// label are the official three-category wording (renderer @314278500,
-/// i18n @297628008/@298039652).
-///
-/// Visibility: total running count 0 → hidden, but once everything went
-/// terminal the pill must hold that state for [confirmWindow] before it is
-/// destroyed (the same anti-replay window as the turn footer). The
-/// SubagentFeed's regression hysteresis absorbs replayed running subagent
-/// reports against a terminal, so this window guards genuine empty↔non-empty
-/// flips only.
-class _BackgroundTasksPill extends StatefulWidget {
-  final ConversationState state;
-  final SubagentFeed feed;
-  final Duration confirmWindow;
-  final VoidCallback onTap;
 
-  const _BackgroundTasksPill({
-    required this.state,
-    required this.feed,
-    required this.confirmWindow,
-    required this.onTap,
-  });
-
-  @override
-  State<_BackgroundTasksPill> createState() => _BackgroundTasksPillState();
-}
-
-class _BackgroundTasksPillState extends State<_BackgroundTasksPill> {
-  bool _visible = false;
-
-  /// Fires at the end of the destroy-confirm window to re-render (an
-  /// external notify usually won't arrive once everything is terminal);
-  /// the still-empty re-check lives in the callback.
-  late final ConfirmGate _destroyGate = ConfirmGate(
-    window: widget.confirmWindow,
-    onConfirmed: () {
-      if (!mounted) return;
-      if (_currentTotal == 0) setState(() => _visible = false);
-    },
-  );
-
-  int get _currentTotal => _runningWorkTotal(
-    _runningWorkCounts(
-      widget.state,
-      subagentsRunningView(widget.state, widget.feed),
-    ),
-  );
-
-  @override
-  void dispose() {
-    _destroyGate.dispose();
-    super.dispose();
-  }
-
-  /// Derived inside the AnimatedBuilder (its notifications are what drive
-  /// rebuilds); plain field writes only — observe is strictly idempotent
-  /// (same argument, zero behavior), the gate's own completion calls
-  /// setState.
-  void _reconcile(int total) {
-    if (total > 0) {
-      _destroyGate.observe(false);
-      _visible = true;
-      return;
-    }
-    // `_visible` starts false: the initial empty view must not arm the
-    // destroy window (same as the old `if (!_visible) return`).
-    if (_visible) _destroyGate.observe(true);
-  }
-
-  /// Official tooltip pick: more than one non-empty kind → mixed; else the
-  /// single present kind (ariaLabel is the Semantics label separately).
-  String _tooltip(
-    BuildContext context,
-    ({int bash, int workflow, int subagent}) counts,
-  ) {
-    final kinds = [
-      counts.bash > 0,
-      counts.workflow > 0,
-      counts.subagent > 0,
-    ].where((present) => present).length;
-    if (kinds > 1) return tr(context, 'chat.bgSheet.tooltipMixed');
-    if (counts.bash > 0) return tr(context, 'chat.bgSheet.tooltipTerminal');
-    if (counts.workflow > 0) {
-      return tr(context, 'chat.bgSheet.tooltipWorkflow');
-    }
-    return tr(context, 'chat.bgSheet.tooltipAgent');
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: Listenable.merge([widget.state, widget.feed]),
-      builder: (context, _) {
-        final running = subagentsRunningView(widget.state, widget.feed);
-        final counts = _runningWorkCounts(widget.state, running);
-        final total = _runningWorkTotal(counts);
-        _reconcile(total);
-        if (!_visible) return const SizedBox.shrink();
-        final aria = trP(context, 'chat.bgSheet.aria', [
-          '${counts.bash}',
-          '${counts.workflow}',
-          '${counts.subagent}',
-          '$total',
-        ]);
-        return Tooltip(
-          message: _tooltip(context, counts),
-          child: Semantics(
-            label: aria,
-            button: true,
-            child: InkWell(
-              onTap: widget.onTap,
-              borderRadius: BorderRadius.circular(ZRadius.field),
-              child: Container(
-                height: 30,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                decoration: BoxDecoration(
-                  color: ZInk.accentBrightSoft(context, alpha: 0.10),
-                  borderRadius: BorderRadius.circular(ZRadius.field),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      ZSymbols.smart_toy,
-                      size: 14,
-                      color: ZInk.accentBright(context),
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      '$total',
-                      style: ZType.sub.copyWith(
-                        color: ZInk.soft(context),
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    const _BreathingDot(),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-/// The pill's pulsing brand dot (mock: 5px, 1.2s ease-in-out, 50% @ .25).
-class _BreathingDot extends StatefulWidget {
-  const _BreathingDot();
-
-  @override
-  State<_BreathingDot> createState() => _BreathingDotState();
-}
-
-class _BreathingDotState extends State<_BreathingDot>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 600),
-  )..repeat(reverse: true);
-
-  late final Animation<double> _opacity = Tween(
-    begin: 1.0,
-    end: 0.25,
-  ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: _opacity,
-      child: Container(
-        width: 5,
-        height: 5,
-        decoration: BoxDecoration(
-          color: ZInk.accentBright(context),
-          shape: BoxShape.circle,
-        ),
-      ),
-    );
-  }
-}
 
 /// Composer entry of a pending workspace-hook review (R4, design 11-24 §4):
 /// a ghost icon button with an unread dot, its accessibility name being the

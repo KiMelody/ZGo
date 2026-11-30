@@ -246,6 +246,16 @@ const _zh = {
   'remote.handoverFailed': '无法让位给网页版，请稍后重试。',
   // ---- chat (native conversation) ----
   'chat.appBar': '任务会话',
+  // Status-pill row (official 4.0.0 `chat.capsule.*`).
+  'chat.capsule.activity.running': '活跃中',
+  'chat.capsule.goal.elapsed': '已运行 \$0',
+  'chat.capsule.goal.failed': '失败',
+  'chat.capsule.goal.notSatisfied': '未达成',
+  'chat.capsule.goal.paused': '已暂停',
+  'chat.capsule.goal.verifying': '验证中',
+  'chat.capsule.todo.running': '处理中',
+  'chat.capsule.todo.completed': '已完成',
+  'chat.capsule.todo.pending': '待处理',
   'chat.copy': '复制',
   'chat.copied': '已复制',
   // Icon-only copy affordances (fenced-code header + assistant copy button):
@@ -814,8 +824,6 @@ const _zh = {
   // and pushDialog copy); the rest are self-authored and marked with 自拟.
   'chat.statusPanel.environment': 'Git 工具',
   'chat.statusPanel.clean': '干净',
-  'chat.statusPanel.collapse': '收起 Git 工具',
-  'chat.statusPanel.expand': '展开 Git 工具',
   'git.changes.label': '更改',
   'git.status.noBranch': '无分支',
   'git.head.detached': '游离 HEAD',
@@ -996,8 +1004,8 @@ const _zh = {
   'settings.language.en': 'English',
   'settings.nativeList': '原生任务列表',
   'settings.nativeListHint': '原生显示设备在线状态与任务列表；关闭后仅用网页版',
-  'settings.gitPanel': '聊天页 Git 工具面板',
-  'settings.gitPanelHint': '关闭后聊天页不再显示 Git 状态卡片',
+  'settings.gitPanel': '聊天页 Git 改动胶囊',
+  'settings.gitPanelHint': '关闭后聊天页不再显示 Git 改动胶囊',
   'settings.data': '数据',
   'settings.usageStats': '使用统计',
   'settings.usageStatsHint': '仅保存在本机',
@@ -1985,6 +1993,16 @@ const _en = {
       'Could not hand over to the web version. Please try again.',
   // ---- chat (native conversation) ----
   'chat.appBar': 'Task session',
+  // Status-pill row (official 4.0.0 `chat.capsule.*`).
+  'chat.capsule.activity.running': 'Active',
+  'chat.capsule.goal.elapsed': 'Elapsed \$0',
+  'chat.capsule.goal.failed': 'Failed',
+  'chat.capsule.goal.notSatisfied': 'Not achieved',
+  'chat.capsule.goal.paused': 'Paused',
+  'chat.capsule.goal.verifying': 'Verifying',
+  'chat.capsule.todo.running': 'In progress',
+  'chat.capsule.todo.completed': 'Completed',
+  'chat.capsule.todo.pending': 'Pending',
   'chat.copy': 'Copy',
   'chat.copied': 'Copied',
   // Icon-only copy affordances (fenced-code header + assistant copy button):
@@ -2577,8 +2595,6 @@ const _en = {
   // git.actionMenu.pushDialog.upToDate.
   'chat.statusPanel.environment': 'Git tools',
   'chat.statusPanel.clean': 'Clean',
-  'chat.statusPanel.collapse': 'Collapse Git tools',
-  'chat.statusPanel.expand': 'Expand Git tools',
   'git.changes.label': 'Changes',
   'git.status.noBranch': 'No branch',
   'git.head.detached': 'Detached HEAD',
@@ -2772,8 +2788,8 @@ const _en = {
   'settings.nativeList': 'Native task list',
   'settings.nativeListHint':
       'Native device status and task list; turn off to use the web version only',
-  'settings.gitPanel': 'Git tools panel in chat',
-  'settings.gitPanelHint': 'Hide the Git status card on chat pages',
+  'settings.gitPanel': 'Git change pill in chat',
+  'settings.gitPanelHint': 'Hide the Git change pill on chat pages',
   'settings.data': 'Data',
   'settings.usageStats': 'Usage statistics',
   'settings.usageStatsHint': 'Stored on this device only',

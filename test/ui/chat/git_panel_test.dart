@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:zgo/protocol/channel_client.dart';
 import 'package:zgo/protocol/file_service.dart';
@@ -114,6 +113,25 @@ Future<dynamic> _gitUnavailableHandler(String method, List<Object?> args) async 
   throw StateError('unexpected $method');
 }
 
+/// A repository with a branch but no changed files at all.
+Future<dynamic> _cleanRepoHandler(String method, List<Object?> args) async {
+  if (method == 'getRepositorySummary') {
+    return {'isRepository': true, 'branchName': 'main'};
+  }
+  if (method == 'refresh') return {'summary': <String, Object?>{}};
+  if (method == 'getChanges') return <Object?>[];
+  if (method == 'getLocalBranches') {
+    return {
+      'headRefType': 'branch',
+      'currentBranchName': 'main',
+      'branches': [
+        {'name': 'main', 'isCurrent': true},
+      ],
+    };
+  }
+  return _repoHandler(method, args);
+}
+
 Widget _wrap(Widget child, [UiSettings? settings]) => MaterialApp(
       builder: (context, c) =>
           UiSettingsProvider(settings: settings ?? UiSettings(), child: c!),
@@ -193,8 +211,8 @@ void main() {
         return _repoHandler(method, args);
       });
       final c = _controller(fake);
-      await tester.pumpWidget(_wrap(GitStatusGroup(controller: c)));
-      await tester.pump(); // initState started the load; it is now in flight
+      unawaited(c.ensureLoaded()); // the sheet no longer triggers the read
+      await tester.pump(); // the load is now in flight
       c.dispose();
       gate.complete();
       await tester.pump();
@@ -299,46 +317,173 @@ void main() {
     });
   });
 
-  group('GitStatusGroup', () {
-    testWidgets('renders the git rows for a repository workspace',
-        (tester) async {
+  group('gitPillState', () {
+    testWidgets('a dirty repository reports the change counts', (tester) async {
       final fake = _FakeGit(_repoHandler);
-      await tester.pumpWidget(_wrap(GitStatusGroup(controller: _controller(fake))));
+      final c = _controller(fake);
+      await c.reload();
+      await tester.pumpWidget(_wrap(const SizedBox.shrink()));
+
+      final pill = gitPillState(tester.element(find.byType(SizedBox)), c);
+      expect(pill, isNotNull);
+      expect(pill!.kind, 'changes');
+      expect(pill.fileCount, 2);
+      expect(pill.stats!.toPlainText(), '+8 -2');
+    });
+
+    testWidgets('a clean repository still reports a clean pill', (tester) async {
+      final fake = _FakeGit(_cleanRepoHandler);
+      final c = _controller(fake);
+      await c.reload();
+      await tester.pumpWidget(_wrap(const SizedBox.shrink()));
+
+      final pill = gitPillState(tester.element(find.byType(SizedBox)), c);
+      expect(pill, isNotNull);
+      expect(pill!.kind, 'clean');
+      expect(pill.fileCount, 0);
+      expect(pill.stats, isNull);
+    });
+
+    testWidgets('a non-repository workspace yields no pill', (tester) async {
+      final fake = _FakeGit(_nonRepoHandler);
+      final c = _controller(fake);
+      await c.reload();
+      await tester.pumpWidget(_wrap(const SizedBox.shrink()));
+
+      expect(gitPillState(tester.element(find.byType(SizedBox)), c), isNull);
+    });
+
+    testWidgets('a failed read reports the error pill', (tester) async {
+      final fake = _FakeGit(_brokenHandler);
+      final c = _controller(fake);
+      await c.reload();
+      await tester.pumpWidget(_wrap(const SizedBox.shrink()));
+
+      final pill = gitPillState(tester.element(find.byType(SizedBox)), c);
+      expect(pill!.kind, 'error');
+    });
+
+    testWidgets('a missing Git install reports the unavailable pill',
+        (tester) async {
+      final fake = _FakeGit(_gitUnavailableHandler);
+      final c = _controller(fake);
+      await c.reload();
+      await tester.pumpWidget(_wrap(const SizedBox.shrink()));
+
+      final pill = gitPillState(tester.element(find.byType(SizedBox)), c);
+      expect(pill!.kind, 'unavailable');
+    });
+
+    testWidgets('a later read error wins over a held unavailable verdict',
+        (tester) async {
+      // First read: a repository whose desktop has no Git binary (the verdict
+      // the pill reports as unavailable). Second read: the connection drops,
+      // which must flip the pill to the error state (judgment order lock).
+      var failReads = false;
+      final fake = _FakeGit((method, args) async {
+        if (failReads) throw ChannelRpcError('not connected', null);
+        if (method == 'getRepositorySummary') {
+          return {
+            'isRepository': true,
+            'branchName': 'main',
+            'isGitAvailable': false,
+          };
+        }
+        return _repoHandler(method, args);
+      });
+      final c = _controller(fake);
+      await c.reload();
+      await tester.pumpWidget(_wrap(const SizedBox.shrink()));
+      expect(
+        gitPillState(tester.element(find.byType(SizedBox)), c)!.kind,
+        'unavailable',
+      );
+
+      failReads = true;
+      await c.reload();
+      final pill = gitPillState(tester.element(find.byType(SizedBox)), c);
+      expect(pill, isNotNull, reason: 'the held repository info remains');
+      expect(pill!.kind, 'error');
+    });
+  });
+
+  group('showGitStatusSheet', () {
+    testWidgets('a repository shows the three entry rows with branch and '
+        'change stats', (tester) async {
+      _tallView(tester);
+      final fake = _FakeGit(_repoHandler);
+      final c = _controller(fake);
+      await c.reload();
+      await tester.pumpWidget(_wrap(const SizedBox.shrink()));
+      unawaited(showGitStatusSheet(tester.element(find.byType(SizedBox)),
+          controller: c));
       await _flush(tester);
 
       expect(find.text('Git 工具'), findsOneWidget);
       expect(find.text('更改'), findsOneWidget);
       expect(find.text('main'), findsOneWidget);
       expect(find.text('提交或推送'), findsOneWidget);
-      // workspace-level total (+5 +3, -2) — the group aggregates all rows.
       expect(find.textContaining('+8'), findsWidgets);
-      expect(find.textContaining('未提交的更改'), findsOneWidget);
+      expect(find.textContaining('-2'), findsWidgets);
     });
 
-    testWidgets('hides entirely on a non-repository workspace',
-        (tester) async {
-      final fake = _FakeGit(_nonRepoHandler);
-      await tester.pumpWidget(_wrap(GitStatusGroup(controller: _controller(fake))));
+    testWidgets('a clean repository shows 干净 on the branch row, never the '
+        'zero-file dirty copy', (tester) async {
+      _tallView(tester);
+      final fake = _FakeGit(_cleanRepoHandler);
+      final c = _controller(fake);
+      await c.reload();
+      await tester.pumpWidget(_wrap(const SizedBox.shrink()));
+      unawaited(showGitStatusSheet(tester.element(find.byType(SizedBox)),
+          controller: c));
       await _flush(tester);
 
-      expect(find.text('Git 工具'), findsNothing);
-      expect(find.text('更改'), findsNothing);
+      expect(find.text('干净'), findsNWidgets(2)); // changes row + branch row
+      expect(find.textContaining('未提交的更改'), findsNothing);
     });
 
-    testWidgets('shows a human-readable failure row when the read fails',
+    testWidgets('a dirty repository shows the uncommitted file count on the '
+        'branch row', (tester) async {
+      _tallView(tester);
+      final fake = _FakeGit(_repoHandler);
+      final c = _controller(fake);
+      await c.reload();
+      await tester.pumpWidget(_wrap(const SizedBox.shrink()));
+      unawaited(showGitStatusSheet(tester.element(find.byType(SizedBox)),
+          controller: c));
+      await _flush(tester);
+
+      // Two changed rows in the fixture handler.
+      expect(find.text('未提交的更改：2 个文件'), findsOneWidget);
+    });
+
+    testWidgets('a failed read shows the failure row and the retry re-reads',
         (tester) async {
+      _tallView(tester);
       final fake = _FakeGit(_brokenHandler);
-      await tester.pumpWidget(_wrap(GitStatusGroup(controller: _controller(fake))));
+      final c = _controller(fake);
+      await c.reload();
+      await tester.pumpWidget(_wrap(const SizedBox.shrink()));
+      unawaited(showGitStatusSheet(tester.element(find.byType(SizedBox)),
+          controller: c));
       await _flush(tester);
 
-      expect(find.text('Git 工具'), findsOneWidget);
       expect(find.text('无法加载 Git 改动'), findsOneWidget);
+      final before = fake.countOf('getRepositorySummary');
+      await tester.tap(find.text('无法加载 Git 改动'));
+      await _flush(tester);
+      expect(fake.countOf('getRepositorySummary'), before + 1);
     });
 
-    testWidgets('git-unavailable workspace shows the unavailable empty state',
+    testWidgets('a missing Git install shows the unavailable row',
         (tester) async {
+      _tallView(tester);
       final fake = _FakeGit(_gitUnavailableHandler);
-      await tester.pumpWidget(_wrap(GitStatusGroup(controller: _controller(fake))));
+      final c = _controller(fake);
+      await c.reload();
+      await tester.pumpWidget(_wrap(const SizedBox.shrink()));
+      unawaited(showGitStatusSheet(tester.element(find.byType(SizedBox)),
+          controller: c));
       await _flush(tester);
 
       expect(find.text('Git 不可用'), findsOneWidget);
@@ -346,95 +491,20 @@ void main() {
       expect(find.text('更改'), findsNothing);
     });
 
-    testWidgets('tapping the header collapses the rows and back',
-        (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final settings = UiSettings();
+    testWidgets('the refresh button issues exactly one read', (tester) async {
+      _tallView(tester);
       final fake = _FakeGit(_repoHandler);
-      await tester.pumpWidget(
-          _wrap(GitStatusGroup(controller: _controller(fake)), settings));
-      await _flush(tester);
-      expect(fake.countOf('getRepositorySummary'), 1);
-
-      await tester.tap(find.text('Git 工具'));
-      await _flush(tester);
-      expect(settings.gitToolsCollapsed, isTrue);
-      expect(find.text('更改'), findsNothing);
-      expect(find.text('提交或推送'), findsNothing);
-      // Collapsed keeps the header with a compact stats summary.
-      expect(find.text('Git 工具'), findsOneWidget);
-      expect(find.textContaining('+8'), findsWidgets);
-
-      await tester.tap(find.text('Git 工具'));
-      await _flush(tester);
-      expect(settings.gitToolsCollapsed, isFalse);
-      expect(find.text('更改'), findsOneWidget);
-      expect(find.text('提交或推送'), findsOneWidget);
-      // Collapse cycling never re-issues the workspace read.
-      expect(fake.countOf('getRepositorySummary'), 1);
-    });
-
-    testWidgets('settings switch off hides the group and issues no reads',
-        (tester) async {
-      final settings = UiSettings()..gitToolsPanelEnabled = false;
-      final fake = _FakeGit(_repoHandler);
-      await tester.pumpWidget(
-          _wrap(GitStatusGroup(controller: _controller(fake)), settings));
+      final c = _controller(fake);
+      await c.reload();
+      await tester.pumpWidget(_wrap(const SizedBox.shrink()));
+      unawaited(showGitStatusSheet(tester.element(find.byType(SizedBox)),
+          controller: c));
       await _flush(tester);
 
-      expect(find.text('Git 工具'), findsNothing);
-      expect(find.text('更改'), findsNothing);
-      expect(fake.countOf('getRepositorySummary'), 0);
-    });
-
-    testWidgets('short viewport shows the capsule: one line collapsed, '
-        'two lines expanded with sheet links, re-armed per landscape stint',
-        (tester) async {
-      // Landscape-phone shape: wide and short (<480 logical height).
-      tester.view.physicalSize = const Size(2400, 1080);
-      tester.view.devicePixelRatio = 3.0;
-      addTearDown(tester.view.reset);
-      SharedPreferences.setMockInitialValues({});
-      final settings = UiSettings();
-      final fake = _FakeGit(_repoHandler);
-      await tester.pumpWidget(
-          _wrap(GitStatusGroup(controller: _controller(fake)), settings));
+      final before = fake.countOf('getRepositorySummary');
+      await tester.tap(find.byIcon(ZSymbols.refresh));
       await _flush(tester);
-
-      // Collapsed: single line, no inline rows, compact stats summary.
-      expect(find.text('更改'), findsNothing);
-      expect(find.textContaining('+8'), findsWidgets);
-      expect(settings.gitToolsCollapsed, isFalse); // untouched
-
-      // Expand: two lines with quick links (no inline status rows).
-      await tester.tap(find.text('Git 工具'));
-      await _flush(tester);
-      expect(find.text('更改'), findsOneWidget); // link on the second line
-      expect(find.text('main'), findsOneWidget);
-      expect(find.text('提交或推送'), findsOneWidget);
-      expect(fake.countOf('getRepositorySummary'), 1); // never re-issued
-
-      // The changes link opens the full-height review sheet.
-      await tester.tap(find.text('更改'));
-      await _flush(tester);
-      expect(find.byType(GitReviewPanel), findsOneWidget);
-      // Dismiss via a scrim tap (outside the 92%-height sheet).
-      await tester.tapAt(const Offset(20, 20));
-      await _flush(tester);
-
-      // Back on a portrait viewport the persisted preference rules: the
-      // card shows its inline rows.
-      tester.view.physicalSize = const Size(1080, 2400);
-      await tester.pump();
-      await _flush(tester);
-      expect(find.text('更改'), findsOneWidget);
-
-      // Re-entering landscape re-arms the one-line capsule.
-      tester.view.physicalSize = const Size(2400, 1080);
-      await tester.pump();
-      await _flush(tester);
-      expect(find.text('更改'), findsNothing);
-      expect(find.textContaining('+8'), findsWidgets);
+      expect(fake.countOf('getRepositorySummary'), before + 1);
     });
   });
 
@@ -710,12 +780,28 @@ void main() {
   });
 
   group('write gates (no confirmation → no call)', () {
+    /// Loads the controller first (the sheet does not auto-refresh), then
+    /// opens the Git sheet so its rows can drive the write flows.
+    Future<GitWorkspaceController> openSheet(
+      WidgetTester tester,
+      _FakeGit fake,
+    ) async {
+      _tallView(tester);
+      final c = _controller(fake);
+      await c.ensureLoaded();
+      await tester.pumpWidget(_wrap(const SizedBox.shrink()));
+      unawaited(showGitStatusSheet(
+        tester.element(find.byType(SizedBox)),
+        controller: c,
+      ));
+      await _flush(tester);
+      return c;
+    }
+
     testWidgets('branch switch: cancelling the confirm dialog calls nothing',
         (tester) async {
-      _tallView(tester);
       final fake = _FakeGit(_repoHandler);
-      await tester.pumpWidget(_wrap(GitStatusGroup(controller: _controller(fake))));
-      await _flush(tester);
+      await openSheet(tester, fake);
 
       await tester.tap(find.byIcon(ZSymbols.alt_route));
       await _flush(tester);
@@ -731,10 +817,8 @@ void main() {
 
     testWidgets('branch switch: confirming the dialog performs the switch',
         (tester) async {
-      _tallView(tester);
       final fake = _FakeGit(_repoHandler);
-      await tester.pumpWidget(_wrap(GitStatusGroup(controller: _controller(fake))));
-      await _flush(tester);
+      await openSheet(tester, fake);
 
       await tester.tap(find.byIcon(ZSymbols.alt_route));
       await _flush(tester);
@@ -746,10 +830,8 @@ void main() {
     });
 
     testWidgets('commit: dismissing the dialog calls nothing', (tester) async {
-      _tallView(tester);
       final fake = _FakeGit(_repoHandler);
-      await tester.pumpWidget(_wrap(GitStatusGroup(controller: _controller(fake))));
-      await _flush(tester);
+      await openSheet(tester, fake);
 
       await tester.tap(find.byIcon(ZSymbols.upload));
       await _flush(tester);
@@ -764,10 +846,8 @@ void main() {
 
     testWidgets('push: cancelling the confirm dialog calls nothing',
         (tester) async {
-      _tallView(tester);
       final fake = _FakeGit(_repoHandler);
-      await tester.pumpWidget(_wrap(GitStatusGroup(controller: _controller(fake))));
-      await _flush(tester);
+      await openSheet(tester, fake);
 
       await tester.tap(find.byIcon(ZSymbols.upload));
       await _flush(tester);
@@ -782,7 +862,6 @@ void main() {
 
     testWidgets('identityMissing blocks commit and shows the copy',
         (tester) async {
-      _tallView(tester);
       Future<dynamic> noIdentity(String method, List<Object?> args) async {
         if (method == 'getIdentity') {
           return {'userName': null, 'userEmail': null};
@@ -791,8 +870,7 @@ void main() {
       }
 
       final fake = _FakeGit(noIdentity);
-      await tester.pumpWidget(_wrap(GitStatusGroup(controller: _controller(fake))));
-      await _flush(tester);
+      await openSheet(tester, fake);
 
       await tester.tap(find.byIcon(ZSymbols.upload));
       await _flush(tester);
@@ -809,7 +887,6 @@ void main() {
 
     testWidgets('AI generate failure hides the button permanently',
         (tester) async {
-      _tallView(tester);
       Future<dynamic> noAi(String method, List<Object?> args) async {
         if (method == 'generateCommitMessage') {
           throw ChannelRpcError(
@@ -819,8 +896,7 @@ void main() {
       }
 
       final fake = _FakeGit(noAi);
-      await tester.pumpWidget(_wrap(GitStatusGroup(controller: _controller(fake))));
-      await _flush(tester);
+      await openSheet(tester, fake);
 
       await tester.tap(find.byIcon(ZSymbols.upload));
       await _flush(tester);

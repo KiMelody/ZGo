@@ -6,17 +6,17 @@ import '../../protocol/channel_client.dart';
 import '../../protocol/git_service.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
+import '../widgets/sheet_scaffold.dart';
 import 'chat_preview.dart';
 import 'copy_mappings.dart';
 import 'diff_view.dart';
 
-/// Workspace Git UI for the chat page: the status-panel 「Git 工具」 group
-/// (design D2), the message-level change capsule (D3), the review panel
-/// (D4) and the branch/commit/push write flows with their confirmation
-/// dialogs (D5).
+/// Workspace Git UI for the chat page: the status-strip change pill, the
+/// message-level change capsule, the review panel and the branch/commit/push
+/// write flows with their confirmation dialogs.
 ///
 /// One [GitWorkspaceController] is owned by the chat page and shared by all
-/// four surfaces, so a workspace read happens once and a successful write
+/// of these surfaces, so a workspace read happens once and a successful write
 /// refreshes every surface through a single notify. The controller is a thin
 /// facade over the widget-free [GitPort]; every confirmation gate lives in
 /// the UI layer (the write methods never render and are only reached after
@@ -198,433 +198,223 @@ GitChangeStats? statsFromFileChanges(Object? changes) {
 }
 
 // ---------------------------------------------------------------------------
-// D2 — status panel Git group
+// D2 — status panel Git pill data + sheet
 // ---------------------------------------------------------------------------
 
-/// The status-strip 「Git 工具」group. Hidden until the workspace verdict is
-/// in; hidden entirely on a non-repository workspace (graceful degradation,
-/// design D2). Rows: 更改 (+N -M → review panel), 分支 (switcher),
-/// 提交或推送 (menu → commit / push).
-class GitStatusGroup extends StatefulWidget {
-  final GitWorkspaceController controller;
-
-  /// Host's workspace-file dispatch plumbing (S7/R8b), forwarded to the
-  /// review panel it opens; null keeps the pre-S7 panel shape.
-  final ChatPreview? preview;
-
-  const GitStatusGroup({super.key, required this.controller, this.preview});
-
-  @override
-  State<GitStatusGroup> createState() => _GitStatusGroupState();
+/// The colored `+N -M` run shared by the Git pill and the status rows: the
+/// success / danger tones on the counts only, ASCII minus (design §9).
+InlineSpan _changeStatsSpan(BuildContext context, GitChangeStats stats) {
+  return TextSpan(
+    children: [
+      if (stats.added > 0)
+        TextSpan(
+          text: '+${stats.added}',
+          style: TextStyle(color: ZInk.successTone(context)),
+        ),
+      if (stats.added > 0 && stats.removed > 0) const TextSpan(text: ' '),
+      if (stats.removed > 0)
+        TextSpan(
+          text: '-${stats.removed}',
+          style: TextStyle(color: ZInk.dangerTone(context)),
+        ),
+    ],
+  );
 }
 
-class _GitStatusGroupState extends State<GitStatusGroup> {
-  /// The settings object discovered through the provider, listened to so a
-  /// switch flip re-renders this mid-tree group live (pushed routes are not
-  /// rebuilt by the app root, unlike the home subtree).
-  UiSettings? _settings;
-
-  /// Guards the one-shot `ensureLoaded` (build runs it on first visible
-  /// frame; the panel must not issue git reads while the switch is off).
-  bool _loadRequested = false;
-
-  /// Short-viewport manual expand: landscape starts the group collapsed
-  /// (~176dp of rows would eat half the message area) regardless of the
-  /// persisted portrait preference; one tap opts back in — re-armed on
-  /// every portrait → landscape edge, so re-entering landscape always
-  /// starts collapsed. Portrait always follows the persisted setting.
-  bool _landscapeExpanded = false;
-
-  /// Previous frame's short-viewport verdict (edge detection).
-  bool _wasShortViewport = false;
-
-  /// Same density threshold the chat page uses for its landscape
-  /// adaptations (compact header, collapsed tool row).
-  static bool _isShortViewport(BuildContext context) =>
-      MediaQuery.heightOf(context) < 480;
-
-  bool get _collapsed {
-    final ui = _settings;
-    if (ui == null) return false;
-    if (ui.gitToolsCollapsed) return true;
-    return _isShortViewport(context) ? !_landscapeExpanded : false;
+/// The changes row's trailing copy: 「干净」 when the workspace has no
+/// changes at all, the colored counts otherwise.
+Widget _changeStatsText(BuildContext context, GitChangeStats stats) {
+  if (stats.fileCount == 0 && stats.added == 0 && stats.removed == 0) {
+    return Text(
+      tr(context, 'chat.statusPanel.clean'),
+      style: ZType.caption.copyWith(color: ZInk.muted(context)),
+    );
   }
+  return _StatsText(
+    stats: stats,
+    style: ZType.caption.copyWith(color: ZInk.soft(context)),
+  );
+}
 
-  void _toggleCollapsed() {
-    final ui = _settings;
-    if (ui == null) return;
-    if (_isShortViewport(context)) {
-      setState(() => _landscapeExpanded = !_landscapeExpanded);
-    } else {
-      ui.setGitToolsCollapsed(!ui.gitToolsCollapsed);
-    }
-  }
+/// What the Git status pill shows, derived from the controller in a fixed
+/// order: a read error wins, then a missing Git install, then the
+/// non-repository verdict (which the pill treats as "nothing to show"), then
+/// the workspace stats.
+class GitPillState {
+  /// `error` / `unavailable` / `changes` / `clean`.
+  final String kind;
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final ui = UiSettingsProvider.of(context);
-    if (!identical(ui, _settings)) {
-      _settings?.removeListener(_onSettingsChanged);
-      _settings = ui;
-      _settings?.addListener(_onSettingsChanged);
-    }
-  }
+  /// Changed-file count for the pill's 「N 个文件已更改」 label (0 otherwise).
+  final int fileCount;
 
-  void _onSettingsChanged() {
-    if (mounted) setState(() {});
-  }
+  /// Colored `+N -M` span when the change rows carry counts.
+  final InlineSpan? stats;
 
-  @override
-  void dispose() {
-    _settings?.removeListener(_onSettingsChanged);
-    super.dispose();
+  const GitPillState({required this.kind, this.fileCount = 0, this.stats});
+}
+
+/// Resolves the pill's content for [controller]; null means the workspace is
+/// not a repository (the pill hides there).
+/// [context] supplies the success / danger tones for the stats span.
+GitPillState? gitPillState(
+  BuildContext context,
+  GitWorkspaceController controller,
+) {
+  if (controller.error != null) return const GitPillState(kind: 'error');
+  if (!controller.isGitAvailable) {
+    return const GitPillState(kind: 'unavailable');
   }
+  if (!controller.isRepository) return null;
+  final stats = controller.workspaceStats;
+  if (stats.fileCount == 0 && stats.added == 0 && stats.removed == 0) {
+    return const GitPillState(kind: 'clean');
+  }
+  return GitPillState(
+    kind: 'changes',
+    fileCount: stats.fileCount,
+    stats: _changeStatsSpan(context, stats),
+  );
+}
+
+/// The change pill's tap target: a bottom sheet carrying the status rows
+/// (更改 → review panel, 分支 → switcher, 提交或推送 → menu) plus a refresh
+/// button in its header. Failure states show their row with a retry tap. The
+/// sheet follows the controller while open.
+Future<void> showGitStatusSheet(
+  BuildContext context, {
+  required GitWorkspaceController controller,
+  ChatPreview? preview,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    useRootNavigator: false,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (sheetCtx) => zSheetScaffold(
+      sheetCtx,
+      child: _GitStatusSheet(controller: controller, preview: preview),
+    ),
+  );
+}
+
+class _GitStatusSheet extends StatelessWidget {
+  final GitWorkspaceController controller;
+  final ChatPreview? preview;
+
+  const _GitStatusSheet({required this.controller, this.preview});
 
   @override
   Widget build(BuildContext context) {
-    final ui = _settings;
-    if (!(ui?.gitToolsPanelEnabled ?? true)) {
-      _wasShortViewport = false;
-      return const SizedBox.shrink();
-    }
-    if (!_loadRequested) {
-      _loadRequested = true;
-      unawaited(widget.controller.ensureLoaded());
-    }
-    // Portrait → landscape edge re-arms the collapse (landscape's default);
-    // the reverse edge needs no work — portrait reads the persisted
-    // setting directly.
-    final short = _isShortViewport(context);
-    if (short && !_wasShortViewport) _landscapeExpanded = false;
-    _wasShortViewport = short;
     return AnimatedBuilder(
-      animation: widget.controller,
+      animation: controller,
       builder: (context, _) {
-        final c = widget.controller;
-        if (c.error != null) {
-          final copy = commandErrorCopy('${c.error}', _loc(context)) ??
-              '${c.error}';
-          return _groupFrame(
-            context,
-            children: [
-              _groupHeader(context, c),
-              _GitStatusRow(
-                icon: ZSymbols.error,
-                label: tr(context, 'git.error.title'),
-                trailing: Text(
-                  copy,
-                  style: ZType.caption.copyWith(color: ZInk.dangerTone(context)),
-                ),
-                onTap: c.loading ? null : () => c.reload(),
-              ),
-            ],
-          );
-        }
-        if (!c.isGitAvailable) {
-          return _groupFrame(
-            context,
-            children: [
-              _groupHeader(context, c),
-              _GitStatusRow(
-                icon: ZSymbols.info,
-                label: tr(context, 'git.empty.gitUnavailableTitle'),
-                trailing: Text(
-                  tr(context, 'git.empty.gitUnavailableDescription'),
-                  style: ZType.caption.copyWith(color: ZInk.muted(context)),
-                ),
-                onTap: c.loading ? null : () => c.reload(),
-              ),
-            ],
-          );
-        }
-        if (!c.isRepository) return const SizedBox.shrink();
-        // Short viewport: an inline expanded card (~176dp) cannot fit —
-        // and the keyboard-clamped floating strip makes it look broken —
-        // so landscape gets a bare conversation row instead (tool-call row
-        // token, no card chrome): one line collapsed, two lines expanded
-        // (quick links), full detail always in the review sheet.
-        if (_isShortViewport(context)) {
-          return _landscapeRow(context, c);
-        }
-        final stats = c.workspaceStats;
+        final c = controller;
         final branch = c.repo?.branchName ?? c.branches.currentBranchName;
-        final collapsed = _collapsed;
-        return _groupFrame(
-          context,
-          children: [
-            _groupHeader(
-              context,
-              c,
-              collapsed: collapsed,
-              trailing: collapsed && stats.fileCount > 0
-                  ? _statsSpan(context, stats)
-                  : null,
-              onToggle: _toggleCollapsed,
-            ),
-            if (!collapsed) ...[
-              _GitStatusRow(
-                icon: ZSymbols.edit_note,
-                label: tr(context, 'git.changes.label'),
-                trailing: _statsSpan(context, stats),
-                onTap: () =>
-                    showGitReviewPanel(context, c, preview: widget.preview),
-              ),
-              _GitStatusRow(
-                icon: ZSymbols.alt_route,
-                label: branch == null || branch.isEmpty
-                    ? tr(context, 'git.status.noBranch')
-                    : branch,
-                trailing: c.dirtyFileCount > 0
-                    ? Text(
-                        trP(context, 'git.branchSwitcher.currentDirty',
-                            ['${c.dirtyFileCount}']),
-                        style: ZType.caption
-                            .copyWith(color: ZInk.muted(context)),
-                      )
-                    : (stats.fileCount == 0
-                        ? Text(
-                            tr(context, 'chat.statusPanel.clean'),
-                            style: ZType.caption
-                                .copyWith(color: ZInk.muted(context)),
-                          )
-                        : null),
-                onTap: () => showGitBranchSwitcher(context, c),
-              ),
-              _GitStatusRow(
-                icon: ZSymbols.upload,
-                label: tr(context, 'git.actionMenu.trigger'),
-                trailing: Icon(ZSymbols.keyboard_arrow_right,
-                    size: 16, color: ZInk.ghost(context)),
-                onTap: () => _showCommitPushMenu(context, c),
-              ),
-            ],
-          ],
-        );
-      },
-    );
-  }
-
-  /// Landscape (short viewport) form: a bare conversation row carrying the
-  /// tool-call row token (compact grid, caption icon, no card chrome) so
-  /// it reads as message content, not a panel.
-  /// Collapsed is one line (title + stats + chevron); expanded adds a second
-  /// line of quick links (changes review, branch switcher, commit/push) —
-  /// each opening its full-height sheet, immune to the keyboard-clamped
-  /// floating strip.
-  Widget _landscapeRow(BuildContext context, GitWorkspaceController c) {
-    final stats = c.workspaceStats;
-    final branch = c.repo?.branchName ?? c.branches.currentBranchName;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          InkWell(
-            onTap: _isShortViewport(context)
-                ? () => setState(() => _landscapeExpanded = !_landscapeExpanded)
-                : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(
-                children: [
-                  Icon(ZSymbols.account_tree,
-                      size: 13, color: ZInk.faint(context)),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      tr(context, 'chat.statusPanel.environment'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: ZType.sub.copyWith(color: ZInk.muted(context)),
+        final stats = c.workspaceStats;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(ZSpacing.screen, 0,
+              ZSpacing.screen, ZSpacing.screen),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // ── header: title + refresh (kept 44×48).
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: zTouchHeight),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        tr(context, 'chat.statusPanel.environment'),
+                        style:
+                            ZType.heading.copyWith(color: ZInk.solid(context)),
+                      ),
                     ),
-                  ),
-                  if (stats.fileCount > 0) ...[
-                    const SizedBox(width: 8),
-                    _StatsText(
-                      stats: stats,
-                      style:
-                          ZType.caption.copyWith(color: ZInk.muted(context)),
+                    SizedBox(
+                      width: zTouchWidth,
+                      height: zTouchHeight,
+                      child: IconButton(
+                        padding: EdgeInsets.zero,
+                        iconSize: 16,
+                        tooltip: tr(context, 'git.action.refresh'),
+                        icon: c.loading
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 1.5),
+                              )
+                            : Icon(ZSymbols.refresh,
+                                color: ZInk.muted(context)),
+                        onPressed: c.loading ? null : () => c.reload(),
+                      ),
                     ),
                   ],
-                  const SizedBox(width: 4),
-                  Icon(
-                    _landscapeExpanded
-                        ? ZSymbols.expand_less
-                        : ZSymbols.expand_more,
-                    size: 16,
-                    color: ZInk.faint(context),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (_landscapeExpanded)
-            Padding(
-              padding: const EdgeInsets.only(left: 19, bottom: 4),
-              child: Row(
-                children: [
-                  _capsuleLink(context, ZSymbols.edit_note,
-                      tr(context, 'git.changes.label'),
-                      () => showGitReviewPanel(context, c,
-                          preview: widget.preview)),
-                  _capsuleDivider(context),
-                  _capsuleLink(
-                      context,
-                      ZSymbols.alt_route,
-                      branch == null || branch.isEmpty
-                          ? tr(context, 'git.status.noBranch')
-                          : branch,
-                      () => showGitBranchSwitcher(context, c)),
-                  _capsuleDivider(context),
-                  _capsuleLink(context, ZSymbols.upload,
-                      tr(context, 'git.actionMenu.trigger'),
-                      () => _showCommitPushMenu(context, c)),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _capsuleLink(
-    BuildContext context,
-    IconData icon,
-    String label,
-    VoidCallback onTap,
-  ) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(ZRadius.mini),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 13, color: ZInk.muted(context)),
-            const SizedBox(width: 6),
-            Text(label,
-                style: ZType.sub.copyWith(color: ZInk.muted(context))),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _capsuleDivider(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 3),
-        child: Text('·',
-            style: ZType.caption.copyWith(color: ZInk.ghost(context))),
-      );
-
-  /// The rounded group frame shared by the normal and failure states.
-  /// Mirrors the status strip's other cards (goal banner, queue bar): same
-  /// outer margin and corner radius so the strip's edges line up.
-  Widget _groupFrame(BuildContext context, {required List<Widget> children}) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(14, 4, 14, 0),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: ZInk.tile(context),
-        borderRadius: BorderRadius.circular(ZRadius.tile),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: children,
-      ),
-    );
-  }
-
-  /// Header row of the group. With [onToggle] set (repository state only)
-  /// the title area collapses/expands the rows; the refresh button stays a
-  /// separate tap target either way. [trailing] carries the compact stats
-  /// summary shown while collapsed.
-  Widget _groupHeader(
-    BuildContext context,
-    GitWorkspaceController c, {
-    bool collapsed = false,
-    Widget? trailing,
-    VoidCallback? onToggle,
-  }) {
-    final title = Row(
-      children: [
-        Icon(ZSymbols.account_tree, size: 14, color: ZInk.muted(context)),
-        const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            tr(context, 'chat.statusPanel.environment'),
-            style: ZType.caption.copyWith(color: ZInk.muted(context)),
-          ),
-        ),
-        if (trailing != null) ...[trailing, const SizedBox(width: 6)],
-        if (onToggle != null)
-          // Arrow points where the content goes on tap (goal-panel
-          // convention): expanded → collapses down (⌄), collapsed →
-          // expands up (⌃).
-          Icon(
-            collapsed ? ZSymbols.expand_less : ZSymbols.expand_more,
-            size: 16,
-            color: ZInk.muted(context),
-          ),
-      ],
-    );
-    return Row(
-      children: [
-        if (onToggle != null)
-          Expanded(
-            child: Tooltip(
-              message: tr(
-                context,
-                collapsed
-                    ? 'chat.statusPanel.expand'
-                    : 'chat.statusPanel.collapse',
-              ),
-              child: InkWell(
-                onTap: onToggle,
-                borderRadius: BorderRadius.circular(ZRadius.field),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: title,
                 ),
               ),
-            ),
-          )
-        else
-          Expanded(child: title),
-        SizedBox(
-          width: zTouchWidth,
-          height: zTouchHeight,
-          child: IconButton(
-            padding: EdgeInsets.zero,
-            iconSize: 16,
-            tooltip: tr(context, 'git.action.refresh'),
-            icon: c.loading
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 1.5),
-                  )
-                : Icon(ZSymbols.refresh, color: ZInk.muted(context)),
-            onPressed: c.loading ? null : () => c.reload(),
+              // ── state rows
+              if (c.error != null)
+                _GitStatusRow(
+                  icon: ZSymbols.error,
+                  label: tr(context, 'git.error.title'),
+                  trailing: Text(
+                    commandErrorCopy('${c.error}', _loc(context)) ??
+                        '${c.error}',
+                    style:
+                        ZType.caption.copyWith(color: ZInk.dangerTone(context)),
+                  ),
+                  onTap: c.loading ? null : () => c.reload(),
+                )
+              else if (!c.isGitAvailable)
+                _GitStatusRow(
+                  icon: ZSymbols.info,
+                  label: tr(context, 'git.empty.gitUnavailableTitle'),
+                  trailing: Text(
+                    tr(context, 'git.empty.gitUnavailableDescription'),
+                    style: ZType.caption.copyWith(color: ZInk.muted(context)),
+                  ),
+                  onTap: c.loading ? null : () => c.reload(),
+                )
+              else ...[
+                _GitStatusRow(
+                  icon: ZSymbols.edit_note,
+                  label: tr(context, 'git.changes.label'),
+                  trailing: _changeStatsText(context, stats),
+                  onTap: () => showGitReviewPanel(context, c, preview: preview),
+                ),
+                _GitStatusRow(
+                  icon: ZSymbols.alt_route,
+                  label: branch == null || branch.isEmpty
+                      ? tr(context, 'git.status.noBranch')
+                      : branch,
+                  trailing: c.dirtyFileCount > 0
+                      ? Text(
+                          trP(context, 'git.branchSwitcher.currentDirty',
+                              ['${c.dirtyFileCount}']),
+                          style: ZType.caption
+                              .copyWith(color: ZInk.muted(context)),
+                        )
+                      : (stats.fileCount == 0
+                          ? Text(
+                              tr(context, 'chat.statusPanel.clean'),
+                              style: ZType.caption
+                                  .copyWith(color: ZInk.muted(context)),
+                            )
+                          : null),
+                  onTap: () => showGitBranchSwitcher(context, c),
+                ),
+                _GitStatusRow(
+                  icon: ZSymbols.upload,
+                  label: tr(context, 'git.actionMenu.trigger'),
+                  trailing: Icon(ZSymbols.keyboard_arrow_right,
+                      size: 16, color: ZInk.ghost(context)),
+                  onTap: () => _showCommitPushMenu(context, c),
+                ),
+              ],
+            ],
           ),
-        ),
-      ],
-    );
-  }
-
-  Widget _statsSpan(BuildContext context, GitChangeStats stats) {
-    if (stats.fileCount == 0 && stats.added == 0 && stats.removed == 0) {
-      return Text(
-        tr(context, 'chat.statusPanel.clean'),
-        style: ZType.caption.copyWith(color: ZInk.muted(context)),
-      );
-    }
-    return _StatsText(
-      stats: stats,
-      style: ZType.caption.copyWith(color: ZInk.soft(context)),
+        );
+      },
     );
   }
 }
@@ -681,19 +471,7 @@ class _StatsText extends StatelessWidget {
     return Text.rich(
       TextSpan(
         style: style,
-        children: [
-          if (stats.added > 0)
-            TextSpan(
-              text: '+${stats.added}',
-              style: TextStyle(color: ZInk.successTone(context)),
-            ),
-          if (stats.added > 0 && stats.removed > 0) const TextSpan(text: ' '),
-          if (stats.removed > 0)
-            TextSpan(
-              text: '-${stats.removed}',
-              style: TextStyle(color: ZInk.dangerTone(context)),
-            ),
-        ],
+        children: [_changeStatsSpan(context, stats)],
       ),
     );
   }

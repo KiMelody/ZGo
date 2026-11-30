@@ -88,14 +88,16 @@ void main() {
     gateway.feedSnapshot([
       {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
     ]);
-    // Finite pumps: the pill's breathing dot animates forever, so
-    // pumpAndSettle would time out on the pill cells.
+    // Finite pumps: these cells only need the first laid-out frames, so the
+    // helper pumps a fixed frame count instead of waiting for animations to
+    // settle.
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pump(const Duration(milliseconds: 100));
   }
 
-  /// Raises the IME (finite pumps — the pill's breathing dot never settles).
+  /// Raises the IME (finite pumps — same first-frame policy as
+  /// [pumpComposer]).
   Future<void> raiseKeyboard(WidgetTester tester) async {
     tester.view.viewInsets = const FakeViewPadding(bottom: keyboardInset);
     await tester.pump();
@@ -116,7 +118,7 @@ void main() {
       for (final pill in [false, true]) {
         for (final ring in [false, true]) {
           testWidgets(
-            'composer tool row fits $width dp '
+            'status strip and composer fits $width dp '
             '(running=$running pill=$pill ring=$ring)',
             (tester) async {
               await pumpComposer(
