@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.17.2] - 2026-11-30
+
+### Added
+
+- Home unread view aggregating unread conversations by workspace
+- Status pill row above the composer showing goal, todo and diff state; narrow screens drop the pill labels but keep the full accessibility text
+- Background activity entry moved into the status pill row with a running count
+
+### Fixed
+
+- Connectivity banner removed from the home page when the link is healthy
+- Section headers no longer wrap or truncate on narrow screens
+- Account and device loading failures can be retried and refresh with pull-to-refresh
+
 ## [1.17.1] - 2026-11-27
 
 ### Added
