@@ -6,8 +6,10 @@ import '../../protocol/extension_catalog.dart';
 import '../../state/device_session.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
+import '../widgets/search_field.dart';
 import '../widgets/sheet_scaffold.dart';
 import 'extension_page_shell.dart';
+import 'extension_search.dart';
 
 /// Project-scope Hooks page. The only writes are the full-snapshot
 /// `saveHooks` toggle and the per-declaration trust grant; blocked states and
@@ -42,6 +44,8 @@ class _ExtensionHooksPageState extends State<ExtensionHooksPage> {
   HooksSnapshot _snapshot = const HooksSnapshot();
   final Set<String> _pending = {};
   final Set<String> _trustPending = {};
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _query = '';
 
   Map<String, dynamic>? get _scope => extensionProjectScope(widget.project);
 
@@ -63,6 +67,7 @@ class _ExtensionHooksPageState extends State<ExtensionHooksPage> {
     if (host is Listenable) {
       (host as Listenable).removeListener(_onHostChanged);
     }
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -336,12 +341,19 @@ class _ExtensionHooksPageState extends State<ExtensionHooksPage> {
     }
     final loaded = !_loading && !_failed && !_unsupported;
     final hasData = loaded && _snapshot.hooks.isNotEmpty;
+    final query = _query.trim();
+    final filtered = query.isEmpty
+        ? _snapshot.hooks
+        : _snapshot.hooks
+            .where((hook) => hookMatchesQuery(hook, query))
+            .toList();
+    final noMatches = hasData && query.isNotEmpty && filtered.isEmpty;
     final enabled = _snapshot.hooks.where((hook) => hook.enabled).length;
     final pendingTrust =
         _snapshot.hooks.where((hook) => hook.needsTrust).length;
     final projectHooks =
-        _snapshot.hooks.where((hook) => hook.isProject).toList();
-    final userHooks = _snapshot.hooks.where((hook) => !hook.isProject).toList();
+        filtered.where((hook) => hook.isProject).toList();
+    final userHooks = filtered.where((hook) => !hook.isProject).toList();
     final description = [
       tr(context, 'extensions.hooksPageNote'),
       if (loaded && _snapshot.hooksEnabled != null && !_readFailed)
@@ -367,6 +379,16 @@ class _ExtensionHooksPageState extends State<ExtensionHooksPage> {
               : null,
           description: description,
         ),
+        if (hasData) ...[
+          const SizedBox(height: ZSpacing.cardGap),
+          SearchField(
+            controller: _searchCtrl,
+            hintText: tr(context, 'extensions.hooks.searchHint'),
+            clearLabel: tr(context, 'extensions.search.clear'),
+            onChanged: (value) => setState(() => _query = value),
+            onClear: () => setState(() => _query = ''),
+          ),
+        ],
         if (loaded && (!_snapshot.complete || _readFailed)) ...[
           const SizedBox(height: ZSpacing.cardGap),
           Card(
@@ -391,6 +413,10 @@ class _ExtensionHooksPageState extends State<ExtensionHooksPage> {
                 onRetry: _retry,
               ),
             ],
+          )
+        else if (noMatches)
+          ExtensionSearchEmpty(
+            label: tr(context, 'extensions.hooks.searchEmpty'),
           )
         else ...[
           if (projectHooks.isNotEmpty) ...[

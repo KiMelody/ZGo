@@ -26,6 +26,10 @@ Map<String, dynamic> _hook({
   String? bundleDigest = 'bundle',
   String? declarationDigest = 'decl',
   String? identity = '/repo/app',
+  String? type,
+  String? matcher,
+  List<String>? args,
+  String? directoryPath,
 }) {
   final hook = <String, dynamic>{
     'id': id,
@@ -33,7 +37,14 @@ Map<String, dynamic> _hook({
     'command': command,
     'enabled': enabled,
     'editable': editable,
-    'location': {'source': source, 'scope': scope},
+    if (type != null) 'type': type,
+    if (matcher != null) 'matcher': matcher,
+    if (args != null) 'args': args,
+    'location': {
+      'source': source,
+      'scope': scope,
+      if (directoryPath != null) 'directoryPath': directoryPath,
+    },
   };
   if (trustState != null) {
     hook['workspaceHook'] = {
@@ -650,5 +661,163 @@ void main() {
 
     await tester.tap(find.widgetWithText(OutlinedButton, 'Cancel'));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('matches every searchable hook field', (tester) async {
+    useTall(tester);
+    final desktop = FakeDesktop();
+    _install(
+        desktop,
+        () => [
+              _hook(
+                id: 'h1',
+                event: 'PreToolUse',
+                command: 'python guard.py',
+                type: 'command',
+                matcher: '*.dart',
+                args: const ['--strict', '--verbose'],
+                directoryPath: '/repo/app/hooks',
+              ),
+            ]);
+    final host = FakeHost(desktop: desktop);
+    addTearDown(host.dispose);
+
+    await tester.pumpWidget(
+      wrap(ExtensionHooksPage(host: host, project: _project)),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> search(String query) async {
+      await tester.enterText(find.byType(TextField), query);
+      await tester.pumpAndSettle();
+    }
+
+    await search('pretooluse');
+    expect(find.text('PreToolUse'), findsOneWidget);
+    await search('COMMAND');
+    expect(find.text('PreToolUse'), findsOneWidget);
+    await search('.dart');
+    expect(find.text('PreToolUse'), findsOneWidget);
+    await search('guard');
+    expect(find.text('PreToolUse'), findsOneWidget);
+    await search('verbose');
+    expect(find.text('PreToolUse'), findsOneWidget);
+    await search('/repo/app/hooks');
+    expect(find.text('PreToolUse'), findsOneWidget);
+
+    await search('missing');
+    expect(find.text('PreToolUse'), findsNothing);
+    expect(find.text('没有匹配的钩子。'), findsOneWidget);
+  });
+
+  testWidgets('filters groups and counts while the summary stays full',
+      (tester) async {
+    useTall(tester);
+    final desktop = FakeDesktop();
+    _install(
+        desktop,
+        () => [
+              _hook(id: 'h1', event: 'PreToolUse', command: 'python guard.py'),
+              _hook(
+                id: 'h2',
+                event: 'Stop',
+                command: 'bash notify.sh',
+                trustState: 'pending_trust',
+              ),
+              _hook(
+                id: 'h3',
+                event: 'UserPromptSubmit',
+                command: 'bash context.sh',
+                scope: 'user',
+                trustState: null,
+                enabled: false,
+              ),
+            ]);
+    final host = FakeHost(desktop: desktop);
+    addTearDown(host.dispose);
+
+    await tester.pumpWidget(
+      wrap(ExtensionHooksPage(host: host, project: _project)),
+    );
+    await tester.pumpAndSettle();
+
+    const summary = '3 个 · 2 已启用 · 1 待信任';
+    expect(find.text(summary), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'pre');
+    await tester.pumpAndSettle();
+
+    expect(find.text('PreToolUse'), findsOneWidget);
+    expect(find.text('Stop'), findsNothing);
+    expect(find.text('项目 Hooks'), findsOneWidget);
+    expect(find.text('用户 Hooks'), findsNothing);
+    expect(find.text('1 个'), findsOneWidget);
+    expect(find.text(summary), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'zzz');
+    await tester.pumpAndSettle();
+
+    expect(find.text('没有匹配的钩子。'), findsOneWidget);
+    expect(find.text('项目 Hooks'), findsNothing);
+    expect(find.text('用户 Hooks'), findsNothing);
+    expect(find.text(summary), findsOneWidget);
+
+    await tester.tap(find.byTooltip('清空搜索'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('没有匹配的钩子。'), findsNothing);
+    expect(find.text('搜索钩子...'), findsOneWidget);
+    expect(find.text('项目 Hooks'), findsOneWidget);
+    expect(find.text('用户 Hooks'), findsOneWidget);
+    expect(find.text('2 个'), findsOneWidget);
+    expect(find.text('1 个'), findsOneWidget);
+    expect(find.text(summary), findsOneWidget);
+  });
+
+  testWidgets('row actions keep working under a search query',
+      (tester) async {
+    useTall(tester);
+    final desktop = FakeDesktop();
+    _install(
+        desktop,
+        () => [
+              _hook(id: 'h1', event: 'Stop', command: 'bash notify.sh'),
+              _hook(
+                id: 'h2',
+                event: 'PreToolUse',
+                command: 'python guard.py',
+                trustState: 'pending_trust',
+              ),
+            ]);
+    final host = FakeHost(desktop: desktop);
+    addTearDown(host.dispose);
+
+    await tester.pumpWidget(
+      wrap(ExtensionHooksPage(host: host, project: _project)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'PreToolUse');
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(TextButton, '信任'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, '信任'));
+    await tester.pumpAndSettle();
+    expect(find.text('信任 Hook'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, '取消'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'Stop');
+    await tester.pumpAndSettle();
+
+    expect(find.byType(Switch), findsOneWidget);
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+
+    final writes = desktop
+        .callsOf(Channels.hooks)
+        .where((call) => call.$2 == 'saveHooks')
+        .toList();
+    expect(writes, hasLength(1));
   });
 }

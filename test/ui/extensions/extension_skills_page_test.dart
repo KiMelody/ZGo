@@ -429,4 +429,135 @@ void main() {
     expect(find.text('Follows plugin'), findsNWidgets(2));
     expect(find.text('No description'), findsNWidgets(2));
   });
+
+  testWidgets('filters by name and keeps the summary card unchanged',
+      (tester) async {
+    useTall(tester);
+    final desktop = FakeDesktop();
+    _install(desktop, _fixture);
+    final host = FakeHost(desktop: desktop);
+    addTearDown(host.dispose);
+
+    await tester.pumpWidget(
+      wrap(ExtensionSkillsPage(host: host, project: _project)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'code');
+    await tester.pumpAndSettle();
+
+    expect(find.text('code-review'), findsOneWidget);
+    expect(find.text('release-notes'), findsNothing);
+    expect(find.text('项目技能'), findsOneWidget);
+    expect(find.text('用户技能'), findsNothing);
+    expect(find.text('插件技能'), findsNothing);
+    expect(find.text('1 个'), findsOneWidget);
+    expect(find.text('6 个 · 3 已启用 · 用户 2'), findsOneWidget);
+  });
+
+  testWidgets('filters by description', (tester) async {
+    useTall(tester);
+    final desktop = FakeDesktop();
+    _install(desktop, _fixture);
+    final host = FakeHost(desktop: desktop);
+    addTearDown(host.dispose);
+
+    await tester.pumpWidget(
+      wrap(ExtensionSkillsPage(host: host, project: _project)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '写作');
+    await tester.pumpAndSettle();
+
+    expect(find.text('writing-style'), findsOneWidget);
+    expect(find.text('code-review'), findsNothing);
+    expect(find.text('项目技能'), findsNothing);
+    expect(find.text('用户技能'), findsOneWidget);
+    expect(find.text('1 个'), findsOneWidget);
+  });
+
+  testWidgets('filters by the owning plugin name', (tester) async {
+    useTall(tester);
+    final desktop = FakeDesktop();
+    _install(
+      desktop,
+      () => [
+        _skill(
+          id: 'pl1',
+          name: 'alpha',
+          scope: 'plugin',
+          pluginName: 'superplugin',
+        ),
+        _skill(id: 'p1', name: 'beta'),
+      ],
+    );
+    final host = FakeHost(desktop: desktop);
+    addTearDown(host.dispose);
+
+    await tester.pumpWidget(
+      wrap(ExtensionSkillsPage(host: host, project: _project)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'superplugin');
+    await tester.pumpAndSettle();
+
+    expect(find.text('alpha'), findsOneWidget);
+    expect(find.text('beta'), findsNothing);
+    expect(find.text('插件技能'), findsOneWidget);
+    expect(find.text('项目技能'), findsNothing);
+  });
+
+  testWidgets('shows the search empty state and clears back to the full list',
+      (tester) async {
+    useTall(tester);
+    final desktop = FakeDesktop();
+    _install(desktop, _fixture);
+    final host = FakeHost(desktop: desktop);
+    addTearDown(host.dispose);
+
+    await tester.pumpWidget(
+      wrap(ExtensionSkillsPage(host: host, project: _project)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), 'no-such-skill');
+    await tester.pumpAndSettle();
+
+    expect(find.text('没有匹配的技能'), findsOneWidget);
+    expect(find.text('项目技能'), findsNothing);
+    expect(find.text('用户技能'), findsNothing);
+    expect(find.text('插件技能'), findsNothing);
+    expect(find.text('6 个 · 3 已启用 · 用户 2'), findsOneWidget);
+    expect(find.byType(Switch), findsNothing);
+
+    await tester.tap(find.byTooltip('清空搜索'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('没有匹配的技能'), findsNothing);
+    expect(find.text('搜索技能...'), findsOneWidget);
+    expect(find.text('项目技能'), findsOneWidget);
+    expect(find.text('用户技能'), findsOneWidget);
+    expect(find.text('插件技能'), findsOneWidget);
+    expect(find.byType(Switch), findsNWidgets(4));
+  });
+
+  testWidgets('keeps the original empty state without a search box',
+      (tester) async {
+    useTall(tester);
+    final desktop = FakeDesktop();
+    _install(desktop, () => const []);
+    final host = FakeHost(desktop: desktop);
+    addTearDown(host.dispose);
+
+    await tester.pumpWidget(
+      wrap(ExtensionSkillsPage(host: host, project: _project)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('暂无数据'), findsOneWidget);
+    expect(find.text('没有匹配的技能'), findsNothing);
+    expect(find.byType(TextField), findsNothing);
+  });
 }

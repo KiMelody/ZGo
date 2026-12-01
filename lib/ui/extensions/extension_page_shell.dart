@@ -309,6 +309,32 @@ class ExtensionEmptyState extends StatelessWidget {
   }
 }
 
+/// Centered one-line state for a search query with no matches. The copy is
+/// passed in by each list; the padding matches the full-page empty state so
+/// the line does not hug the surrounding cards.
+class ExtensionSearchEmpty extends StatelessWidget {
+  final String label;
+
+  const ExtensionSearchEmpty({super.key, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: ZSpacing.card,
+        vertical: ZSpacing.emptyState,
+      ),
+      child: Center(
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+          style: ZType.sub.copyWith(color: ZInk.soft(context)),
+        ),
+      ),
+    );
+  }
+}
+
 /// Shared async body for the subpages: loading, failed + retry, empty,
 /// unsupported (no retry) and data.
 class ExtensionAsyncBody extends StatelessWidget {

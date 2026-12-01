@@ -7,7 +7,9 @@ import '../../protocol/extension_catalog.dart';
 import '../../state/device_session.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
+import '../widgets/search_field.dart';
 import 'extension_page_shell.dart';
+import 'extension_search.dart';
 
 /// Project-scope skill page. Project and user skills are toggleable; plugin
 /// skills follow their plugin and are read-only.
@@ -34,6 +36,8 @@ class _ExtensionSkillsPageState extends State<ExtensionSkillsPage> {
   bool _unsupported = false;
   List<SkillEntry> _skills = const [];
   final Set<String> _pending = {};
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _query = '';
 
   Map<String, dynamic>? get _scope => extensionProjectScope(widget.project);
 
@@ -53,6 +57,7 @@ class _ExtensionSkillsPageState extends State<ExtensionSkillsPage> {
     if (host is Listenable) {
       (host as Listenable).removeListener(_onHostChanged);
     }
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -221,13 +226,18 @@ class _ExtensionSkillsPageState extends State<ExtensionSkillsPage> {
     }
     final loaded = !_loading && !_failed && !_unsupported;
     final hasData = loaded && _skills.isNotEmpty;
+    final query = _query.trim();
+    final filtered = query.isEmpty
+        ? _skills
+        : _skills.where((skill) => skillMatchesQuery(skill, query)).toList();
+    final noMatches = hasData && query.isNotEmpty && filtered.isEmpty;
     final enabled = _skills.where((skill) => skill.enabled).length;
     final userCount = _skills.where((skill) => skill.scope == 'user').length;
     final projectSkills =
-        _skills.where((skill) => skill.scope == 'workspace').toList();
+        filtered.where((skill) => skill.scope == 'workspace').toList();
     final pluginSkills =
-        _skills.where((skill) => skill.scope == 'plugin').toList();
-    final userSkills = _skills
+        filtered.where((skill) => skill.scope == 'plugin').toList();
+    final userSkills = filtered
         .where((skill) => skill.scope != 'workspace' && skill.scope != 'plugin')
         .toList();
     return ListView(
@@ -245,6 +255,16 @@ class _ExtensionSkillsPageState extends State<ExtensionSkillsPage> {
               : null,
           description: tr(context, 'extensions.skillsPageNote'),
         ),
+        if (hasData) ...[
+          const SizedBox(height: ZSpacing.cardGap),
+          SearchField(
+            controller: _searchCtrl,
+            hintText: tr(context, 'extensions.skills.searchHint'),
+            clearLabel: tr(context, 'extensions.search.clear'),
+            onChanged: (value) => setState(() => _query = value),
+            onClear: () => setState(() => _query = ''),
+          ),
+        ],
         const SizedBox(height: ZSpacing.cardGap),
         if (!hasData)
           ExtensionSection(
@@ -258,6 +278,10 @@ class _ExtensionSkillsPageState extends State<ExtensionSkillsPage> {
                 onRetry: _retry,
               ),
             ],
+          )
+        else if (noMatches)
+          ExtensionSearchEmpty(
+            label: tr(context, 'extensions.skills.searchEmpty'),
           )
         else ...[
           if (projectSkills.isNotEmpty) ...[
