@@ -69,11 +69,11 @@ class GitWorkspaceController extends ChangeNotifier {
   /// A missing field from an older build is treated as available.
   bool get isGitAvailable => repo?.isGitAvailable != false;
 
-  /// Client-side `+N -M` over every changed row (the official UI sums the
-  /// rows too, @315028049).
-  GitChangeStats get workspaceStats => GitChangeStats.of(changes.entries);
+  /// Client-side `+N -M` over every changed row, with the file count deduped
+  /// by display path (the official UI sums the rows too, @315028049).
+  GitChangeStats get workspaceStats => changes.workspaceStats;
 
-  int get dirtyFileCount => changes.entries.length;
+  int get dirtyFileCount => changes.workspaceStats.fileCount;
 
   /// Loads once; later calls are no-ops until [reload].
   Future<void> ensureLoaded() async {
@@ -767,7 +767,10 @@ class _GitReviewPanelState extends State<GitReviewPanel> {
       );
     }
     final sections = _sections(c);
-    if (sections.every((s) => s.entries.isEmpty)) {
+    // A workspace with only staged rows has an empty unstaged page; the
+    // source switch must stay reachable there, so judge emptiness on the
+    // whole change set, not on the selected page's sections (A-1).
+    if (c.changes.entries.isEmpty) {
       return _message(
         context,
         icon: ZSymbols.check_circle,

@@ -1197,6 +1197,16 @@ class FakeSource implements QuotaWatchSource, QuotaResetGateway {
   }
 
   @override
+  Future<Object?> requestResetOpportunity(
+    String idempotencyKey, {
+    String? preferredProviderId,
+  }) async {
+    // This fake never injects a plan pair, so the controller never probes;
+    // answer the plain non-grant shape if something starts one.
+    return const {'granted': false};
+  }
+
+  @override
   Future<void> useQuotaReset(
     String resetType,
     String idempotencyKey, {

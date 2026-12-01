@@ -84,6 +84,10 @@ class _FakeGit {
   int countOf(String method) => methods.where((x) => x == method).length;
 }
 
+/// The `sourceId` a `getChanges` / `getStatus` call carries, if any.
+String? _sourceOf(List<Object?> args) =>
+    ((args.single as Map)['sourceId']) as String?;
+
 /// A repository with one unstaged modified file (+5/-2) on branch `main`.
 Future<dynamic> _repoHandler(String method, List<Object?> args) async {
   switch (method) {
@@ -97,6 +101,9 @@ Future<dynamic> _repoHandler(String method, List<Object?> args) async {
     case 'refresh':
       return {'summary': <String, Object?>{}};
     case 'getChanges':
+      // The desktop filters by source: without `sourceId` it answers the
+      // unstaged / untracked / conflicted rows only.
+      if (_sourceOf(args) == 'staged') return <Object?>[];
       return <Object?>[
         {
           'path': '/repo/a.dart',

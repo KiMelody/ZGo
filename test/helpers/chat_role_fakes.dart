@@ -777,7 +777,7 @@ class FakeGitAccess implements GitAccessPort {
 }
 
 /// [QuotaAccessPort] fake: the entitlement snapshot programming plus a real
-/// [QuotaResetController] over an internal 3-member [QuotaResetGateway]
+/// [QuotaResetController] over the internal [QuotaResetGateway] fake
 /// (same wiring as the historical recording gateway).
 class FakeQuotaAccess implements QuotaAccessPort, QuotaResetGateway {
   FakeQuotaAccess(this.recording);
@@ -821,6 +821,16 @@ class FakeQuotaAccess implements QuotaAccessPort, QuotaResetGateway {
       );
 
   @override
+  Future<Object?> requestResetOpportunity(
+    String idempotencyKey, {
+    String? preferredProviderId,
+  }) =>
+      _resetGateway.requestResetOpportunity(
+        idempotencyKey,
+        preferredProviderId: preferredProviderId,
+      );
+
+  @override
   Future<EntitlementView> entitlementSnapshot({bool force = false}) async {
     entitlementCalls++;
     // Like the real session's entitlementSnapshot: the reset scope rides
@@ -856,6 +866,16 @@ class _FakeQuotaResetGateway implements QuotaResetGateway {
     owner.useQuotaCalls.add((resetType, preferredProviderId, idempotencyKey));
     final err = owner.useQuotaError;
     if (err != null) throw err;
+  }
+
+  @override
+  Future<Object?> requestResetOpportunity(
+    String idempotencyKey, {
+    String? preferredProviderId,
+  }) async {
+    // The chat fakes never inject a plan pair, so the controller never
+    // probes; answer the plain non-grant shape if something starts one.
+    return const {'granted': false};
   }
 }
 
@@ -1247,6 +1267,16 @@ class ChatGatewayBundle extends ChangeNotifier
   }) =>
       quota.useQuotaReset(
         resetType,
+        idempotencyKey,
+        preferredProviderId: preferredProviderId,
+      );
+
+  @override
+  Future<Object?> requestResetOpportunity(
+    String idempotencyKey, {
+    String? preferredProviderId,
+  }) =>
+      quota.requestResetOpportunity(
         idempotencyKey,
         preferredProviderId: preferredProviderId,
       );

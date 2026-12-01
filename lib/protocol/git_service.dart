@@ -126,6 +126,24 @@ class GitChanges {
 
   static const empty = GitChanges();
 
+  /// Workspace-level aggregate: the file count deduplicates by [displayPath]
+  /// (one file with both a staged and an unstaged row counts once), while the
+  /// line counts sum over every row of both sections.
+  GitChangeStats get workspaceStats {
+    final paths = <String>{};
+    var added = 0, removed = 0;
+    for (final e in entries) {
+      paths.add(e.displayPath);
+      added += e.added;
+      removed += e.removed;
+    }
+    return GitChangeStats(
+      fileCount: paths.length,
+      added: added,
+      removed: removed,
+    );
+  }
+
   Iterable<GitChangeEntry> get staged =>
       entries.where((e) => e.section == 'staged' || e.isStaged);
   Iterable<GitChangeEntry> get unstaged => entries.where(
@@ -386,23 +404,37 @@ class GitPort {
     }
   }
 
-  /// Changed-file rows plus staged/unstaged aggregates. [sourceId] (staged /
-  /// unstaged) filters server-side when given; omitted, the desktop returns
-  /// every section and the caller groups locally.
+  /// Changed-file rows plus staged/unstaged aggregates. With [sourceId]
+  /// (staged / unstaged) the desktop filters server-side, so one read is
+  /// enough. Without it the desktop answers only unstaged, untracked and
+  /// conflicted rows — a file that is staged and untouched in the working
+  /// tree is dropped — so this reads twice, the second time with
+  /// `sourceId: 'staged'`, and merges both answers ([mergeGitChanges]).
+  ///
+  /// The two reads are not one snapshot: if the repository changes in
+  /// between, the same file can come back as one unstaged and one staged row;
+  /// the row count is the sum of both until the next reload.
   Future<GitChanges> getChanges(
     String workspacePath, {
     String? sourceId,
   }) async {
-    final res = await _probe.run(
-      'getChanges',
-      _changesCandidates,
-      argsOf: (_) => <Object?>[
-        _scope(workspacePath, {
-          if (sourceId != null) 'sourceId': sourceId,
-        }),
-      ],
-    );
-    return parseGitChanges(res);
+    Future<GitChanges> read(String? source) async {
+      final res = await _probe.run(
+        'getChanges',
+        _changesCandidates,
+        argsOf: (_) => <Object?>[
+          _scope(workspacePath, {
+            if (source != null) 'sourceId': source,
+          }),
+        ],
+      );
+      return parseGitChanges(res);
+    }
+
+    if (sourceId != null) return read(sourceId);
+    final unstaged = await read(null);
+    final staged = await read('staged');
+    return mergeGitChanges(unstaged, staged);
   }
 
   Future<GitBranchList> getLocalBranches(String workspacePath) async {
@@ -638,6 +670,32 @@ GitChanges parseGitChanges(dynamic res) {
     unstagedStats: unstagedStats ??
         GitChangeStats.of(entries.where(
             (e) => e.section == 'unstaged' || (!e.isStaged && !e.isUntracked))),
+  );
+}
+
+/// Merges the two desktop reads behind [GitPort.getChanges] when no
+/// [sourceId] is given: the no-source answer (unstaged, untracked and
+/// conflicted rows) first, then the staged-marked rows of the `staged`
+/// answer. Rows in the second answer without the staged marker are dropped,
+/// and a staged row whose display path already arrived staged in the first
+/// answer is not repeated (key: display path plus staged flag), so a desktop
+/// that ignores `sourceId` and answers the same rows twice cannot duplicate
+/// the staged rows or double their line counts. The same file may still keep
+/// one unstaged and one staged row. The aggregates stay with their own
+/// answers.
+GitChanges mergeGitChanges(GitChanges unstaged, GitChanges staged) {
+  final firstStagedPaths = {
+    for (final e in unstaged.entries)
+      if (e.isStaged) e.displayPath,
+  };
+  return GitChanges(
+    entries: [
+      ...unstaged.entries,
+      ...staged.entries.where(
+          (e) => e.isStaged && !firstStagedPaths.contains(e.displayPath)),
+    ],
+    stagedStats: staged.stagedStats,
+    unstagedStats: unstaged.unstagedStats,
   );
 }
 

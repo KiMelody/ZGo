@@ -884,6 +884,10 @@ void main() {
             return snapshotFor(providerId);
           case 'getCodingPlanResetStatus':
             return null;
+          case 'requestCodingPlanResetOpportunity':
+            // The routed wire injects a plan pair, so the controller's
+            // auto-probe fires here; answer the plain non-grant shape.
+            return {'granted': false};
           case 'getAppUsageSnapshot':
             return {'dailyModelUsage': []};
           case 'getCodingPlanUsageSnapshot':

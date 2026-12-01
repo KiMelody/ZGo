@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:clock/clock.dart';
@@ -33,7 +34,7 @@ String quotaResetTypeOf(QuotaWindowKind kind) =>
         : quotaResetTypeWeek;
 
 /// Gateway surface the reset controller needs — implemented by
-/// [DeviceSession] (device_session.dart); fakes implement just these three.
+/// [DeviceSession] (device_session.dart); fakes implement just these four.
 abstract interface class QuotaResetGateway {
   /// Raw `getCodingPlanResetStatus` payload; caching lives in
   /// [QuotaResetController].
@@ -42,6 +43,16 @@ abstract interface class QuotaResetGateway {
   /// Consumes one reset opportunity (`useCodingPlanReset`).
   Future<void> useQuotaReset(
     String resetType,
+    String idempotencyKey, {
+    String? preferredProviderId,
+  });
+
+  /// Asks for a new reset opportunity (`requestCodingPlanResetOpportunity`,
+  /// hardcoded: same family/channel as [useQuotaReset], present since the
+  /// 3.12.1-era bundle, and the controller only calls it on the
+  /// `_scopePlan` wire). The raw `{granted, nextTryAt}` answer is
+  /// interpreted by [QuotaResetController] — the session never parses it.
+  Future<Object?> requestResetOpportunity(
     String idempotencyKey, {
     String? preferredProviderId,
   });
@@ -225,6 +236,12 @@ class QuotaResetController extends ChangeNotifier {
   static const defaultStaleness = Duration(seconds: 10);
   static const defaultTimeout = Duration(seconds: 10);
 
+  /// Official opportunity-probe cooldowns (bundle `ipn`/`apn`): a granted
+  /// or unclassifiable answer waits 10 minutes; retryable transport
+  /// failures wait 5 and reuse the idempotency key.
+  static const _opportunityCooldown = Duration(minutes: 10);
+  static const _opportunityRetryCooldown = Duration(minutes: 5);
+
   QuotaResetPools? _pools;
   DateTime? _fetchedAt;
   String? _scopeProviderId;
@@ -233,11 +250,37 @@ class QuotaResetController extends ChangeNotifier {
   String? _error;
   Future<void>? _inFlight;
 
+  /// Opportunity probe state (all in memory, official parity): the next
+  /// try deadline, the key a retryable transport failure keeps for reuse,
+  /// the single in-flight request, and the provider id it was sent under
+  /// (a scope switch discards its result).
+  DateTime? _opportunityNextTryAt;
+  String? _opportunityKey;
+  Future<void>? _opportunityInFlight;
+  String? _opportunityScopeId;
+
+  /// Completed-edge baseline: the previous successful snapshot's usedAt
+  /// values, and whether this fetch discovered a completion. [updateScope]
+  /// clears the baselines so another provider's history cannot leak in.
+  int? _lastFiveUsedAt;
+  int? _lastWeekUsedAt;
+  bool _resetJustCompleted = false;
+
+  /// Dispose guard: status/probe awaits can outlive the controller; every
+  /// post-await branch re-checks before touching state or notifying.
+  bool _disposed = false;
+
   QuotaResetController({
     required this.gateway,
     this.staleness = defaultStaleness,
     this.timeout = defaultTimeout,
   });
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
 
   /// Latest pools with the optimistic processing flags merged in; null
   /// until a snapshot landed or while the scope is unavailable.
@@ -258,6 +301,12 @@ class QuotaResetController extends ChangeNotifier {
   /// reset RPCs from this pair so `preferredProviderId` and
   /// `accountAccess` can never disagree (design 10-25).
   Map<String, dynamic>? get scopePlan => _scopePlan;
+
+  /// Test-only view of the single in-flight opportunity probe, including
+  /// the forced status re-fetch a grant triggers. Tests await this instead
+  /// of guessing pump timing (design §2.1); production callers never do.
+  @visibleForTesting
+  Future<void>? get opportunityInFlight => _opportunityInFlight;
 
   bool get _cacheFresh {
     final at = _fetchedAt;
@@ -282,25 +331,66 @@ class QuotaResetController extends ChangeNotifier {
     _pools = null;
     _fetchedAt = null;
     _error = null;
+    // The probe's memory belongs to the old scope: its cooldown, reusable
+    // key and completed-edge baselines must not leak into the new one
+    // (design §2.3). An in-flight probe is discarded by the scope-id check
+    // in [_sendOpportunity].
+    _opportunityNextTryAt = null;
+    _opportunityKey = null;
+    _lastFiveUsedAt = null;
+    _lastWeekUsedAt = null;
+    _resetJustCompleted = false;
     notifyListeners();
   }
 
   /// Status fetch with a staleness cache; [force] bypasses it. Skipped
   /// entirely when the scope is unavailable. Concurrent callers share one
   /// in-flight fetch.
-  Future<void> refresh({bool force = false}) async {
-    if (_scopeProviderId == null) return;
+  ///
+  /// [requestOpportunity] gates the official auto-probe that starts after
+  /// a successful fetch (design §2.1). It stays outside [_fetchNow] so the
+  /// granted confirmation refresh cannot await itself; `use` passes false
+  /// on its confirmation refresh.
+  Future<void> refresh({
+    bool force = false,
+    bool requestOpportunity = true,
+  }) async {
+    if (_scopeProviderId == null || _disposed) return;
     if (!force && _cacheFresh) return;
-    return _inFlight ??= _fetchNow();
+    await (_inFlight ??= _fetchNow());
+    if (_disposed || !requestOpportunity) return;
+    if (_fetchedAt == null) return; // this fetch failed
+    if (_opportunityInFlight != null) return; // share one probe
+    if (_resetJustCompleted) return; // just used / external completion
+    if (_scopePlan == null || _processing.isNotEmpty) return;
+    final nextTryAt = _opportunityNextTryAt;
+    if (nextTryAt != null && clock.now().isBefore(nextTryAt)) return;
+    _requestOpportunity();
   }
 
   Future<void> _fetchNow() async {
     try {
+      if (_disposed) return;
       final res = await gateway.quotaResetStatus().timeout(timeout);
-      _pools = parseQuotaResetPools(res is Map ? res : null);
+      if (_disposed) return;
+      final firstFetch = _pools == null;
+      final pools = parseQuotaResetPools(res is Map ? res : null);
+      final fiveUsedAt = pools.fiveHour.lastUsedAt;
+      final weekUsedAt = pools.week.lastUsedAt;
+      // Completed edge (design §2.1): a non-null usedAt that differs from
+      // the previous baseline means a reset just went through — usually an
+      // external desktop use, so this refresh must not probe. The first
+      // fetch of a scope only establishes the baseline.
+      _resetJustCompleted = !firstFetch &&
+          ((fiveUsedAt != null && fiveUsedAt != _lastFiveUsedAt) ||
+              (weekUsedAt != null && weekUsedAt != _lastWeekUsedAt));
+      _lastFiveUsedAt = fiveUsedAt;
+      _lastWeekUsedAt = weekUsedAt;
+      _pools = pools;
       _fetchedAt = clock.now();
       _error = null;
     } catch (e) {
+      if (_disposed) return;
       // Keep the previous pools visible, but never cache the failure:
       // the next plain refresh re-fetches.
       _fetchedAt = null;
@@ -308,6 +398,7 @@ class QuotaResetController extends ChangeNotifier {
     } finally {
       _inFlight = null;
     }
+    if (_disposed) return;
     notifyListeners();
   }
 
@@ -346,7 +437,9 @@ class QuotaResetController extends ChangeNotifier {
       return false;
     }
     _processing.remove(resetType);
-    await refresh(force: true);
+    // Official parity: a use never probes for another opportunity; the
+    // completed-edge check would skip it too, this is the explicit guard.
+    await refresh(force: true, requestOpportunity: false);
     // The poller itself never throws; a hiccup there must not report the
     // (already successful) reset as failed.
     try {
@@ -354,5 +447,82 @@ class QuotaResetController extends ChangeNotifier {
     } catch (_) {}
     notifyListeners();
     return true;
+  }
+
+  /// Starts one opportunity probe unless one is already in flight. The
+  /// future is assigned synchronously before the first await, so
+  /// concurrent refreshes share a single probe and
+  /// [opportunityInFlight] is observable right after `await refresh()`.
+  /// Callers never await it.
+  void _requestOpportunity() {
+    if (_disposed || _opportunityInFlight != null) return;
+    final scopeId = _scopeProviderId;
+    _opportunityScopeId = scopeId;
+    _opportunityInFlight = _sendOpportunity(scopeId).whenComplete(() {
+      _opportunityInFlight = null;
+    });
+  }
+
+  /// One `requestCodingPlanResetOpportunity` round. Never throws and never
+  /// writes [_error]: throttling and failures stay invisible (official
+  /// parity); only the in-memory cooldown and key reuse change.
+  Future<void> _sendOpportunity(String? scopeId) async {
+    final key = _opportunityKey ?? generateUuid();
+    // Only a retryable transport failure keeps the key for the next try.
+    _opportunityKey = null;
+    var granted = false;
+    DateTime? deadline;
+    var keepKey = false;
+    try {
+      final raw = await gateway
+          .requestResetOpportunity(key, preferredProviderId: scopeId)
+          .timeout(timeout);
+      if (_disposed) return;
+      final result = raw is Map ? raw : null;
+      granted = result?['granted'] == true;
+      if (!granted) {
+        final nextTryAt = result?['nextTryAt'];
+        if (nextTryAt is num && nextTryAt.isFinite && nextTryAt > 0) {
+          deadline = _nextTryAfter(nextTryAt.toInt());
+        }
+      }
+    } on TimeoutException {
+      // Official retryable bucket: 5 minutes, same key.
+      deadline = clock.now().add(_opportunityRetryCooldown);
+      keepKey = true;
+    } catch (e) {
+      final message = '$e';
+      if (message.contains('coding_plan_reset_opportunity_throttled') ||
+          message.contains('coding_plan_reset_api_error:429')) {
+        deadline = clock.now().add(_opportunityCooldown); // throttled
+      } else if (message.contains('coding_plan_reset_api_error:2007')) {
+        deadline = clock.now().add(_opportunityRetryCooldown);
+        keepKey = true;
+      } else {
+        // Shape mismatch and every other answer: 10 minutes, fresh key.
+        deadline = clock.now().add(_opportunityCooldown);
+      }
+    }
+    // A scope switch during the probe discards its outcome entirely: no
+    // cooldown, no key, no forced re-fetch (design §2.3).
+    if (_disposed || _opportunityScopeId != _scopeProviderId) return;
+    if (keepKey) _opportunityKey = key;
+    _opportunityNextTryAt =
+        deadline ?? clock.now().add(_opportunityCooldown);
+    if (granted) {
+      // No optimistic card update: the confirmation refresh re-reads the
+      // snapshot, which then carries the granted card. Never probes again.
+      await refresh(force: true, requestOpportunity: false);
+      if (_disposed) return;
+    }
+    notifyListeners();
+  }
+
+  /// `max(nextTryAt, now + 5min)` — the official `hpn` floor; [nextTryAt]
+  /// is a millisecond epoch.
+  DateTime _nextTryAfter(int nextTryAt) {
+    final floor = clock.now().add(_opportunityRetryCooldown);
+    final at = DateTime.fromMillisecondsSinceEpoch(nextTryAt);
+    return at.isAfter(floor) ? at : floor;
   }
 }

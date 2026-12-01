@@ -31,6 +31,10 @@ class _FakeGit {
   int countOf(String m) => methods.where((x) => x == m).length;
 }
 
+/// The `sourceId` a `getChanges` / `getStatus` call carries, if any.
+String? _sourceOf(List<Object?> args) =>
+    ((args.single as Map)['sourceId']) as String?;
+
 /// A repository with one unstaged file, one untracked file and two branches.
 Future<dynamic> _repoHandler(String method, List<Object?> args) async {
   switch (method) {
@@ -44,6 +48,9 @@ Future<dynamic> _repoHandler(String method, List<Object?> args) async {
     case 'refresh':
       return {'summary': <String, Object?>{}};
     case 'getChanges':
+      // The desktop filters by source: without `sourceId` it answers the
+      // unstaged / untracked / conflicted rows only.
+      if (_sourceOf(args) == 'staged') return <Object?>[];
       return <Object?>[
         {
           'path': '/repo/a.dart',
@@ -128,6 +135,58 @@ Future<dynamic> _cleanRepoHandler(String method, List<Object?> args) async {
         {'name': 'main', 'isCurrent': true},
       ],
     };
+  }
+  return _repoHandler(method, args);
+}
+
+/// A repository whose only change is staged: the plain read answers nothing
+/// (the desktop drops staged-only rows there), the `staged` read answers it.
+Future<dynamic> _stagedOnlyHandler(String method, List<Object?> args) async {
+  if (method == 'getChanges') {
+    if (_sourceOf(args) != 'staged') return <Object?>[];
+    return <Object?>[
+      {
+        'path': '/repo/lib/a.dart',
+        'workspaceRelativePath': 'lib/a.dart',
+        'kind': 'modified',
+        'section': 'staged',
+        'isStaged': true,
+        'added': 4,
+        'removed': 1,
+      },
+    ];
+  }
+  return _repoHandler(method, args);
+}
+
+/// One file with a staged row and a separate unstaged row, as the desktop
+/// reports when only part of the working-tree edit was staged.
+Future<dynamic> _stagedAndUnstagedHandler(
+    String method, List<Object?> args) async {
+  if (method == 'getChanges') {
+    if (_sourceOf(args) == 'staged') {
+      return <Object?>[
+        {
+          'path': '/repo/lib/a.dart',
+          'workspaceRelativePath': 'lib/a.dart',
+          'kind': 'modified',
+          'section': 'staged',
+          'isStaged': true,
+          'added': 3,
+          'removed': 1,
+        },
+      ];
+    }
+    return <Object?>[
+      {
+        'path': '/repo/lib/a.dart',
+        'workspaceRelativePath': 'lib/a.dart',
+        'kind': 'modified',
+        'section': 'unstaged',
+        'added': 2,
+        'removed': 4,
+      },
+    ];
   }
   return _repoHandler(method, args);
 }
@@ -508,6 +567,172 @@ void main() {
     });
   });
 
+  group('staged rows (A-1)', () {
+    testWidgets('a staged-only repository reports changes on the pill, the '
+        'sheet row and the staged review tab', (tester) async {
+      _tallView(tester);
+      final fake = _FakeGit(_stagedOnlyHandler);
+      final c = _controller(fake);
+      await c.reload();
+      await tester.pumpWidget(_wrap(const SizedBox.shrink()));
+
+      final pill = gitPillState(tester.element(find.byType(SizedBox)), c);
+      expect(pill, isNotNull);
+      expect(pill!.kind, 'changes');
+      expect(pill.fileCount, 1);
+      expect(pill.stats!.toPlainText(), '+4 -1');
+
+      await tester.pumpWidget(_wrap(GitReviewPanel(controller: c)));
+      await _flush(tester);
+      await tester.tap(find.text('已暂存'));
+      await _flush(tester);
+      expect(find.text('lib/a.dart'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '取消暂存'), findsOneWidget);
+
+      await tester.pumpWidget(_wrap(const SizedBox.shrink()));
+      unawaited(showGitStatusSheet(
+          tester.element(find.byType(SizedBox)),
+          controller: c));
+      await _flush(tester);
+      expect(find.text('干净'), findsNothing);
+      expect(find.textContaining('+4'), findsWidgets);
+      expect(find.text('未提交的更改：1 个文件'), findsOneWidget);
+    });
+
+    testWidgets('a file with staged and unstaged rows counts once and lists '
+        'on both tabs', (tester) async {
+      _tallView(tester);
+      final fake = _FakeGit(_stagedAndUnstagedHandler);
+      final c = _controller(fake);
+      await c.reload();
+      await tester.pumpWidget(_wrap(const SizedBox.shrink()));
+
+      final pill = gitPillState(tester.element(find.byType(SizedBox)), c);
+      expect(pill, isNotNull);
+      expect(pill!.kind, 'changes');
+      expect(pill.fileCount, 1);
+      expect(pill.stats!.toPlainText(), '+5 -5');
+      expect(c.dirtyFileCount, 1);
+
+      await tester.pumpWidget(_wrap(GitReviewPanel(controller: c)));
+      await _flush(tester);
+      expect(find.text('lib/a.dart'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '暂存'), findsOneWidget);
+
+      await tester.tap(find.text('已暂存'));
+      await _flush(tester);
+      expect(find.text('lib/a.dart'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '取消暂存'), findsOneWidget);
+    });
+
+    testWidgets('staging from the unstaged tab moves the row to the staged '
+        'tab and unstaging moves it back', (tester) async {
+      _tallView(tester);
+      var staged = false;
+      final fake = _FakeGit((method, args) async {
+        switch (method) {
+          case 'getChanges':
+            if (_sourceOf(args) == 'staged') {
+              return staged
+                  ? <Object?>[
+                      {
+                        'path': '/repo/lib/a.dart',
+                        'workspaceRelativePath': 'lib/a.dart',
+                        'kind': 'modified',
+                        'section': 'staged',
+                        'isStaged': true,
+                        'added': 2,
+                        'removed': 1,
+                      },
+                    ]
+                  : <Object?>[];
+            }
+            return staged
+                ? <Object?>[]
+                : <Object?>[
+                    {
+                      'path': '/repo/lib/a.dart',
+                      'workspaceRelativePath': 'lib/a.dart',
+                      'kind': 'modified',
+                      'section': 'unstaged',
+                      'added': 2,
+                      'removed': 1,
+                    },
+                  ];
+          case 'stagePaths':
+            staged = true;
+            return null;
+          case 'unstagePaths':
+            staged = false;
+            return null;
+          default:
+            return _repoHandler(method, args);
+        }
+      });
+      final c = _controller(fake);
+      await c.reload();
+      await tester.pumpWidget(_wrap(GitReviewPanel(controller: c)));
+      await _flush(tester);
+
+      expect(find.text('lib/a.dart'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, '暂存'));
+      await _flush(tester);
+      expect(find.text('lib/a.dart'), findsNothing,
+          reason: 'the unstaged page no longer lists the row');
+
+      await tester.tap(find.text('已暂存'));
+      await _flush(tester);
+      expect(find.text('lib/a.dart'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '取消暂存'), findsOneWidget);
+
+      await tester.tap(find.widgetWithText(TextButton, '取消暂存'));
+      await _flush(tester);
+      expect(find.text('lib/a.dart'), findsNothing,
+          reason: 'the staged page no longer lists the row');
+
+      await tester.tap(find.text('未暂存'));
+      await _flush(tester);
+      expect(find.text('lib/a.dart'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '暂存'), findsOneWidget);
+    });
+
+    testWidgets('a failed staged read leaves the controller in error and a '
+        'retry restores the staged rows', (tester) async {
+      _tallView(tester);
+      var failStaged = true;
+      final fake = _FakeGit((method, args) async {
+        if (method == 'getChanges' &&
+            _sourceOf(args) == 'staged' &&
+            failStaged) {
+          throw ChannelRpcError('not connected', null);
+        }
+        return _stagedOnlyHandler(method, args);
+      });
+      final c = _controller(fake);
+      await c.reload();
+      await tester.pumpWidget(_wrap(const SizedBox.shrink()));
+
+      expect(c.error, isNotNull);
+      expect(gitPillState(tester.element(find.byType(SizedBox)), c)!.kind,
+          'error');
+
+      failStaged = false;
+      await c.reload();
+      expect(c.error, isNull);
+      final pill = gitPillState(tester.element(find.byType(SizedBox)), c);
+      expect(pill, isNotNull);
+      expect(pill!.kind, 'changes');
+      expect(pill.fileCount, 1);
+
+      await tester.pumpWidget(_wrap(GitReviewPanel(controller: c)));
+      await _flush(tester);
+      await tester.tap(find.text('已暂存'));
+      await _flush(tester);
+      expect(find.text('lib/a.dart'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '取消暂存'), findsOneWidget);
+    });
+  });
+
   group('GitReviewPanel', () {
     testWidgets('first load in flight shows a spinner, not the '
         'not-repository empty state', (tester) async {
@@ -661,6 +886,7 @@ void main() {
     Future<dynamic> mixedChangesHandler(
         String method, List<Object?> args) async {
       if (method == 'getChanges') {
+        if (_sourceOf(args) == 'staged') return <Object?>[];
         return <Object?>[
           for (final rel in const [
             'lib/a.dart',

@@ -17,11 +17,14 @@ void main() {
     });
 
     await port.getChanges('/repo');
-    expect(calls, ['getChanges', 'getStatus']);
+    // No sourceId means two reads: the plain read probes the candidates, the
+    // staged read then goes straight to the remembered winner.
+    expect(calls, ['getChanges', 'getStatus', 'getStatus']);
 
     calls.clear();
     await port.getChanges('/repo');
-    expect(calls, ['getStatus'], reason: 'second call reuses the winner');
+    expect(calls, ['getStatus', 'getStatus'],
+        reason: 'both reads reuse the winner');
   });
 
   test('getLocalBranches probes getLocalBranches → listLocalBranches and '
@@ -101,25 +104,29 @@ void main() {
 
   test('getChanges: list answer sums client-side; map answer takes server stats',
       () async {
-    final port = GitPort((method, args) async => method == 'getChanges'
-        ? [
-            {
-              'path': '/repo/a.dart',
-              'workspaceRelativePath': 'lib/a.dart',
-              'kind': 'modified',
-              'section': 'unstaged',
-              'added': 5,
-              'removed': 2,
-            },
-            {
-              'path': '/repo/new.dart',
-              'kind': 'added',
-              'section': 'untracked',
-              'isUntracked': true,
-              'added': 3,
-            },
-          ]
-        : throw StateError('unexpected'));
+    String? sourceOf(List<Object?> args) =>
+        ((args.single as Map)['sourceId']) as String?;
+    final port = GitPort((method, args) async {
+      if (method != 'getChanges') throw StateError('unexpected');
+      if (sourceOf(args) == 'staged') return <Object?>[];
+      return [
+        {
+          'path': '/repo/a.dart',
+          'workspaceRelativePath': 'lib/a.dart',
+          'kind': 'modified',
+          'section': 'unstaged',
+          'added': 5,
+          'removed': 2,
+        },
+        {
+          'path': '/repo/new.dart',
+          'kind': 'added',
+          'section': 'untracked',
+          'isUntracked': true,
+          'added': 3,
+        },
+      ];
+    });
 
     final res = await port.getChanges('/repo');
     expect(res.entries, hasLength(2));
@@ -129,21 +136,245 @@ void main() {
     expect(res.unstagedStats.removed, 2);
     expect(res.untracked.map((e) => e.path), ['/repo/new.dart']);
 
-    final withStats = GitPort((method, args) async => {
-          'entries': [
-            {
-              'path': '/a',
-              'section': 'staged',
-              'isStaged': true,
-              'added': 1,
-            },
-          ],
-          'stagedStats': {'fileCount': 9, 'totalAdded': 90, 'totalRemoved': 7},
-        });
+    final withStats = GitPort((method, args) async {
+      if (method != 'getChanges') throw StateError('unexpected');
+      if (sourceOf(args) != 'staged') return <Object?>[];
+      return {
+        'entries': [
+          {
+            'path': '/a',
+            'section': 'staged',
+            'isStaged': true,
+            'added': 1,
+          },
+        ],
+        'stagedStats': {'fileCount': 9, 'totalAdded': 90, 'totalRemoved': 7},
+      };
+    });
     final res2 = await withStats.getChanges('/repo');
     expect(res2.stagedStats.fileCount, 9);
     expect(res2.stagedStats.added, 90);
     expect(res2.stagedStats.removed, 7);
+  });
+
+  test('getChanges without sourceId reads twice and merges both answers in '
+      'read order', () async {
+    final payloads = <Map<String, Object?>>[];
+    final port = GitPort((method, args) async {
+      if (method != 'getChanges') throw StateError('unexpected');
+      final payload = (args.single as Map).cast<String, Object?>();
+      payloads.add(payload);
+      if (payload['sourceId'] == 'staged') {
+        return {
+          'entries': [
+            {
+              'path': '/repo/b.dart',
+              'workspaceRelativePath': 'lib/b.dart',
+              'section': 'staged',
+              'isStaged': true,
+              'added': 7,
+              'removed': 1,
+            },
+          ],
+          'stagedStats': {'fileCount': 1, 'totalAdded': 7, 'totalRemoved': 1},
+        };
+      }
+      return {
+        'entries': [
+          {
+            'path': '/repo/a.dart',
+            'workspaceRelativePath': 'lib/a.dart',
+            'section': 'unstaged',
+            'added': 2,
+            'removed': 3,
+          },
+        ],
+        'unstagedStats': {'fileCount': 1, 'totalAdded': 2, 'totalRemoved': 3},
+      };
+    });
+
+    final res = await port.getChanges('/repo');
+
+    expect(payloads, [
+      {'workspacePath': '/repo'},
+      {'workspacePath': '/repo', 'sourceId': 'staged'},
+    ]);
+    expect(
+      res.entries.map((e) => e.displayPath).toList(),
+      ['lib/a.dart', 'lib/b.dart'],
+    );
+    expect(res.unstagedStats.fileCount, 1);
+    expect(res.unstagedStats.added, 2);
+    expect(res.unstagedStats.removed, 3);
+    expect(res.stagedStats.fileCount, 1);
+    expect(res.stagedStats.added, 7);
+    expect(res.stagedStats.removed, 1);
+  });
+
+  test('mergeGitChanges drops second-read rows without the staged marker',
+      () {
+    const unstaged = GitChanges(entries: [
+      GitChangeEntry(
+        path: '/repo/a.dart',
+        workspaceRelativePath: 'lib/a.dart',
+        section: 'unstaged',
+        added: 2,
+        removed: 1,
+      ),
+    ]);
+    const staged = GitChanges(entries: [
+      GitChangeEntry(
+        path: '/repo/a.dart',
+        workspaceRelativePath: 'lib/a.dart',
+        section: 'unstaged',
+        added: 2,
+        removed: 1,
+      ),
+      GitChangeEntry(
+        path: '/repo/b.dart',
+        workspaceRelativePath: 'lib/b.dart',
+        section: 'staged',
+        isStaged: true,
+        added: 4,
+      ),
+    ]);
+
+    final merged = mergeGitChanges(unstaged, staged);
+
+    expect(
+      merged.entries.map((e) => e.displayPath).toList(),
+      ['lib/a.dart', 'lib/b.dart'],
+      reason: 'the repeated unstaged row is not duplicated',
+    );
+  });
+
+  test('mergeGitChanges never repeats a staged row that the first read '
+      'already answered', () {
+    // A desktop that ignores `sourceId` answers the same mixed batch twice:
+    // the staged row must arrive once and its line counts must not double.
+    const first = GitChanges(entries: [
+      GitChangeEntry(
+        path: '/repo/lib/a.dart',
+        workspaceRelativePath: 'lib/a.dart',
+        section: 'unstaged',
+        added: 2,
+        removed: 3,
+      ),
+      GitChangeEntry(
+        path: '/repo/lib/b.dart',
+        workspaceRelativePath: 'lib/b.dart',
+        section: 'staged',
+        isStaged: true,
+        added: 4,
+        removed: 1,
+      ),
+    ]);
+    const second = GitChanges(entries: [
+      GitChangeEntry(
+        path: '/repo/lib/a.dart',
+        workspaceRelativePath: 'lib/a.dart',
+        section: 'unstaged',
+        added: 2,
+        removed: 3,
+      ),
+      GitChangeEntry(
+        path: '/repo/lib/b.dart',
+        workspaceRelativePath: 'lib/b.dart',
+        section: 'staged',
+        isStaged: true,
+        added: 4,
+        removed: 1,
+      ),
+    ]);
+
+    final merged = mergeGitChanges(first, second);
+    expect(
+      merged.entries.map((e) => e.displayPath).toList(),
+      ['lib/a.dart', 'lib/b.dart'],
+      reason: 'the staged row is not repeated',
+    );
+    final stats = merged.workspaceStats;
+    expect(stats.added, 6);
+    expect(stats.removed, 4, reason: 'line counts are not doubled');
+
+    // One unstaged and one staged row for the same file is legitimate: the
+    // path alone is not the dedupe key, the staged flag is part of it.
+    const mixedFirst = GitChanges(entries: [
+      GitChangeEntry(
+        path: '/repo/lib/a.dart',
+        workspaceRelativePath: 'lib/a.dart',
+        section: 'unstaged',
+        added: 2,
+        removed: 3,
+      ),
+    ]);
+    const mixedSecond = GitChanges(entries: [
+      GitChangeEntry(
+        path: '/repo/lib/a.dart',
+        workspaceRelativePath: 'lib/a.dart',
+        section: 'staged',
+        isStaged: true,
+        added: 4,
+        removed: 1,
+      ),
+    ]);
+    final both = mergeGitChanges(mixedFirst, mixedSecond);
+    expect(both.entries, hasLength(2));
+    expect(
+      both.entries.map((e) => e.displayPath).toList(),
+      ['lib/a.dart', 'lib/a.dart'],
+    );
+  });
+
+  test('getChanges fails as a whole when the staged read throws', () async {
+    final payloads = <Map<String, Object?>>[];
+    final port = GitPort((method, args) async {
+      if (method != 'getChanges') throw StateError('unexpected $method');
+      final payload = (args.single as Map).cast<String, Object?>();
+      payloads.add(payload);
+      if (payload['sourceId'] == 'staged') {
+        throw StateError('staged read failed');
+      }
+      return <Object?>[];
+    });
+
+    await expectLater(port.getChanges('/repo'), throwsStateError);
+    expect(payloads, [
+      {'workspacePath': '/repo'},
+      {'workspacePath': '/repo', 'sourceId': 'staged'},
+    ], reason: 'both reads were issued before the failure surfaced');
+  });
+
+  test('workspaceStats dedupes by display path and sums every row', () {
+    const changes = GitChanges(entries: [
+      GitChangeEntry(
+        path: '/repo/app/lib/a.dart',
+        workspaceRelativePath: 'lib/a.dart',
+        section: 'staged',
+        isStaged: true,
+        added: 3,
+        removed: 1,
+      ),
+      GitChangeEntry(
+        path: '/repo/app/lib/a.dart',
+        workspaceRelativePath: 'lib/a.dart',
+        section: 'unstaged',
+        added: 2,
+        removed: 4,
+      ),
+      GitChangeEntry(
+        path: '/repo/app/lib/b.dart',
+        workspaceRelativePath: 'lib/b.dart',
+        section: 'untracked',
+        isUntracked: true,
+        added: 5,
+      ),
+    ]);
+
+    final stats = changes.workspaceStats;
+    expect(stats.fileCount, 2);
+    expect(stats.added, 10);
+    expect(stats.removed, 5);
   });
 
   test('getChanges sourceId rides the payload only when given', () async {
@@ -154,8 +385,13 @@ void main() {
     });
     await port.getChanges('/repo');
     await port.getChanges('/repo', sourceId: 'staged');
-    expect(payloads[0], {'workspacePath': '/repo'});
-    expect(payloads[1], {'workspacePath': '/repo', 'sourceId': 'staged'});
+    // A no-source read issues two round trips now: the plain read, then the
+    // staged read; an explicit sourceId still sends exactly one.
+    expect(payloads, [
+      {'workspacePath': '/repo'},
+      {'workspacePath': '/repo', 'sourceId': 'staged'},
+      {'workspacePath': '/repo', 'sourceId': 'staged'},
+    ]);
   });
 
   test('switchBranch: structured ok:false with the full 8-code mapping',

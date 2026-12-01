@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:zgo/protocol/channel_client.dart';
 import 'package:zgo/protocol/connection_params.dart';
 import 'package:zgo/state/entitlement_poller.dart';
 import 'package:zgo/state/quota_reset.dart';
@@ -312,29 +313,48 @@ void main() {
 
   // ---------------------------------------------------------- controller
 
-  /// Session with programmable status / use answers routed through the
-  /// real QuotaResetGateway forwarding; every call is recorded in
-  /// [FakeDeviceSession.channelCalls].
+  /// Session with programmable status / use / opportunity answers routed
+  /// through the real QuotaResetGateway forwarding; every call is recorded
+  /// in [FakeDeviceSession.channelCalls]. [params] picks the wire version
+  /// (default: the legacy link, where `_scopePlan` alone gates the probe).
   ({
     FakeDeviceSession session,
     QuotaResetController controller,
     void Function(Object? answer) setStatusAnswer,
     void Function(Object? error) setUseError,
+    void Function(Object? answer) setOpportunityAnswer,
+    void Function(Completer<void>? gate) setOpportunityGate,
+    void Function(Completer<void>? gate) setUseGate,
     List<int> statusCalls,
-  }) build() {
+    List<Map<String, dynamic>> opportunityBodies,
+  }) build({RemoteConnectionParams? params}) {
     Object? statusAnswer;
     Object? useError;
+    Object? opportunityAnswer = const {'granted': false};
+    Completer<void>? useGate;
+    Completer<void>? opportunityGate;
     final statusCalls = <int>[];
+    final opportunityBodies = <Map<String, dynamic>>[];
     final session = FakeDeviceSession(
       deviceId: 'd1',
-      params: paramsOf(),
+      params: params ?? paramsOf(),
       channelHandler: (channel, method, args) async {
         switch (method) {
           case 'getCodingPlanResetStatus':
             statusCalls.add(statusCalls.length);
             if (statusAnswer is Exception) throw statusAnswer!;
             return statusAnswer;
+          case 'requestCodingPlanResetOpportunity':
+            opportunityBodies.add(
+              Map<String, dynamic>.from(args.single as Map),
+            );
+            final gate = opportunityGate;
+            if (gate != null) await gate.future;
+            if (opportunityAnswer is Exception) throw opportunityAnswer!;
+            return opportunityAnswer;
           case 'useCodingPlanReset':
+            final gate = useGate;
+            if (gate != null) await gate.future;
             if (useError != null) throw useError!;
             return {'ok': true};
           case 'getEntitlementSnapshot':
@@ -353,9 +373,46 @@ void main() {
       controller: controller,
       setStatusAnswer: (a) => statusAnswer = a,
       setUseError: (e) => useError = e,
+      setOpportunityAnswer: (a) => opportunityAnswer = a,
+      setOpportunityGate: (g) => opportunityGate = g,
+      setUseGate: (g) => useGate = g,
       statusCalls: statusCalls,
+      opportunityBodies: opportunityBodies,
     );
   }
+
+  /// 3.12.3+ routed wire (`quotaWire` true): the session forwards the plan
+  /// pair's `accountAccess` alongside the scope id.
+  RemoteConnectionParams versionedParams() => RemoteConnectionParams.parse(
+        'https://zcode.z.ai/remote/v4?sid=s&hash=h&t=123&mid=m&name=test'
+        '&app_version=3.16.2',
+      )!;
+
+  /// The scope pair [DeviceSession._resetScopePlan] forwards on the routed
+  /// wire (shape from `device_session.dart`'s 10-25 pairing).
+  Map<String, dynamic> planOf(String providerId) => {
+        'providerId': providerId,
+        'accountAccess': {
+          'type': 'zhipu-account',
+          'family': 'zai',
+          'planKind': 'individual-coding-plan',
+        },
+      };
+
+  /// Shared probe wait point: a finished probe is already applied, so
+  /// awaiting "whatever is running" is safe in both orderings.
+  Future<void> settleOpportunity(QuotaResetController controller) async {
+    final pending = controller.opportunityInFlight;
+    if (pending != null) await pending;
+  }
+
+  /// Status fixture anchored to [at] so mocked clocks keep it unexpired.
+  Map<String, dynamic> fixtureAt(DateTime at) => {
+        'availableFiveHourResets': [
+          {'expireAt': at.millisecondsSinceEpoch + 3600000},
+        ],
+        'availableWeekResets': <Object?>[],
+      };
 
   Map<String, dynamic> statusFixture() => {
         'availableFiveHourResets': [
@@ -571,6 +628,542 @@ void main() {
     // Empty week pool → refused.
     expect(await env.controller.use(quotaResetTypeWeek), isFalse);
   });
+
+  // ------------------------------------- automatic opportunity probe (12-01)
+
+  group('opportunity probe', () {
+    testWidgets('a successful refresh probes; legacy payload carries the '
+        'scope id and a non-empty idempotency key', (tester) async {
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(statusFixture());
+      // The legacy link has no plan pair of its own: only the injected
+      // `_scopePlan` enables the probe (and that is what the controller
+      // gates on). A bare provider id must NOT probe.
+      env.controller.updateScope('prov-1');
+      await tester.pumpAndSettle();
+      await env.controller.refresh();
+      expect(env.opportunityBodies, isEmpty);
+
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+      await env.controller.refresh(force: true);
+      await settleOpportunity(env.controller);
+
+      expect(env.opportunityBodies, hasLength(1));
+      final body = env.opportunityBodies.single;
+      expect(body['preferredProviderId'], 'prov-1');
+      expect(body['idempotencyKey'], isA<String>());
+      expect((body['idempotencyKey'] as String), isNotEmpty);
+      expect(body.containsKey('accountAccess'), isFalse);
+    });
+
+    testWidgets('the routed wire forwards the same-source accountAccess pair',
+        (tester) async {
+      final env = build(params: versionedParams());
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(statusFixture());
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+      await env.controller.refresh();
+      await settleOpportunity(env.controller);
+
+      final body = env.opportunityBodies.single;
+      expect(body['preferredProviderId'], 'prov-1');
+      expect(body['accountAccess'], planOf('prov-1')['accountAccess']);
+      expect(body['idempotencyKey'], isNotEmpty);
+    });
+
+    testWidgets('a granted probe forces a status re-fetch (no optimistic '
+        'card update)', (tester) async {
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(statusFixture());
+      env.setOpportunityAnswer(const {'granted': true});
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+      await env.controller.refresh();
+      expect(env.controller.pools?.fiveHour.count, 1);
+
+      env.setStatusAnswer({
+        'availableFiveHourResets': [
+          {'expireAt': clock.now().millisecondsSinceEpoch + 3600000},
+          {'expireAt': clock.now().millisecondsSinceEpoch + 7200000},
+        ],
+        'availableWeekResets': <Object?>[],
+      });
+      await settleOpportunity(env.controller);
+
+      expect(env.statusCalls.length, 2);
+      expect(env.controller.pools?.fiveHour.count, 2);
+      // The confirmation refresh never probes again.
+      expect(env.opportunityBodies, hasLength(1));
+    });
+
+    testWidgets('no probe after a successful use, nor while a use is in '
+        'flight', (tester) async {
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(statusFixture());
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+      await env.controller.refresh();
+      await settleOpportunity(env.controller);
+      expect(env.opportunityBodies, hasLength(1)); // first refresh probed
+
+      // A use in flight keeps the probe off even on a forced refresh.
+      final gate = Completer<void>();
+      env.setUseGate(gate);
+      final done = env.controller.use(quotaResetTypeFiveHour);
+      await env.controller.refresh(force: true);
+      expect(env.opportunityBodies, hasLength(1));
+      gate.complete();
+      expect(await done, isTrue);
+      env.setUseGate(null);
+      await settleOpportunity(env.controller);
+
+      // The use's own confirmation refresh never probes either.
+      expect(env.opportunityBodies, hasLength(1));
+      expect(env.controller.error, isNull);
+    });
+
+    testWidgets('a bare scope id (no plan pair) never probes', (tester) async {
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(statusFixture());
+      env.controller.updateScope('prov-1');
+      await tester.pumpAndSettle();
+      await env.controller.refresh();
+      await settleOpportunity(env.controller);
+      expect(env.opportunityBodies, isEmpty);
+    });
+
+    testWidgets('a failed status fetch never probes', (tester) async {
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(Exception('no_bigmodel_api_key'));
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+      await env.controller.refresh();
+      await settleOpportunity(env.controller);
+      expect(env.opportunityBodies, isEmpty);
+    });
+
+    testWidgets('concurrent refreshes share one probe', (tester) async {
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(statusFixture());
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+
+      await Future.wait([
+        env.controller.refresh(),
+        env.controller.refresh(),
+      ]);
+      await settleOpportunity(env.controller);
+      expect(env.opportunityBodies, hasLength(1));
+      expect(env.statusCalls.length, 1);
+    });
+
+    testWidgets('the cooldown blocks probes until it expires', (tester) async {
+      var now = DateTime(2026, 12, 1, 12);
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(fixtureAt(now));
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+
+      await withClock(Clock(() => now), () async {
+        await env.controller.refresh();
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(1));
+
+        now = now.add(const Duration(minutes: 9));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(1)); // still cooling down
+
+        now = now.add(const Duration(minutes: 2));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(2));
+      });
+    });
+
+    testWidgets('a completed edge in the snapshot skips that refresh; the '
+        'next unchanged fetch probes again', (tester) async {
+      var now = DateTime(2026, 12, 1, 12);
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+
+      Map<String, dynamic> fixture(int usedAt) => {
+            ...fixtureAt(now),
+            'latestFiveHourResetHistory': {'usedAt': usedAt},
+          };
+
+      await withClock(Clock(() => now), () async {
+        // Baseline only: this fetch must not probe, and neither may the
+        // next one (nothing changed yet — the probe is simply gated off
+        // here to isolate the baseline).
+        env.setStatusAnswer(fixture(1000));
+        await env.controller.refresh(requestOpportunity: false);
+        expect(env.opportunityBodies, isEmpty);
+
+        // An external use bumped usedAt: completed edge → no probe.
+        env.setStatusAnswer(fixture(2000));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, isEmpty);
+
+        // Unchanged snapshot clears the flag: the probe is allowed again.
+        now = now.add(const Duration(minutes: 11));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(1));
+      });
+    });
+
+    testWidgets('granted: 10 minutes, fresh key, forced re-fetch',
+        (tester) async {
+      var now = DateTime(2026, 12, 1, 12);
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(fixtureAt(now));
+      env.setOpportunityAnswer(const {'granted': true});
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+
+      await withClock(Clock(() => now), () async {
+        await env.controller.refresh();
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(1));
+        final firstKey = env.opportunityBodies[0]['idempotencyKey'];
+
+        now = now.add(const Duration(minutes: 9));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(1));
+
+        now = now.add(const Duration(minutes: 2));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(2));
+        expect(env.opportunityBodies[1]['idempotencyKey'], isNot(firstKey));
+      });
+    });
+
+    testWidgets('not granted with a server time: max(nextTryAt, now + 5m)',
+        (tester) async {
+      var now = DateTime(2026, 12, 1, 12);
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(fixtureAt(now));
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+
+      await withClock(Clock(() => now), () async {
+        // 3 minutes out is below the 5-minute floor.
+        env.setOpportunityAnswer({
+          'granted': false,
+          'nextTryAt': now.add(const Duration(minutes: 3)).millisecondsSinceEpoch,
+        });
+        await env.controller.refresh();
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(1));
+
+        now = now.add(const Duration(minutes: 4));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(1)); // floor still holding
+
+        now = now.add(const Duration(minutes: 2));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(2));
+      });
+    });
+
+    testWidgets('not granted with a far server time: that time wins',
+        (tester) async {
+      var now = DateTime(2026, 12, 1, 12);
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(fixtureAt(now));
+      env.setOpportunityAnswer({
+        'granted': false,
+        'nextTryAt': now.add(const Duration(minutes: 30)).millisecondsSinceEpoch,
+      });
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+
+      await withClock(Clock(() => now), () async {
+        await env.controller.refresh();
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(1));
+
+        now = now.add(const Duration(minutes: 11));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(1)); // 10m default would have fired
+
+        now = now.add(const Duration(minutes: 20));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(2));
+      });
+    });
+
+    testWidgets('not granted with no usable time: 10 minutes, fresh key',
+        (tester) async {
+      var now = DateTime(2026, 12, 1, 12);
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(fixtureAt(now));
+      env.setOpportunityAnswer(const {'granted': false});
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+
+      await withClock(Clock(() => now), () async {
+        await env.controller.refresh();
+        await settleOpportunity(env.controller);
+        final firstKey = env.opportunityBodies[0]['idempotencyKey'];
+
+        now = now.add(const Duration(minutes: 9));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(1));
+
+        now = now.add(const Duration(minutes: 2));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(2));
+        expect(env.opportunityBodies[1]['idempotencyKey'], isNot(firstKey));
+      });
+    });
+
+    testWidgets('throttled: 10 minutes, fresh key, silent', (tester) async {
+      var now = DateTime(2026, 12, 1, 12);
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(fixtureAt(now));
+      env.setOpportunityAnswer(
+        ChannelRpcError('coding_plan_reset_opportunity_throttled', null),
+      );
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+
+      await withClock(Clock(() => now), () async {
+        await env.controller.refresh();
+        await settleOpportunity(env.controller);
+        final firstKey = env.opportunityBodies[0]['idempotencyKey'];
+        expect(env.controller.error, isNull);
+
+        now = now.add(const Duration(minutes: 9));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(1));
+
+        now = now.add(const Duration(minutes: 2));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(2));
+        expect(env.opportunityBodies[1]['idempotencyKey'], isNot(firstKey));
+        expect(env.controller.error, isNull);
+      });
+    });
+
+    testWidgets('timeout: 5 minutes and the same idempotency key',
+        (tester) async {
+      var now = DateTime(2026, 12, 1, 12);
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(fixtureAt(now));
+      env.setOpportunityAnswer(TimeoutException('no answer'));
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+
+      await withClock(Clock(() => now), () async {
+        await env.controller.refresh();
+        await settleOpportunity(env.controller);
+        final firstKey = env.opportunityBodies[0]['idempotencyKey'];
+        expect(env.controller.error, isNull);
+
+        now = now.add(const Duration(minutes: 4));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(1));
+
+        now = now.add(const Duration(minutes: 2));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(2));
+        expect(env.opportunityBodies[1]['idempotencyKey'], firstKey);
+      });
+    });
+
+    testWidgets('business code 2007: 5 minutes and the same key',
+        (tester) async {
+      var now = DateTime(2026, 12, 1, 12);
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(fixtureAt(now));
+      env.setOpportunityAnswer(ChannelRpcError(
+        'coding_plan_reset_api_error:2007 (x-request-id: abc)',
+        null,
+      ));
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+
+      await withClock(Clock(() => now), () async {
+        await env.controller.refresh();
+        await settleOpportunity(env.controller);
+        final firstKey = env.opportunityBodies[0]['idempotencyKey'];
+        expect(env.controller.error, isNull);
+
+        now = now.add(const Duration(minutes: 4));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(1));
+
+        now = now.add(const Duration(minutes: 2));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(2));
+        expect(env.opportunityBodies[1]['idempotencyKey'], firstKey);
+      });
+    });
+
+    testWidgets('any other error or a malformed answer: 10 minutes, fresh '
+        'key, silent', (tester) async {
+      var now = DateTime(2026, 12, 1, 12);
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(fixtureAt(now));
+      env.setOpportunityAnswer(StateError('boom'));
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+
+      await withClock(Clock(() => now), () async {
+        await env.controller.refresh();
+        await settleOpportunity(env.controller);
+        final firstKey = env.opportunityBodies[0]['idempotencyKey'];
+        expect(env.controller.error, isNull);
+
+        now = now.add(const Duration(minutes: 9));
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(1));
+
+        now = now.add(const Duration(minutes: 2));
+        env.setOpportunityAnswer('not-a-map'); // shape mismatch
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(2));
+        expect(env.opportunityBodies[1]['idempotencyKey'], isNot(firstKey));
+        expect(env.controller.error, isNull);
+      });
+    });
+
+    testWidgets('a scope switch clears the cooldown and the reusable key',
+        (tester) async {
+      var now = DateTime(2026, 12, 1, 12);
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(fixtureAt(now));
+      env.setOpportunityAnswer(ChannelRpcError(
+        'coding_plan_reset_api_error:2007',
+        null,
+      ));
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+
+      await withClock(Clock(() => now), () async {
+        await env.controller.refresh();
+        await settleOpportunity(env.controller);
+        final firstKey = env.opportunityBodies[0]['idempotencyKey'];
+
+        env.controller.updateScope('prov-2', plan: planOf('prov-2'));
+        await tester.pumpAndSettle();
+        env.setOpportunityAnswer(const {'granted': false});
+        await env.controller.refresh();
+        await settleOpportunity(env.controller);
+
+        // No cooldown carried over (immediate probe) and a fresh key.
+        expect(env.opportunityBodies, hasLength(2));
+        expect(env.opportunityBodies[1]['preferredProviderId'], 'prov-2');
+        expect(env.opportunityBodies[1]['idempotencyKey'], isNot(firstKey));
+      });
+    });
+
+    testWidgets('a scope switch mid-probe discards the outcome', (tester) async {
+      var now = DateTime(2026, 12, 1, 12);
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(fixtureAt(now));
+      env.setOpportunityAnswer(const {'granted': true});
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+
+      await withClock(Clock(() => now), () async {
+        final gate = Completer<void>();
+        env.setOpportunityGate(gate);
+        await env.controller.refresh();
+        expect(env.opportunityBodies, hasLength(1));
+
+        // Switch scope while the probe is still awaiting its answer.
+        env.controller.updateScope('prov-2', plan: planOf('prov-2'));
+        await tester.pumpAndSettle();
+        gate.complete();
+        env.setOpportunityGate(null);
+        await settleOpportunity(env.controller);
+
+        // Granted but discarded: no forced re-fetch of the new scope.
+        expect(env.statusCalls.length, 1);
+
+        // And no cooldown/key leaked: an immediate refresh probes again.
+        env.setOpportunityAnswer(const {'granted': false});
+        await env.controller.refresh(force: true);
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(2));
+        expect(env.opportunityBodies[1]['preferredProviderId'], 'prov-2');
+      });
+    });
+
+    testWidgets('a scope switch mid-probe keeps no cooldown or key',
+        (tester) async {
+      var now = DateTime(2026, 12, 1, 12);
+      final env = build();
+      addTearDown(env.session.dispose);
+      env.setStatusAnswer(fixtureAt(now));
+      env.setOpportunityAnswer(ChannelRpcError(
+        'coding_plan_reset_api_error:2007',
+        null,
+      ));
+      env.controller.updateScope('prov-1', plan: planOf('prov-1'));
+      await tester.pumpAndSettle();
+
+      await withClock(Clock(() => now), () async {
+        final gate = Completer<void>();
+        env.setOpportunityGate(gate);
+        await env.controller.refresh();
+        final firstKey = env.opportunityBodies[0]['idempotencyKey'];
+
+        env.controller.updateScope('prov-2', plan: planOf('prov-2'));
+        await tester.pumpAndSettle();
+        gate.complete();
+        env.setOpportunityGate(null);
+        await settleOpportunity(env.controller);
+
+        env.setOpportunityAnswer(const {'granted': false});
+        await env.controller.refresh();
+        await settleOpportunity(env.controller);
+        expect(env.opportunityBodies, hasLength(2));
+        expect(env.opportunityBodies[1]['idempotencyKey'], isNot(firstKey));
+      });
+    });
+  });
 }
 
 /// Minimal gateway whose status call can be stalled forever — simulates a
@@ -593,6 +1186,13 @@ class _StallingGateway implements QuotaResetGateway {
     String idempotencyKey, {
     String? preferredProviderId,
   }) async {}
+
+  @override
+  Future<Object?> requestResetOpportunity(
+    String idempotencyKey, {
+    String? preferredProviderId,
+  }) async =>
+      const {'granted': false};
 
   @override
   Future<EntitlementView> entitlementSnapshot({bool force = false}) async =>

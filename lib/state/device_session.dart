@@ -5695,6 +5695,40 @@ class DeviceSession extends ChangeNotifier
     ]);
   }
 
+  /// Asks the desktop for a new reset opportunity
+  /// (`requestCodingPlanResetOpportunity`), fired by [QuotaResetController]
+  /// after a successful status fetch. The raw `{granted, nextTryAt}` answer
+  /// is returned unparsed — the controller owns the cooldown rules.
+  ///
+  /// Method name hardcoded: same family/channel as [useQuotaReset], present
+  /// since the 3.12.1-era web bundle, and the controller only calls it when
+  /// `_scopePlan` exists (quotaWire, 3.12.3+), so the version boundary is
+  /// closed by [capabilities]. The scope pair comes from [_resetScopePlan]
+  /// like the status/use calls, keeping `preferredProviderId` and
+  /// `accountAccess` same-source (design 10-25).
+  @override
+  Future<Object?> requestResetOpportunity(
+    String idempotencyKey, {
+    String? preferredProviderId,
+  }) async {
+    if (!capabilities.quotaWire) {
+      return callChannel('usage-stats', 'requestCodingPlanResetOpportunity', [
+        {
+          'preferredProviderId': preferredProviderId,
+          'idempotencyKey': idempotencyKey,
+        },
+      ]);
+    }
+    final plan = await _resetScopePlan();
+    return callChannel('usage-stats', 'requestCodingPlanResetOpportunity', [
+      {
+        'preferredProviderId': plan['providerId'],
+        'accountAccess': plan['accountAccess'],
+        'idempotencyKey': idempotencyKey,
+      }
+    ]);
+  }
+
   /// Cleanly closes the connection so the in-app WebView (or another
   /// terminal) can take the slot without a KICK race. Callers reconnect
   /// via [connect] later (the hub adds the ~1s grace delay).
