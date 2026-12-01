@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../protocol/conversation.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
+import 'widgets/sheet_scaffold.dart';
 
 /// Select-style form field for `prepareWorkspace` config options (model,
 /// thought level …). The desktop forms pick from the device's available
@@ -119,9 +120,8 @@ class _ModelOptionFieldState extends State<ModelOptionField> {
     }
     if (!mounted) return;
     final options = _options;
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
+    await showZSheet<void>(
+      context,
       isScrollControlled: true,
       builder: (sheetCtx) => SafeArea(
         child: ConstrainedBox(

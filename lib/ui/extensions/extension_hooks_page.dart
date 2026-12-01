@@ -200,10 +200,9 @@ class _ExtensionHooksPageState extends State<ExtensionHooksPage> {
     final scope = _scope;
     if (!host.sessionReady || scope == null || _writesBlocked) return;
     if (_trustPending.contains(hook.id)) return;
-    final confirmed = await showModalBottomSheet<bool>(
-      context: context,
+    final confirmed = await showZSheet<bool>(
+      context,
       isScrollControlled: true,
-      showDragHandle: true,
       builder: (sheetContext) => zSheetScaffold(
         sheetContext,
         child: _trustSheet(sheetContext, hook),

@@ -1467,9 +1467,8 @@ class _TaskListPageState extends State<TaskListPage>
   /// 插件市场: the marketplace is managed by the desktop app (the remote
   /// web button has no embedded view either) — surface that honestly.
   Future<void> _openPluginMarketplaceHint() {
-    return showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
+    return showZSheet<void>(
+      context,
       isScrollControlled: true,
       builder: (sheetCtx) => zSheetScaffold(
         sheetCtx,
@@ -1578,9 +1577,8 @@ class _TaskListPageState extends State<TaskListPage>
   /// StatefulBuilder carries the sheet subtree while the page setState
   /// re-groups / re-sorts the list behind it.
   Future<void> _showTidyPanel(BuildContext context) {
-    return showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
+    return showZSheet<void>(
+      context,
       isScrollControlled: true,
       builder: (sheetCtx) => StatefulBuilder(
         builder: (sheetCtx, setSheetState) => zSheetScaffold(
@@ -3004,9 +3002,8 @@ class _TaskListPageState extends State<TaskListPage>
     final sheetTitle = entry.title.trim().isEmpty
         ? tr(context, 'tasks.untitled')
         : entry.title;
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
+    await showZSheet<void>(
+      context,
       isScrollControlled: true,
       builder: (sheetCtx) => SafeArea(
         child: SingleChildScrollView(

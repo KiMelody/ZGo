@@ -285,11 +285,10 @@ Future<void> showGitStatusSheet(
   required GitWorkspaceController controller,
   ChatPreview? preview,
 }) {
-  return showModalBottomSheet<void>(
-    context: context,
+  return showZSheet<void>(
+    context,
     useRootNavigator: false,
     isScrollControlled: true,
-    showDragHandle: true,
     builder: (sheetCtx) => zSheetScaffold(
       sheetCtx,
       child: _GitStatusSheet(controller: controller, preview: preview),
@@ -481,11 +480,10 @@ Future<void> _showCommitPushMenu(
   BuildContext context,
   GitWorkspaceController controller,
 ) async {
-  final action = await showModalBottomSheet<String>(
-    context: context,
+  final action = await showZSheet<String>(
+    context,
     useRootNavigator: false,
     isScrollControlled: true,
-    showDragHandle: true,
     builder: (sheetCtx) => SafeArea(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -593,11 +591,10 @@ Future<void> showGitReviewPanel(
   ChatPreview? preview,
 }) {
   unawaited(controller.reload());
-  return showModalBottomSheet<void>(
-    context: context,
+  return showZSheet<void>(
+    context,
     useRootNavigator: false,
     isScrollControlled: true,
-    showDragHandle: true,
     builder: (sheetCtx) => SafeArea(
       child: FractionallySizedBox(
         heightFactor: 0.92,
@@ -1084,10 +1081,9 @@ Future<void> showGitBranchSwitcher(
   GitWorkspaceController controller,
 ) async {
   unawaited(controller.reload());
-  final target = await showModalBottomSheet<String>(
-    context: context,
+  final target = await showZSheet<String>(
+    context,
     useRootNavigator: false,
-    showDragHandle: true,
     builder: (sheetCtx) {
       final branches = controller.branches.branches;
       return SafeArea(

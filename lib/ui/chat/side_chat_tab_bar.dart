@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../state/side_chat_registry.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
+import '../widgets/sheet_scaffold.dart';
 
 /// The two lifecycle actions of the long-press sheet (design 11-11-btw-side-chat
 /// §4/§6/§7): close is a restorable collapse, destroy is permanent.
@@ -126,13 +127,12 @@ class _SideChatTabBarState extends State<SideChatTabBar> {
 
   Future<void> _openMenu(SideChatTab tab) async {
     HapticFeedback.mediumImpact();
-    final action = await showModalBottomSheet<SideChatTabAction>(
-      context: context,
+    final action = await showZSheet<SideChatTabAction>(
+      context,
       // Nested / embedded navigators must not send the sheet to the root
       // navigator (interaction-patterns §6).
       useRootNavigator: false,
       isScrollControlled: true,
-      showDragHandle: true,
       builder: (sheetContext) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,

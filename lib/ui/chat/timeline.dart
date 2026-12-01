@@ -1384,9 +1384,8 @@ class ChatRow extends StatelessWidget {
     // snacks after the command round-trip, when the sheet context is gone.
     final rowContext = context;
     final quoteText = row['text'] is String ? row['text'] as String : '';
-    showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
+    showZSheet(
+      context,
       isScrollControlled: true,
       builder: (context) => zSheetScaffold(
         context,
@@ -1525,9 +1524,8 @@ class ChatRow extends StatelessWidget {
       final entries = parseFileChanges(changes);
       // Embedded/dual-pane contract: sheets stay on the local navigator
       // (chat-conventions §6 — root-navigator sheets render off-pane).
-      showModalBottomSheet(
-        context: context,
-        showDragHandle: true,
+      showZSheet(
+        context,
         useRootNavigator: false,
         builder: (context) => entries == null
             ? JsonSheet(
@@ -2214,9 +2212,8 @@ class _AssistantBubble extends StatelessWidget {
   /// Read-only hook run sheet (D4). Local navigator per the embedded/dual-
   /// pane contract (chat-conventions §6).
   void _showHookRuns(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
+    showZSheet(
+      context,
       isScrollControlled: true,
       useRootNavigator: false,
       builder: (context) => _HookRunsSheet(hookRows: hookRows),

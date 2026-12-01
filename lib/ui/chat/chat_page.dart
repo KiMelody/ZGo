@@ -3038,10 +3038,9 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
       entitledIds = null;
     }
     if (!mounted) return;
-    showModalBottomSheet(
-      context: context,
+    showZSheet(
+      context,
       isScrollControlled: true,
-      showDragHandle: true,
       // The sheet is a Stateless snapshot of the page's draft config;
       // without this wrapper a draft model pick updates `_draftConfig` but
       // the open sheet keeps rendering the pre-pick thought table until
@@ -3098,10 +3097,9 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
 
   /// Dedicated skill picker so skills are one tap away (no `/` guessing).
   void _openSkillsPicker() {
-    showModalBottomSheet<void>(
-      context: context,
+    showZSheet<void>(
+      context,
       useRootNavigator: false,
-      showDragHandle: true,
       builder: (context) => _SkillsPickerSheet(
         skills: _skills,
         loading: _skillsLoading,
@@ -3185,10 +3183,9 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     unawaited(controller.refresh());
     await _loadEntitlement();
     if (!mounted) return;
-    showModalBottomSheet(
-      context: context,
+    showZSheet(
+      context,
       isScrollControlled: true,
-      showDragHandle: true,
       builder: (context) => _UsageSheet(
         state: state,
         entitlement: _entitlement,
@@ -3205,11 +3202,10 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   void _showBackgroundWorksSheet() {
     final state = _state;
     if (state == null || !mounted) return;
-    showModalBottomSheet<void>(
-      context: context,
+    showZSheet<void>(
+      context,
       useRootNavigator: false,
       isScrollControlled: true,
-      showDragHandle: true,
       builder: (sheetContext) => _BackgroundWorksSheet(
         state: state,
         conversation: widget.host,
@@ -3246,11 +3242,10 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     if (state == null || sessionId == null || !mounted) return;
     final admission = state.workspaceHookAdmission;
     if (admission == null) return;
-    showModalBottomSheet<void>(
-      context: context,
+    showZSheet<void>(
+      context,
       useRootNavigator: false,
       isScrollControlled: true,
-      showDragHandle: true,
       builder: (sheetContext) => _WorkspaceHookSheet(
         pendingCount: admission.pendingCount,
         onDismiss: () {
@@ -3306,9 +3301,8 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     try {
       final plans = await widget.host.conversationCommands.plans(sessionId);
       if (!mounted) return;
-      showModalBottomSheet(
-        context: context,
-        showDragHandle: true,
+      showZSheet(
+        context,
         builder: (context) =>
             JsonSheet(title: tr(context, 'chat.plans'), data: plans),
       );
@@ -3492,11 +3486,10 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     final host = widget.host;
     if (host is! ExtensionCatalogHost || !mounted) return;
     final extHost = host as ExtensionCatalogHost;
-    showModalBottomSheet<void>(
-      context: context,
+    showZSheet<void>(
+      context,
       useRootNavigator: false,
       isScrollControlled: true,
-      showDragHandle: true,
       builder: (sheetContext) => zSheetScaffold(
         sheetContext,
         child: ExtensionStatusSheet(
@@ -8481,8 +8474,9 @@ class _ModelModeSheet extends StatelessWidget {
         ? (draftConfig?['mode'] ?? 'build')
         : state?.currentMode ?? 'build';
 
-    return SafeArea(
-      child: SingleChildScrollView(
+    return zSheetScaffold(
+      context,
+      child: Padding(
         padding: const EdgeInsets.symmetric(
             horizontal: ZSpacing.screen, vertical: 20),
         child: Column(
@@ -9545,80 +9539,87 @@ class _SkillsPickerSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final list = skills.where((s) => s.enabled).toList();
     return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-            ZSpacing.screen, 4, ZSpacing.screen, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(
-                  tr(context, 'chat.skills.title'),
-                  style: ZType.heading,
-                ),
-                const Spacer(),
-                IconButton(
-                  icon: Icon(
-                    ZSymbols.refresh,
-                    size: 18,
-                    color: ZInk.muted(context),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+              ZSpacing.screen, 4, ZSpacing.screen, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    tr(context, 'chat.skills.title'),
+                    style: ZType.heading,
                   ),
-                  tooltip: tr(context, 'tasks.retry'),
-                  onPressed: onRefresh,
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            if (loading)
-              const Padding(
-                padding: EdgeInsets.all(16),
-                child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-              )
-            else if (list.isEmpty)
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(
-                  tr(context, 'chat.skills.empty'),
-                  style: ZType.body.copyWith(color: ZInk.muted(context)),
-                ),
-              )
-            else
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final s in list)
-                      ListTile(
-                        dense: true,
-                        leading: Icon(
-                          ZSymbols.auto_awesome,
-                          size: 18,
-                          color: ZInk.warningTone(context),
-                        ),
-                        title: Text(
-                          '\$${s.name}',
-                          style: ZType.body.copyWith(
-                            fontFamily: 'monospace',
-                          ),
-                        ),
-                        subtitle: s.description != null
-                            ? Text(
-                                s.description!,
-                                style: ZType.sub.copyWith(
-                                  color: ZInk.faint(context),
-                                ),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              )
-                            : null,
-                        onTap: () => onSelect(s),
-                      ),
-                  ],
-                ),
+                  const Spacer(),
+                  IconButton(
+                    icon: Icon(
+                      ZSymbols.refresh,
+                      size: 18,
+                      color: ZInk.muted(context),
+                    ),
+                    tooltip: tr(context, 'tasks.retry'),
+                    onPressed: onRefresh,
+                  ),
+                ],
               ),
-          ],
+              const SizedBox(height: 8),
+              if (loading)
+                const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Center(
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              else if (list.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    tr(context, 'chat.skills.empty'),
+                    style: ZType.body.copyWith(color: ZInk.muted(context)),
+                  ),
+                )
+              else
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final s in list)
+                        ListTile(
+                          dense: true,
+                          leading: Icon(
+                            ZSymbols.auto_awesome,
+                            size: 18,
+                            color: ZInk.warningTone(context),
+                          ),
+                          title: Text(
+                            '\$${s.name}',
+                            style: ZType.body.copyWith(
+                              fontFamily: 'monospace',
+                            ),
+                          ),
+                          subtitle: s.description != null
+                              ? Text(
+                                  s.description!,
+                                  style: ZType.sub.copyWith(
+                                    color: ZInk.faint(context),
+                                  ),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                )
+                              : null,
+                          onTap: () => onSelect(s),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

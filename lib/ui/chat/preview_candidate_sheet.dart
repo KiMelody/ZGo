@@ -27,11 +27,10 @@ Future<String?> showPreviewCandidateSheet(
   BuildContext context, {
   required List<PreviewCandidate> candidates,
 }) {
-  return showModalBottomSheet<String>(
-    context: context,
+  return showZSheet<String>(
+    context,
     useRootNavigator: false,
     isScrollControlled: true,
-    showDragHandle: true,
     builder: (sheetContext) => zSheetScaffold(
       sheetContext,
       maxHeightFactor: 0.7,

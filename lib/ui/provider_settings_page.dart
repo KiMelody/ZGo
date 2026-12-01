@@ -8,6 +8,7 @@ import '../state/device_session.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
 import 'widgets/pressable.dart';
+import 'widgets/sheet_scaffold.dart';
 
 /// Display name of a provider row: the desktop names both 智谱 families'
 /// start-plan entries bare "Start Plan", so `account:bigmodel-*` rows carry
@@ -1353,10 +1354,9 @@ class _ApiFormatField extends StatelessWidget {
   const _ApiFormatField({required this.value, required this.onChanged});
 
   Future<void> _pick(BuildContext context) async {
-    await showModalBottomSheet<void>(
-      context: context,
+    await showZSheet<void>(
+      context,
       isScrollControlled: true,
-      showDragHandle: true,
       builder: (sheetCtx) => ConstrainedBox(
         constraints: BoxConstraints(
           maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.85,
@@ -1532,10 +1532,9 @@ class _ModelDialogState extends State<_ModelDialog> {
           content: Text(tr(context, 'providers.fetchNone'))));
       return;
     }
-    final picked = await showModalBottomSheet<String>(
-      context: context,
+    final picked = await showZSheet<String>(
+      context,
       isScrollControlled: true,
-      showDragHandle: true,
       builder: (sheetCtx) => ConstrainedBox(
         constraints: BoxConstraints(
           maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.85,

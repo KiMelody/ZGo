@@ -13,6 +13,9 @@ import 'package:flutter/material.dart';
 /// Already-compliant sheets with custom structures (AutomationSheet,
 /// _FetchModelsSheet, _UsageSheet, _BackgroundWorksSheet, mention_sheet) stay
 /// on their own skeletons by design.
+///
+/// [showZSheet] is the single entry point for sheets with a drag handle;
+/// [zSheetScaffold] still only owns the content skeleton.
 Widget zSheetScaffold(
   BuildContext context, {
   double maxHeightFactor = 0.85,
@@ -31,4 +34,71 @@ Widget zSheetScaffold(
       ),
     ),
   );
+}
+
+/// Opens a modal bottom sheet whose drag handle also closes on tap. Looks and
+/// lays out like a sheet opened with the framework's drag handle.
+Future<T?> showZSheet<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+  bool isScrollControlled = false,
+  bool useRootNavigator = false,
+}) {
+  return showModalBottomSheet<T>(
+    context: context,
+    isScrollControlled: isScrollControlled,
+    useRootNavigator: useRootNavigator,
+    showDragHandle: false,
+    builder: (sheetContext) => Stack(
+      alignment: Alignment.topCenter,
+      children: [
+        const _ZSheetHandle(),
+        Padding(
+          padding: const EdgeInsets.only(top: kMinInteractiveDimension),
+          child: builder(sheetContext),
+        ),
+      ],
+    ),
+  );
+}
+
+class _ZSheetHandle extends StatelessWidget {
+  const _ZSheetHandle();
+
+  @override
+  Widget build(BuildContext context) {
+    final route = ModalRoute.of(context);
+    void close() {
+      if (route != null && route.isCurrent) Navigator.of(context).pop();
+    }
+
+    return Semantics(
+      label: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      container: true,
+      button: true,
+      onTap: close,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: close,
+        child: SizedBox(
+          width: kMinInteractiveDimension,
+          height: kMinInteractiveDimension,
+          child: Center(
+            child: Container(
+              // The framework's M3 defaults. The theme's dragHandleSize and
+              // dragHandleColor are not read here; change these two lines to
+              // restyle the handle.
+              width: 32,
+              height: 4,
+              decoration: ShapeDecoration(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                shape: const StadiumBorder(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

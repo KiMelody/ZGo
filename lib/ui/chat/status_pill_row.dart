@@ -732,11 +732,10 @@ class _ChatStatusPillsState extends State<ChatStatusPills> {
   /// sheet supplies the outer margin. [GoalPanel] follows the conversation
   /// while the sheet is open.
   Future<void> _openGoalSheet(BuildContext context) {
-    return showModalBottomSheet<void>(
-      context: context,
+    return showZSheet<void>(
+      context,
       useRootNavigator: false,
       isScrollControlled: true,
-      showDragHandle: true,
       builder: (sheetCtx) => zSheetScaffold(
         sheetCtx,
         child: Padding(

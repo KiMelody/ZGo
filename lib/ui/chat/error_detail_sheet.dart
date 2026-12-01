@@ -192,11 +192,10 @@ Future<void> showErrorDetailSheet(
   BuildContext context, {
   required Map<String, dynamic> error,
 }) {
-  return showModalBottomSheet<void>(
-    context: context,
+  return showZSheet<void>(
+    context,
     useRootNavigator: false,
     isScrollControlled: true,
-    showDragHandle: true,
     builder: (sheetContext) => zSheetScaffold(
       sheetContext,
       maxHeightFactor: 0.7,

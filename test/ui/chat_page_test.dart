@@ -11149,6 +11149,115 @@ void main() {
       expect(find.text(chatLabel('chat.goalBanner.label')), findsNothing);
     });
   });
+
+  // ------------------------------------------- sheet max height (12-01 C-4)
+
+  testWidgets('model sheet caps its height and the handle dismisses it',
+      (tester) async {
+    tester.view.devicePixelRatio = 3.0;
+    tester.view.physicalSize = const Size(1080, 2400);
+    addTearDown(tester.view.reset);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final semantics = tester.ensureSemantics();
+
+    // 40 model options overflow any phone viewport — the sheet must stop at
+    // 85% of the screen instead of growing past the status bar.
+    final gateway = _SwitchGateway(
+      _SwitchTransport(),
+      prep: WorkspacePrep.fromMap({
+        'configOptions': [
+          {
+            'id': 'model',
+            'name': 'Model',
+            'currentValue': 'builtin/model-0',
+            'options': [
+              for (var i = 0; i < 40; i++)
+                {'value': 'builtin/model-$i', 'name': 'Model $i'},
+            ],
+          },
+        ],
+        'slashCommands': <Map<String, dynamic>>[],
+      }),
+    );
+    await pumpWithQuota(tester, gateway);
+
+    await tester.tap(find.byIcon(ZSymbols.memory));
+    await tester.pumpAndSettle();
+
+    final sheet = find.byType(BottomSheet);
+    expect(sheet, findsOneWidget);
+    final sheetTop = tester.getTopLeft(sheet).dy;
+    expect(sheetTop, greaterThan(40));
+    expect(
+      tester.getSize(sheet).height,
+      lessThanOrEqualTo(800 * 0.85 + kMinInteractiveDimension),
+    );
+
+    final handle = find.bySemanticsLabel('Dismiss');
+    expect(tester.getTopLeft(handle).dy, sheetTop);
+
+    await tester.tap(handle);
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet, skipOffstage: false), findsNothing);
+    semantics.dispose();
+  });
+
+  testWidgets('skills picker caps its height and the handle dismisses it',
+      (tester) async {
+    tester.view.devicePixelRatio = 3.0;
+    tester.view.physicalSize = const Size(1080, 2400);
+    addTearDown(tester.view.reset);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final semantics = tester.ensureSemantics();
+
+    final gateway = _ManySkillsGateway([
+      for (var i = 0; i < 30; i++)
+        SkillEntry({
+          'id': 'skill-$i',
+          'name': 'skill-$i',
+          'scope': 'workspace',
+          'enabled': true,
+          'description': 'Skill $i description long enough to fill a row',
+        }),
+    ]);
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(ZSymbols.add_circle));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(chatLabel('chat.composer.skillShortcut')));
+    await tester.pumpAndSettle();
+
+    final sheet = find.byType(BottomSheet);
+    expect(sheet, findsOneWidget);
+    final sheetTop = tester.getTopLeft(sheet).dy;
+    expect(sheetTop, greaterThan(40));
+    // The explicit 0.85-of-screen cap rides the sheet subtree: the modal's
+    // own 9/16 default would mask a regression at the plain top-edge check.
+    expect(
+      find.descendant(
+        of: sheet,
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is ConstrainedBox && w.constraints.maxHeight == 800 * 0.85,
+        ),
+      ),
+      findsOneWidget,
+    );
+
+    final handle = find.bySemanticsLabel('Dismiss');
+    expect(tester.getTopLeft(handle).dy, sheetTop);
+
+    await tester.tap(handle);
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet, skipOffstage: false), findsNothing);
+    semantics.dispose();
+  });
 }
 
 /// Unmounts the page, then unblocks a [_StalledGateway] subscribe: the
@@ -11579,4 +11688,15 @@ class _BeginGateGateway extends FakeChatGateway {
 
   @override
   ConversationTransport get conversationCommands => transport;
+}
+
+/// Gateway with a preloaded skills catalog — the skills picker's height-cap
+/// test needs enough entries to overflow the sheet.
+class _ManySkillsGateway extends FakeChatGateway {
+  _ManySkillsGateway(this.skillEntries);
+
+  final List<SkillEntry> skillEntries;
+
+  @override
+  Future<List<SkillEntry>> skills() async => skillEntries;
 }

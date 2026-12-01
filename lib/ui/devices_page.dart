@@ -434,10 +434,9 @@ class _DevicesPageState extends State<DevicesPage>
   }
 
   void _showAddSheet() {
-    showModalBottomSheet<void>(
-      context: context,
+    showZSheet<void>(
+      context,
       isScrollControlled: true,
-      showDragHandle: true,
       builder: (c) => zSheetScaffold(
         c,
         child: Column(
@@ -1545,9 +1544,8 @@ class _DevicesPageState extends State<DevicesPage>
   /// drag, the actions live here.
   Future<void> _deviceActions(Device device) async {
     final host = device.params?.source.host ?? '';
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
+    await showZSheet<void>(
+      context,
       builder: (c) => SafeArea(
         child: SingleChildScrollView(
           child: Column(

@@ -772,10 +772,9 @@ class _ExtensionPanelsPageState extends State<ExtensionPanelsPage> {
   Future<void> _showProjectPicker() async {
     final projects = widget.host.extensionProjects;
     if (projects.isEmpty) return;
-    final selected = await showModalBottomSheet<String>(
-      context: context,
+    final selected = await showZSheet<String>(
+      context,
       isScrollControlled: true,
-      showDragHandle: true,
       builder: (sheetContext) => zSheetScaffold(
         sheetContext,
         child: Column(

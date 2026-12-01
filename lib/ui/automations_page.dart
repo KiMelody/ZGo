@@ -8,6 +8,7 @@ import 'model_option_field.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
 import 'widgets/dropdown_field.dart';
+import 'widgets/sheet_scaffold.dart';
 
 /// One 定时任务模板 idea (the moreIdeas trio): dictionary key plus its
 /// cron preset. Every display string comes from the table under
@@ -395,10 +396,9 @@ class _AutomationsPaneState extends State<AutomationsPane> {
 
 
 Future<void> _pickTemplate() async {
-  final picked = await showModalBottomSheet<_Idea>(
-    context: context,
+  final picked = await showZSheet<_Idea>(
+    context,
     isScrollControlled: true,
-    showDragHandle: true,
     builder: (sheetCtx) => ConstrainedBox(
       constraints: BoxConstraints(
         maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.85,

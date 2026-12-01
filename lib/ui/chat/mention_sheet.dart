@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../state/device_session.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
+import '../widgets/sheet_scaffold.dart';
 
 // --------------------------------------------------------------------------
 // Insert formats (official renderer @313879525-313880700). The pickers below
@@ -79,11 +80,10 @@ Future<MentionEntry?> showMentionSheet(
   BuildContext context,
   WorkspaceContextPort workspaceContext,
 ) {
-  return showModalBottomSheet<MentionEntry>(
-    context: context,
+  return showZSheet<MentionEntry>(
+    context,
     useRootNavigator: false,
     isScrollControlled: true,
-    showDragHandle: true,
     builder: (_) => _MentionSheet(workspaceContext: workspaceContext),
   );
 }
@@ -379,11 +379,10 @@ Future<AddContextResult?> showAddContextSheet(
   required bool isDraft,
   String? workflowCommand,
 }) {
-  return showModalBottomSheet<AddContextResult>(
-    context: context,
+  return showZSheet<AddContextResult>(
+    context,
     useRootNavigator: false,
     isScrollControlled: true,
-    showDragHandle: true,
     builder: (_) => _AddContextSheet(
       workspaceContext: workspaceContext,
       isDraft: isDraft,

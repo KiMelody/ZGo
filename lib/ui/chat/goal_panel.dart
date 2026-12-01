@@ -412,11 +412,10 @@ Future<void> showPlanStepsSheet(
   BuildContext context, {
   required ConversationState state,
 }) {
-  return showModalBottomSheet<void>(
-    context: context,
+  return showZSheet<void>(
+    context,
     useRootNavigator: false,
     isScrollControlled: true,
-    showDragHandle: true,
     builder: (sheetCtx) => zSheetScaffold(
       sheetCtx,
       child: _PlanStepsSheet(state: state),
