@@ -5,6 +5,26 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.17.3] - 2026-12-02
+
+### Added
+
+- Archive batch preflight with per-item fallback
+- Archive deletion confirmation list with result details
+- Archive search, sorting and project filter
+- Skill and hook local search
+- Attachment and artifact preview; background command output viewer with activity summary counts
+- Tap-to-dismiss drag handles on sheets and a shared sheet opening path
+
+### Changed
+
+- Staged changes count toward the diff pill and the review panel
+
+### Fixed
+
+- Model and skill picker sheets cap their height
+- A reset refresh now requests an off-peak reset slot
+
 ## [1.17.2] - 2026-11-30
 
 ### Added
