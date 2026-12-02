@@ -4343,6 +4343,76 @@ class DeviceSession extends ChangeNotifier
     }
   }
 
+  /// Whether the desktop serves the BATCH preview
+  /// (`previewArchivedTaskDeletions`). Independent of
+  /// [_windowControllerAvailable]: a batch miss degrades [previewArchiveDeletionBatch]
+  /// to per-task previews, it never disables the permanent delete. One
+  /// boolean, flipped false on the first batch miss, short-circuits later
+  /// batches (design §2.2, §3 rule 2).
+  bool _batchPreviewAvailable = true;
+
+  /// Session-lifetime batch-preview verdict (for tests / diagnostics).
+  bool get batchPreviewAvailable => _batchPreviewAvailable;
+
+  /// Prechecks ONE batch of archived tasks against the permanent-delete
+  /// scope (design 11-24 §3). Returns one [ArchivalPrecheckResult] per
+  /// input id, positionally; a cancellation via [isCancelled] (checked
+  /// before each per-task call) truncates the answer to the prefix already
+  /// done — the caller discards it.
+  ///
+  /// Degradation ladder:
+  /// 1. no controller pair → [ArchivalPreviewUnavailable] (same as the
+  ///    single-task path; the UI switches to the legacy flow).
+  /// 2. batch method missing → flip [_batchPreviewAvailable] and fall back
+  ///    to per-task previews FOR THIS batch.
+  /// 3. any other batch failure → every id of this batch becomes a failed
+  ///    result (code = the error message, or `session-data.unavailable`);
+  ///    the batch is NOT retried per task.
+  /// Per-task fallback: an [ArchivalPreviewUnavailable] rethrows (desktop
+  /// lacks the single method too → whole-flow degrade); any other error
+  /// marks only that id failed.
+  Future<List<ArchivalPrecheckResult>> previewArchiveDeletionBatch(
+    List<String> taskIds, {
+    bool Function()? isCancelled,
+  }) async {
+    if (!_windowControllerAvailable) {
+      throw const ArchivalPreviewUnavailable();
+    }
+    if (_batchPreviewAvailable) {
+      try {
+        return await windowController.previewArchivedDeletions(taskIds);
+      } on ArchivalBatchPreviewUnavailable {
+        _batchPreviewAvailable = false;
+      } catch (e) {
+        final code = e is ChannelRpcError && e.message.isNotEmpty
+            ? e.message
+            : 'session-data.unavailable';
+        return [
+          for (final _ in taskIds) ArchivalPrecheckResult.error(code),
+        ];
+      }
+    }
+    final results = <ArchivalPrecheckResult>[];
+    for (final taskId in taskIds) {
+      if (isCancelled?.call() == true) break;
+      try {
+        results.add(
+          ArchivalPrecheckResult.preview(
+            await previewArchiveDeletion(taskId),
+          ),
+        );
+      } on ArchivalPreviewUnavailable {
+        rethrow;
+      } catch (e) {
+        final code = e is ChannelRpcError && e.message.isNotEmpty
+            ? e.message
+            : 'session-data.unavailable';
+        results.add(ArchivalPrecheckResult.error(code));
+      }
+    }
+    return results;
+  }
+
   /// Executes the permanent delete with [preview]'s revision; the
   /// operationId is generated here (the desktop only uses it for its own
   /// idempotent retries — ZGo never retries automatically).

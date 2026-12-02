@@ -258,4 +258,226 @@ void main() {
     );
     expect(bare.windowControllerAvailable, isTrue);
   });
+
+  group('previewArchiveDeletionBatch', () {
+    test('batch pass-through: one wire call per batch, answers positionally '
+        'aligned with the input', () async {
+      final calls = <(String, List<Object?>)>[];
+      final session = sessionWith((channel, method, args) async {
+        calls.add((method, args));
+        final addresses =
+            ((args.single as Map)['addresses'] as List).cast<Map>();
+        return {
+          'results': [
+            for (final address in addresses)
+              if (address['taskId'] == 'b2')
+                {
+                  'error': {'code': 'session-data.changed'},
+                }
+              else
+                {
+                  'preview': {
+                    ...previewAnswer,
+                    'sessionId': address['taskId'],
+                    'revision': 'rev-${address['taskId']}',
+                  },
+                },
+          ],
+        };
+      });
+
+      final results = await session.previewArchiveDeletionBatch([
+        'a1',
+        'b2',
+        'c3',
+      ]);
+      expect(calls, hasLength(1), reason: 'ONE batch RPC, not three');
+      expect(calls.single.$1, 'previewArchivedTaskDeletions');
+      final addresses =
+          ((calls.single.$2.single as Map)['addresses'] as List).cast<Map>();
+      expect(addresses.map((a) => a['taskId']), ['a1', 'b2', 'c3']);
+
+      expect(results, hasLength(3));
+      expect(results[0].preview?.revision, 'rev-a1');
+      expect(results[1].preview, isNull);
+      expect(results[1].errorCode, 'session-data.changed');
+      expect(results[2].preview?.revision, 'rev-c3');
+    });
+
+    test('batch method missing: THIS batch falls back to per-task previews '
+        'and later batches never touch the batch wire again', () async {
+      final methods = <String>[];
+      final session = sessionWith((channel, method, args) async {
+        methods.add(method);
+        if (method == 'previewArchivedTaskDeletions') {
+          throw ChannelRpcError('Method not found: $method', null);
+        }
+        final address =
+            ((args.single as Map)['address'] as Map).cast<String, dynamic>();
+        return {
+          ...previewAnswer,
+          'revision': 'rev-${address['taskId']}',
+        };
+      });
+
+      expect(session.batchPreviewAvailable, isTrue);
+      final first = await session.previewArchiveDeletionBatch(['a1', 'b2']);
+      expect(session.batchPreviewAvailable, isFalse);
+      expect(session.windowControllerAvailable, isTrue,
+          reason: 'a batch miss must NOT disable the permanent delete');
+      expect(methods, ['previewArchivedTaskDeletions', 'previewArchivedTaskDeletion',
+        'previewArchivedTaskDeletion']);
+      expect(first.map((r) => r.preview?.revision), ['rev-a1', 'rev-b2']);
+
+      methods.clear();
+      final second = await session.previewArchiveDeletionBatch(['c3']);
+      expect(methods, ['previewArchivedTaskDeletion'],
+          reason: 'no batch attempt after the flag flipped');
+      expect(second.single.preview?.revision, 'rev-c3');
+    });
+
+    test('single method ALSO missing during the per-task fallback: the '
+        'degrade verdict flips and ArchivalPreviewUnavailable surfaces', () async {
+      final session = sessionWith((channel, method, args) async {
+        throw ChannelRpcError('Method not found: $method', null);
+      });
+
+      await expectLater(
+        session.previewArchiveDeletionBatch(['a1', 'b2']),
+        throwsA(isA<ArchivalPreviewUnavailable>()),
+      );
+      expect(session.batchPreviewAvailable, isFalse);
+      expect(session.windowControllerAvailable, isFalse);
+
+      // Both short-circuits are now live: the next batch issues zero RPCs.
+      await expectLater(
+        session.previewArchiveDeletionBatch(['c3']),
+        throwsA(isA<ArchivalPreviewUnavailable>()),
+      );
+    });
+
+    test('a batch failing for ANY other reason records every id of that '
+        'batch as failed and does not throw or retry per task', () async {
+      final methods = <String>[];
+      final session = sessionWith((channel, method, args) async {
+        methods.add(method);
+        throw ChannelRpcError('session-data.unavailable', null);
+      });
+
+      final results = await session.previewArchiveDeletionBatch([
+        'a1',
+        'b2',
+      ]);
+      expect(results, hasLength(2));
+      expect(methods, ['previewArchivedTaskDeletions'],
+          reason: 'no per-task retry after a non-method batch failure');
+      expect(results.every((r) => r.preview == null), isTrue);
+      expect(results.map((r) => r.errorCode),
+          ['session-data.unavailable', 'session-data.unavailable']);
+      expect(session.batchPreviewAvailable, isTrue);
+      expect(session.windowControllerAvailable, isTrue);
+
+      // Non-ChannelRpcError failures use the official fallback code.
+      final weird = sessionWith(
+        (channel, method, args) async => throw StateError('odd answer'),
+      );
+      final weirdResults = await weird.previewArchiveDeletionBatch(['a1']);
+      expect(weirdResults.single.errorCode, 'session-data.unavailable');
+    });
+
+    test('per-task fallback: one task failing only records THAT task and the '
+        'loop continues', () async {
+      final seen = <String>[];
+      final session = sessionWith((channel, method, args) async {
+        if (method == 'previewArchivedTaskDeletions') {
+          throw ChannelRpcError('Method not found: $method', null);
+        }
+        final address =
+            ((args.single as Map)['address'] as Map).cast<String, dynamic>();
+        final id = address['taskId'] as String;
+        seen.add(id);
+        if (id == 'b2') throw ChannelRpcError('disk busy', null);
+        return {
+          ...previewAnswer,
+          'revision': 'rev-$id',
+        };
+      });
+
+      final results =
+          await session.previewArchiveDeletionBatch(['a1', 'b2', 'c3']);
+      expect(seen, ['a1', 'b2', 'c3']);
+      expect(results, hasLength(3));
+      expect(results[0].preview?.revision, 'rev-a1');
+      expect(results[1].errorCode, 'disk busy');
+      expect(results[2].preview?.revision, 'rev-c3');
+      expect(session.windowControllerAvailable, isTrue);
+    });
+
+    test('per-task fallback cancellation: stops issuing calls and returns '
+        'the prefix already checked', () async {
+      var checks = 0;
+      final seen = <String>[];
+      final session = sessionWith((channel, method, args) async {
+        if (method == 'previewArchivedTaskDeletions') {
+          throw ChannelRpcError('Method not found: $method', null);
+        }
+        final address =
+            ((args.single as Map)['address'] as Map).cast<String, dynamic>();
+        seen.add(address['taskId'] as String);
+        return previewAnswer;
+      });
+
+      final results = await session.previewArchiveDeletionBatch(
+        ['a1', 'b2', 'c3', 'd4'],
+        isCancelled: () => ++checks > 2,
+      );
+      // Checked before each call: 1st(true), 2nd(true→continue), 3rd cancels.
+      expect(seen, ['a1', 'b2']);
+      expect(results, hasLength(2), reason: 'truncated prefix');
+      expect(
+        results.every((r) => r.preview != null),
+        isTrue,
+      );
+
+      // Batch path is NOT cancellable: no isCancelled check happens there.
+      final batchSession = sessionWith(
+        (channel, method, args) async => {
+          'results': [
+            {'preview': previewAnswer},
+          ],
+        },
+      );
+      var batchChecks = 0;
+      await batchSession.previewArchiveDeletionBatch(
+        ['a1'],
+        isCancelled: () => ++batchChecks > 0,
+      );
+      expect(batchChecks, 0,
+          reason: 'batch path issues one wire call regardless of cancellation');
+    });
+
+    test('controller already degraded: batch entry throws the same degrade '
+        'signal without touching the wire', () async {
+      final methods = <String>[];
+      final session = sessionWith((channel, method, args) async {
+        methods.add(method);
+        throw ChannelRpcError('Method not found: $method', null);
+      });
+
+      await expectLater(
+        session.previewArchiveDeletion('a1'),
+        throwsA(isA<ArchivalPreviewUnavailable>()),
+      );
+      expect(session.windowControllerAvailable, isFalse);
+
+      methods.clear();
+      await expectLater(
+        session.previewArchiveDeletionBatch(['a1', 'b2']),
+        throwsA(isA<ArchivalPreviewUnavailable>()),
+      );
+      expect(methods, isEmpty);
+      // The batch flag stays untouched by the single-path degrade.
+      expect(session.batchPreviewAvailable, isTrue);
+    });
+  });
 }
