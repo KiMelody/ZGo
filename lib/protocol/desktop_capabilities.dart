@@ -79,6 +79,15 @@ class DesktopCapabilities {
   bool get archivedDelete =>
       _gate(3, 17, 1, source: CapabilitySource.liveThenSnapshot);
 
+  /// 3.18.0 permanent archived-row delete pair (`previewArchivedTaskDeletion(s)`
+  /// / `permanentlyDeleteArchivedTask`) — the archive view's four-phase
+  /// delete. Distinct from [archivedDelete]: 3.17.x only soft-hides the rows
+  /// (`deleteArchivedTask(s)`), while 3.18.0 actually removes the session
+  /// data. Same source as [archivedDelete]: the link snapshot can lag a
+  /// running desktop, so the live bootstrap version wins when present.
+  bool get archivedPermanentDelete =>
+      _gate(3, 18, 0, source: CapabilitySource.liveThenSnapshot);
+
   /// 3.16.3 bridge-open project/host addressing second leg.
   bool get bridgeAddressing =>
       _gate(3, 16, 3, source: CapabilitySource.liveThenSnapshot);

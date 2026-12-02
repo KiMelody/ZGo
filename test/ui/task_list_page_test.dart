@@ -22,6 +22,8 @@ import 'package:zgo/ui/task_ordering.dart';
 import 'package:zgo/ui/task_search_page.dart';
 import 'package:zgo/ui/theme.dart';
 import 'package:zgo/ui/ui_settings.dart';
+import 'package:zgo/ui/widgets/dropdown_field.dart';
+import 'package:zgo/ui/widgets/search_field.dart';
 import 'package:zgo/ui/widgets/swipe_actions.dart';
 import 'package:zgo/ui/widgets/task_branch_chip.dart';
 
@@ -3329,6 +3331,7 @@ void main() {
             case 'listArchivedTasks':
               return const <dynamic>[];
             case 'previewArchivedTaskDeletion':
+            case 'previewArchivedTaskDeletions':
             case 'permanentlyDeleteArchivedTask':
               // 3.17.1 desktop: the controller methods do not exist — the
               // tightened unknown-method wording is what degrades.
@@ -3439,6 +3442,644 @@ void main() {
       expect(methods, contains('deleteTask'));
       expect(methods, isNot(contains('deleteArchivedTask')));
     });
+  });
+
+  group('archive view filter row (11-24 §5)', () {
+    /// Two workspaces with archived rows: alpha ('归档 alpha 一' / '归档 alpha
+    /// 二') and beta ('归档 Beta'). The seeds split 更新时间 and 创建时间:
+    /// a-old is the newest CREATED row, a-new the newest UPDATED one, so the
+    /// two orderings disagree and each assertion can tell them apart. Alpha
+    /// has no live rows, so its card key is null and its group sorts after
+    /// beta — stable across runs.
+    Future<FakeDeviceSession> setupFilterSession(
+      WidgetTester tester, {
+      String desktopVersion = '3.18.0',
+      Future<dynamic> Function(String, String, List<Object?>)? channelHandler,
+    }) async {
+      usePhone(tester);
+      final (store, device) = await setupDevice();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      const hour = 3600000;
+      final session = FakeDeviceSession(
+        deviceId: device.id,
+        params: device.params!,
+        desktopVersionOverride: desktopVersion,
+        entries: [
+          {
+            'sessionId': 'beta-live',
+            'title': 'beta 活任务',
+            'phase': 'completedSuccess',
+            'lastActivityAt': now - 10 * hour,
+            'workspacePath': '/repo/beta',
+            'workspaceIdentity': 'beta',
+          },
+        ],
+        workspaces: [
+          {'workspacePath': '/repo/alpha', 'workspaceIdentity': 'alpha'},
+          {'workspacePath': '/repo/beta', 'workspaceIdentity': 'beta'},
+        ],
+        relayTasks: [
+          {
+            'taskId': 'a-old',
+            'title': '归档 alpha 一',
+            'workspacePath': '/repo/alpha',
+            'workspaceIdentity': 'alpha',
+            'displayStatus': 'idle',
+            'updatedAt': now - 30 * hour,
+            'createdAt': now - 2 * hour,
+            'archived': true,
+          },
+          {
+            'taskId': 'a-new',
+            'title': '归档 alpha 二',
+            'workspacePath': '/repo/alpha',
+            'workspaceIdentity': 'alpha',
+            'displayStatus': 'idle',
+            'updatedAt': now - 2 * hour,
+            'createdAt': now - 40 * hour,
+            'archived': true,
+          },
+          {
+            'taskId': 'b-arch',
+            'title': '归档 Beta',
+            'workspacePath': '/repo/beta',
+            'workspaceIdentity': 'beta',
+            'displayStatus': 'idle',
+            'updatedAt': now - 5 * hour,
+            'createdAt': now - 6 * hour,
+            'archived': true,
+          },
+        ],
+        channelHandler: channelHandler,
+      );
+      await tester.pumpWidget(wrap(TaskListPage(
+        store: store,
+        hub: DeviceSessionHub(nativeListEnabled: () => false),
+        device: device,
+        sessionOverride: session,
+      )));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      // Organize prefs land through SharedPreferences' async read.
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看归档'));
+      await tester.pumpAndSettle();
+      return session;
+    }
+
+    /// Row titles in list order (workspace group header labels are not
+    /// matched — the titles carry the discriminator).
+    List<String> archiveRowTitles(WidgetTester tester) {
+      final texts = tester
+          .widgetList<Text>(find.byWidgetPredicate((w) =>
+              w is Text && (w.data ?? '').startsWith('归档')))
+          .map((t) => t.data!)
+          .toList();
+      return texts;
+    }
+
+    Future<void> typeSearch(WidgetTester tester, String value) async {
+      final field = find.byType(SearchField);
+      expect(field, findsOneWidget);
+      await tester.enterText(field, value);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> pickDropdown(
+      WidgetTester tester,
+      String key,
+      String option,
+    ) async {
+      final dropdown = find.byKey(ValueKey(key));
+      expect(dropdown, findsOneWidget, reason: 'the $key dropdown');
+      await tester.tap(dropdown);
+      await tester.pumpAndSettle();
+      // The overlay item; the closed button keeps its own label text.
+      await tester.tap(find.text(option).last);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('search keeps only title matches, case-insensitively',
+        (tester) async {
+      await setupFilterSession(tester);
+
+      await typeSearch(tester, 'BETA');
+      expect(archiveRowTitles(tester), ['归档 Beta']);
+      expect(find.text('永久删除筛选结果'), findsOneWidget);
+      expect(find.text('全部永久删除'), findsNothing);
+    });
+
+    testWidgets('the project filter keeps the selected workspace and its '
+        'dropdown options do not collapse', (tester) async {
+      await setupFilterSession(tester);
+
+      await pickDropdown(tester, 'archive-project-filter', 'alpha');
+      expect(archiveRowTitles(tester), ['归档 alpha 二', '归档 alpha 一']);
+      expect(find.text('永久删除筛选结果'), findsOneWidget);
+
+      // The unfiltered source still feeds the option list.
+      await tester.tap(find.byKey(const ValueKey('archive-project-filter')));
+      await tester.pumpAndSettle();
+      expect(find.text('beta'), findsOneWidget,
+          reason: 'a filtered project must not drop the other options');
+      await tester.tap(find.text('所有项目').last);
+      await tester.pumpAndSettle();
+      expect(archiveRowTitles(tester),
+          ['归档 alpha 二', '归档 alpha 一', '归档 Beta']);
+    });
+
+    testWidgets('search and project combine; every group sorts by the '
+        'archive ordering', (tester) async {
+      await setupFilterSession(tester);
+
+      await typeSearch(tester, '归档');
+      await pickDropdown(tester, 'archive-project-filter', 'alpha');
+      expect(archiveRowTitles(tester), ['归档 alpha 二', '归档 alpha 一']);
+
+      // 更新时间 is newest-first; 创建时间 re-sorts by createdAt, which the
+      // seeds deliberately invert.
+      await pickDropdown(tester, 'archive-sort', '创建时间');
+      expect(archiveRowTitles(tester), ['归档 alpha 一', '归档 alpha 二']);
+      expect(find.text('永久删除筛选结果'), findsOneWidget);
+    });
+
+    testWidgets('the archive ordering is saved and survives a re-entry; '
+        'the home ordering is untouched', (tester) async {
+      await setupFilterSession(tester);
+
+      await pickDropdown(tester, 'archive-sort', '创建时间');
+      final prefs = await SharedPreferences.getInstance();
+      final saved = jsonDecode(prefs.getString('zgo_task_organize_v1')!)
+          as Map<String, dynamic>;
+      expect(saved['archiveSort'], 'created');
+      expect(saved['sortBy'], 'updated',
+          reason: 'the archive choice must not move the home order');
+
+      // Leave the archive view and re-enter: the choice is read back.
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('退出归档视图'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看归档'));
+      await tester.pumpAndSettle();
+      expect(find.text('创建时间'), findsOneWidget);
+      expect(archiveRowTitles(tester),
+          ['归档 alpha 一', '归档 alpha 二', '归档 Beta']);
+    });
+
+    testWidgets('3.18.0 shows the permanent-delete copy without and with '
+        'a filter', (tester) async {
+      await setupFilterSession(tester);
+      expect(find.text('全部永久删除'), findsOneWidget);
+      await typeSearch(tester, 'alpha');
+      expect(find.text('永久删除筛选结果'), findsOneWidget);
+      expect(find.text('全部永久删除'), findsNothing);
+    });
+
+    testWidgets('3.17.1 keeps the legacy copy and taps route straight to '
+        'the legacy flow for the filtered scope', (tester) async {
+      final batches = <Map<String, dynamic>>[];
+      await setupFilterSession(
+        tester,
+        desktopVersion: '3.17.1',
+        channelHandler: (channel, method, args) async {
+          switch (method) {
+            case 'deleteArchivedTasks':
+              batches.add((args.single as Map).cast<String, dynamic>());
+              return {
+                'deletedTaskIds': (args.single as Map)['taskIds'],
+                'skippedTaskIds': const <String>[],
+                'failedTaskIds': const <String>[],
+              };
+            case 'listTaskList':
+              return const {
+                'items': <dynamic>[],
+                'total': 0,
+                'hasMore': false,
+              };
+            case 'listPinnedTaskIds':
+            case 'listArchivedTasks':
+              return const <dynamic>[];
+          }
+          return null;
+        },
+      );
+
+      expect(find.text('全部删除'), findsOneWidget);
+      expect(find.text('全部永久删除'), findsNothing);
+      await typeSearch(tester, 'Beta');
+      expect(find.text('删除筛选结果'), findsOneWidget);
+      expect(find.text('全部永久删除'), findsNothing);
+
+      await tester.tap(find.text('删除筛选结果'));
+      await tester.pumpAndSettle();
+      // No precheck layer on the legacy desktop: the old confirmation opens
+      // with the filtered count (1).
+      expect(find.text('删除这 1 个归档会话？'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, '全部删除'));
+      await tester.pumpAndSettle();
+      expect(batches, hasLength(1));
+      expect(batches.single['taskIds'], ['b-arch'],
+          reason: 'the filter narrows the delete scope');
+    });
+
+    testWidgets('a filtered delete sends only the filtered ids to the precheck',
+        (tester) async {
+      final previews = <List<Object?>>[];
+      await setupFilterSession(
+        tester,
+        channelHandler: (channel, method, args) async {
+          switch (method) {
+            case 'previewArchivedTaskDeletions':
+              final payload = (args.single as Map).cast<String, dynamic>();
+              previews.add(payload['addresses'] as List<Object?>);
+              return {
+                'results': [
+                  for (final address in (payload['addresses'] as List))
+                    {
+                      'preview': {
+                        'sessionId': (address as Map)['taskId'],
+                        'revision': 'rev-${address['taskId']}',
+                        'sessionIds': [address['taskId']],
+                        'forks': <Object?>[],
+                        'retainedArtifacts': <Object?>[],
+                        'deletedFiles': 0,
+                        'incomplete': false,
+                      },
+                    },
+                ],
+              };
+            case 'previewArchivedTaskDeletion':
+            case 'permanentlyDeleteArchivedTask':
+              throw StateError('not this test');
+            case 'listTaskList':
+              return const {
+                'items': <dynamic>[],
+                'total': 0,
+                'hasMore': false,
+              };
+            case 'listPinnedTaskIds':
+            case 'listArchivedTasks':
+              return const <dynamic>[];
+          }
+          return null;
+        },
+      );
+
+      await typeSearch(tester, 'Beta');
+      await tester.tap(find.text('永久删除筛选结果'));
+      await tester.pumpAndSettle();
+      // Confirmation count comes from the same filtered groups.
+      expect(find.text('永久删除这 1 个归档会话？'), findsOneWidget);
+      expect(previews, hasLength(1));
+      expect(
+        (previews.single.single as Map)['taskId'],
+        'b-arch',
+        reason: 'the precheck must only receive the filtered rows',
+      );
+    });
+
+    testWidgets('filtered empty keeps the controls and offers the no-match '
+        'copy instead of the delete entry', (tester) async {
+      await setupFilterSession(tester);
+
+      await typeSearch(tester, 'zzz');
+      expect(find.text('没有匹配的归档会话'), findsOneWidget);
+      expect(find.text('全部永久删除'), findsNothing);
+      expect(find.byType(SearchField), findsOneWidget,
+          reason: 'the controls must stay so the filter can be relaxed');
+    });
+
+    testWidgets('an empty archive skips the filter row entirely',
+        (tester) async {
+      usePhone(tester);
+      final (store, device) = await setupDevice();
+      final session = FakeDeviceSession(
+        deviceId: device.id,
+        params: device.params!,
+        workspaces: [
+          {'workspacePath': '/repo/app', 'workspaceIdentity': 'app-id'},
+        ],
+        relayTasks: const [],
+      );
+      await tester.pumpWidget(wrap(TaskListPage(
+        store: store,
+        hub: DeviceSessionHub(nativeListEnabled: () => false),
+        device: device,
+        sessionOverride: session,
+      )));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看归档'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('没有归档的任务'), findsOneWidget);
+      expect(find.byType(SearchField), findsNothing);
+      expect(find.text('全部永久删除'), findsNothing);
+    });
+
+    testWidgets(
+      'persisted archiveSort is read back on cold mount without moving home '
+      'sort, and invalid values fall back to updated',
+      (tester) async {
+        usePhone(tester);
+        final now = DateTime.now().millisecondsSinceEpoch;
+        const hour = 3600000;
+
+        Future<void> mountWithPrefs(Map<String, Object> initialPrefs) async {
+          SharedPreferences.setMockInitialValues(initialPrefs);
+          final store = DeviceStore();
+          await store.load();
+          await store.addUrl(
+            'https://zcode.z.ai/remote/v4?sid=abc&hash=xyz&t=123'
+            '&mid=m1&name=songsong&app_version=3.18.0',
+          );
+          final device = store.devices.single;
+          final session = FakeDeviceSession(
+            deviceId: device.id,
+            params: device.params!,
+            desktopVersionOverride: '3.18.0',
+            workspaces: [
+              {'workspacePath': '/repo/alpha', 'workspaceIdentity': 'alpha'},
+            ],
+            relayTasks: [
+              {
+                'taskId': 'a-old',
+                'title': '归档 alpha 一',
+                'workspacePath': '/repo/alpha',
+                'workspaceIdentity': 'alpha',
+                'displayStatus': 'idle',
+                'updatedAt': now - 30 * hour,
+                'createdAt': now - 2 * hour,
+                'archived': true,
+              },
+              {
+                'taskId': 'a-new',
+                'title': '归档 alpha 二',
+                'workspacePath': '/repo/alpha',
+                'workspaceIdentity': 'alpha',
+                'displayStatus': 'idle',
+                'updatedAt': now - 2 * hour,
+                'createdAt': now - 40 * hour,
+                'archived': true,
+              },
+            ],
+          );
+          await tester.pumpWidget(wrap(TaskListPage(
+            key: UniqueKey(),
+            store: store,
+            hub: DeviceSessionHub(nativeListEnabled: () => false),
+            device: device,
+            sessionOverride: session,
+          )));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byIcon(Icons.more_vert));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('查看归档'));
+          await tester.pumpAndSettle();
+        }
+
+        // Cold mount reads saved archiveSort = 'created'.
+        await mountWithPrefs({
+          'zgo_task_organize_v1': jsonEncode({
+            'groupBy': 'workspace',
+            'sortBy': 'updated',
+            'cardSort': 'activity',
+            'archiveSort': 'created',
+          }),
+        });
+        expect(find.text('创建时间'), findsOneWidget);
+        expect(archiveRowTitles(tester), ['归档 alpha 一', '归档 alpha 二']);
+
+        // Invalid or missing archiveSort falls back safely to 'updated'.
+        await mountWithPrefs({
+          'zgo_task_organize_v1': jsonEncode({
+            'groupBy': 'workspace',
+            'sortBy': 'created',
+            'cardSort': 'activity',
+            'archiveSort': 'bogus',
+          }),
+        });
+        expect(find.text('更新时间'), findsOneWidget);
+        expect(archiveRowTitles(tester), ['归档 alpha 二', '归档 alpha 一']);
+      },
+    );
+
+    testWidgets(
+      'a disappearing selected workspace falls back to all without asserting '
+      'and stays all if it reappears',
+      (tester) async {
+        final session = await setupFilterSession(tester);
+        final originalTasks = List<Map<String, dynamic>>.from(
+          session.relayTasks,
+        );
+        final betaOnly = [
+          for (final t in originalTasks)
+            if (t['workspaceIdentity'] == 'beta') t,
+        ];
+
+        await pickDropdown(tester, 'archive-project-filter', 'alpha');
+        expect(archiveRowTitles(tester), ['归档 alpha 二', '归档 alpha 一']);
+        expect(find.text('永久删除筛选结果'), findsOneWidget);
+
+        // Refresh removes all archived rows in alpha.
+        session.applyRelayOverview(betaOnly);
+        session.notifyMergedChanged();
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        final dd = tester.widget<DropdownField<String>>(
+          find.byKey(const ValueKey('archive-project-filter')),
+        );
+        expect(dd.value, 'all');
+        expect(archiveRowTitles(tester), ['归档 Beta']);
+        expect(find.text('全部永久删除'), findsOneWidget);
+
+        // Alpha reappears later: must stay at 所有项目, not re-lock to alpha.
+        session.applyRelayOverview(originalTasks);
+        session.notifyMergedChanged();
+        await tester.pumpAndSettle();
+
+        final ddAfter = tester.widget<DropdownField<String>>(
+          find.byKey(const ValueKey('archive-project-filter')),
+        );
+        expect(ddAfter.value, 'all');
+        expect(
+          archiveRowTitles(tester),
+          ['归档 alpha 二', '归档 alpha 一', '归档 Beta'],
+        );
+      },
+    );
+
+    testWidgets(
+      'clear search restores all rows and untitled rows do not match search',
+      (tester) async {
+        final session = await setupFilterSession(tester);
+        final now = DateTime.now().millisecondsSinceEpoch;
+        session.applyRelayOverview([
+          ...session.relayTasks,
+          {
+            'taskId': 'u1',
+            'title': '',
+            'workspacePath': '/repo/beta',
+            'workspaceIdentity': 'beta',
+            'displayStatus': 'idle',
+            'updatedAt': now - 1000,
+            'createdAt': now - 1000,
+            'archived': true,
+          },
+        ]);
+        session.notifyMergedChanged();
+        await tester.pumpAndSettle();
+
+        expect(find.text('未命名任务'), findsOneWidget);
+        // Searching for fallback label must not match an empty title.
+        await typeSearch(tester, '未命名');
+        expect(find.text('没有匹配的归档会话'), findsOneWidget);
+        expect(find.text('未命名任务'), findsNothing);
+
+        // Tapping the clear button clears the query and restores everything.
+        await tester.tap(find.byTooltip('清除搜索'));
+        await tester.pumpAndSettle();
+        expect(find.text('未命名任务'), findsOneWidget);
+        expect(find.text('全部永久删除'), findsOneWidget);
+        expect(find.text('永久删除筛选结果'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'a project-filtered delete sends only the selected workspace ids to '
+      'precheck',
+      (tester) async {
+        final previews = <List<Object?>>[];
+        await setupFilterSession(
+          tester,
+          channelHandler: (channel, method, args) async {
+            if (method == 'previewArchivedTaskDeletions') {
+              final payload = (args.single as Map).cast<String, dynamic>();
+              previews.add(payload['addresses'] as List<Object?>);
+              return {
+                'results': [
+                  for (final address in (payload['addresses'] as List))
+                    {
+                      'preview': {
+                        'sessionId': (address as Map)['taskId'],
+                        'revision': 'rev-${address['taskId']}',
+                        'sessionIds': [address['taskId']],
+                        'forks': <Object?>[],
+                        'retainedArtifacts': <Object?>[],
+                        'deletedFiles': 0,
+                        'incomplete': false,
+                      },
+                    },
+                ],
+              };
+            }
+            return null;
+          },
+        );
+
+        await pickDropdown(tester, 'archive-project-filter', 'alpha');
+        await tester.tap(find.text('永久删除筛选结果'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('永久删除这 2 个归档会话？'), findsOneWidget);
+        expect(previews, hasLength(1));
+        expect(
+          [for (final a in previews.single) (a as Map)['taskId']],
+          ['a-new', 'a-old'],
+        );
+      },
+    );
+
+    testWidgets(
+      'en-US archive filter copy and 360dp narrow layout render without '
+      'overflow',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 640);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final (store, device) = await setupDevice();
+        final now = DateTime.now().millisecondsSinceEpoch;
+        const longWs = 'very-long-workspace-repository-name-0123456789';
+        final session = FakeDeviceSession(
+          deviceId: device.id,
+          params: device.params!,
+          desktopVersionOverride: '3.18.0',
+          workspaces: [
+            {'workspacePath': '/repo/$longWs', 'workspaceIdentity': 'long-ws'},
+          ],
+          relayTasks: [
+            {
+              'taskId': 'a1',
+              'title': 'Alpha archived task',
+              'workspacePath': '/repo/$longWs',
+              'workspaceIdentity': 'long-ws',
+              'displayStatus': 'idle',
+              'updatedAt': now - 1000,
+              'createdAt': now - 2000,
+              'archived': true,
+            },
+          ],
+        );
+
+        final ui = UiSettings()..locale = 'en-US';
+        await tester.pumpWidget(UiSettingsProvider(
+          settings: ui,
+          child: MaterialApp(
+            theme: buildLightTheme(),
+            home: TaskListPage(
+              store: store,
+              hub: DeviceSessionHub(nativeListEnabled: () => false),
+              device: device,
+              sessionOverride: session,
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byIcon(Icons.more_vert));
+        await tester.pumpAndSettle();
+        // Discard any pre-existing AppBar PopupMenu narrow-layout warnings
+        // before entering the archive view under test.
+        tester.takeException();
+        await tester.tap(find.text('View archive'));
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        expect(find.text('Search archived sessions'), findsOneWidget);
+        expect(find.text('Project'), findsOneWidget);
+        expect(find.text('All projects'), findsOneWidget);
+        expect(find.text('Permanently delete all'), findsOneWidget);
+
+        // Selecting a long workspace name ellipses in 1 line without overflow.
+        await pickDropdown(tester, 'archive-project-filter', longWs);
+        expect(tester.takeException(), isNull);
+        expect(
+          find.text('Permanently delete filtered results'),
+          findsOneWidget,
+        );
+        final selectedText = tester.widget<Text>(find.descendant(
+          of: find.byKey(const ValueKey('archive-project-filter')),
+          matching: find.text(longWs),
+        ));
+        expect(selectedText.maxLines, 1);
+        expect(selectedText.overflow, TextOverflow.ellipsis);
+
+        // Search mismatch shows the en-US noResults copy and clear tooltip.
+        await typeSearch(tester, 'nomatch');
+        expect(tester.takeException(), isNull);
+        expect(find.text('No matching archived sessions'), findsOneWidget);
+        expect(find.byTooltip('Clear search'), findsOneWidget);
+      },
+    );
   });
 
   group("task open scope follows the task's true workspace (09-19)", () {

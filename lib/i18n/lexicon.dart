@@ -214,6 +214,37 @@ const _zh = {
   'tasks.archive.reason.changed': '删除范围已变化，请重新检查并确认。',
   'tasks.archive.reason.unavailable':
       '无法安全检查或删除：所属设备不可用、版本不支持或读取失败，请恢复后重试。',
+  // Four-phase permanent-delete dialog (design 11-24 §6, official archives.*
+  // copy). deleteAll/deleteTitle/deleteDesc above stay untouched: they serve
+  // the legacy soft-delete flow only.
+  'tasks.archive.permDeleteTitle': '永久删除这 \$0 个归档会话？',
+  'tasks.archive.permDeleteDescription':
+      '会话记录将从当前设备或所属远端永久删除，无法在应用中恢复。请确认以下范围。',
+  'tasks.archive.checkingDescription': '检查期间不会删除任何内容。可随时取消，停止后续检查。',
+  'tasks.archive.checkingShort': '正在检查…',
+  'tasks.archive.working': '正在处理…',
+  'tasks.archive.willDelete': '将删除',
+  'tasks.archive.willKeep': '将保留',
+  'tasks.archive.cannotDelete': '本次无法删除',
+  'tasks.archive.none': '无',
+  'tasks.archive.keepFork': '独立分叉：“\$0”（可能含有原对话内容）',
+  'tasks.archive.keepAttachment': '附件 \$0：被 \$1 引用，保留文件',
+  'tasks.archive.previousReference': '此前确认的其他会话',
+  'tasks.archive.keepShares': '已发布的分享链接及分享副本保持不变，链接仍可访问。',
+  'tasks.archive.keepExternal':
+      '工作区文件、Git/worktree、目录级记忆与检查点、导出副本、备份和应用日志不在删除范围内。',
+  'tasks.archive.deleteCount': '永久删除 \$0 个会话',
+  'tasks.archive.deletedResult': '“\$0”已永久删除，保留 \$1 个仍被引用的附件。',
+  // Archive-view filter row (design 11-24 §5.3). deleteAll above stays the
+  // unfiltered legacy entry; deleteFilteredLegacy is its scoped counterpart.
+  'tasks.archive.permDeleteAll': '全部永久删除',
+  'tasks.archive.deleteFiltered': '永久删除筛选结果',
+  'tasks.archive.deleteFilteredLegacy': '删除筛选结果',
+  'tasks.archive.searchHint': '搜索已归档会话',
+  'tasks.archive.projectLabel': '项目',
+  'tasks.archive.allProjects': '所有项目',
+  'tasks.archive.noResults': '没有匹配的归档会话',
+  'tasks.archive.clearSearch': '清除搜索',
   'tasks.workspaceKind.local': '本地',
   'tasks.workspaceKind.conversation': '对话',
   'tasks.workspaceKind.remote': '远程',
@@ -1952,6 +1983,43 @@ const _en = {
       'The deletion scope changed. Review and confirm again.',
   'tasks.archive.reason.unavailable':
       'Cannot safely inspect or delete: the host is unavailable, its version is unsupported, or reading failed. Resolve the issue and retry.',
+  // Four-phase permanent-delete dialog (design 11-24 §6, official archives.*
+  // copy). deleteAll/deleteTitle/deleteDesc above stay untouched: they serve
+  // the legacy soft-delete flow only.
+  'tasks.archive.permDeleteTitle':
+      'Permanently delete \$0 archived sessions?',
+  'tasks.archive.permDeleteDescription':
+      'Session records will be permanently removed from this device or their remote host. You cannot restore them in the app. Review the scope below.',
+  'tasks.archive.checkingDescription':
+      'Nothing is deleted during this check. Cancel at any time to stop further checks.',
+  'tasks.archive.checkingShort': 'Checking…',
+  'tasks.archive.working': 'Processing…',
+  'tasks.archive.willDelete': 'Will be deleted',
+  'tasks.archive.willKeep': 'Will be kept',
+  'tasks.archive.cannotDelete': 'Cannot be deleted now',
+  'tasks.archive.none': 'None',
+  'tasks.archive.keepFork':
+      'Independent fork: “\$0” (may contain original conversation content)',
+  'tasks.archive.keepAttachment':
+      'Attachment \$0: referenced by \$1; file will be kept',
+  'tasks.archive.previousReference': 'previously confirmed conversations',
+  'tasks.archive.keepShares':
+      'Published share links and shared copies remain unchanged and accessible.',
+  'tasks.archive.keepExternal':
+      'Workspace files, Git/worktrees, directory-level memory and checkpoints, exports, backups and application logs are outside this deletion.',
+  'tasks.archive.deleteCount': 'Permanently delete \$0 sessions',
+  'tasks.archive.deletedResult':
+      '“\$0” permanently deleted; \$1 referenced attachments kept.',
+  // Archive-view filter row (design 11-24 §5.3). deleteAll above stays the
+  // unfiltered legacy entry; deleteFilteredLegacy is its scoped counterpart.
+  'tasks.archive.permDeleteAll': 'Permanently delete all',
+  'tasks.archive.deleteFiltered': 'Permanently delete filtered results',
+  'tasks.archive.deleteFilteredLegacy': 'Delete filtered results',
+  'tasks.archive.searchHint': 'Search archived sessions',
+  'tasks.archive.projectLabel': 'Project',
+  'tasks.archive.allProjects': 'All projects',
+  'tasks.archive.noResults': 'No matching archived sessions',
+  'tasks.archive.clearSearch': 'Clear search',
   'tasks.workspaceKind.local': 'Local',
   'tasks.workspaceKind.conversation': 'Conversation',
   'tasks.workspaceKind.remote': 'Remote',

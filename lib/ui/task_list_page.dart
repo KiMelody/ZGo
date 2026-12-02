@@ -30,7 +30,9 @@ import 'task_search_page.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
 import 'widgets/device_name.dart';
+import 'widgets/dropdown_field.dart';
 import 'widgets/pressable.dart';
+import 'widgets/search_field.dart';
 import 'widgets/sheet_scaffold.dart';
 import 'widgets/swipe_actions.dart';
 import 'widgets/task_branch_chip.dart';
@@ -104,6 +106,16 @@ class _TaskListPageState extends State<TaskListPage>
   /// Desktop sidebar 归档 filter: shows only archived task rows (the web
   /// sidebar carries the same entry; empty when nothing is archived).
   bool _showArchived = false;
+
+  /// 归档视图 filter row (design 11-24 §5.1): the search controller feeding
+  /// the reused [SearchField], the lower-cased query it mirrors, the
+  /// workspace-key project filter (`all` = every project), and the archive
+  /// ordering. Only [_archiveSort] persists — the other three reset with the
+  /// page, matching the official archives page's local filter state.
+  final TextEditingController _archiveSearchCtrl = TextEditingController();
+  String _archiveQuery = '';
+  String _archiveProject = 'all';
+  String _archiveSort = 'updated';
 
   /// Grouped task view of the current session (3.17.1 direct read): the
   /// resolver caches 30 s, so the page re-asks after [_groupedViewTtl].
@@ -264,6 +276,7 @@ class _TaskListPageState extends State<TaskListPage>
     _listeningSession?.connectionChanges.removeListener(_onConnectionChanged);
     _lastSyncAt.dispose();
     _groupedViewChanges.dispose();
+    _archiveSearchCtrl.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -289,6 +302,10 @@ class _TaskListPageState extends State<TaskListPage>
             saved['cardSort'] == 'nameDesc') {
           _cardSort = saved['cardSort'];
         }
+        if (saved['archiveSort'] == 'created' ||
+            saved['archiveSort'] == 'updated') {
+          _archiveSort = saved['archiveSort'];
+        }
       });
     } catch (_) {}
   }
@@ -301,6 +318,7 @@ class _TaskListPageState extends State<TaskListPage>
         'groupBy': _groupBy,
         'sortBy': _sortBy,
         'cardSort': _cardSort,
+        'archiveSort': _archiveSort,
       }),
     );
   }
@@ -467,11 +485,15 @@ class _TaskListPageState extends State<TaskListPage>
   /// session id tiebreak) so several streaming rows cannot trade places on
   /// every output frame; idle rows keep the recency order. Off by default —
   /// the archive rows keep their pre-10-31 order.
+  ///
+  /// [sortBy] overrides the home-list [_sortBy]: the archive view carries its
+  /// own 排序 choice (design 11-24 §5.2) without touching the home order.
   List<SessionEntry> _sortedEntries(
     List<SessionEntry> entries, {
     bool stabilizeActive = false,
+    String? sortBy,
   }) {
-    if (_sortBy == 'created') {
+    if ((sortBy ?? _sortBy) == 'created') {
       // 创建时间: newest first, session id breaking equal/missing stamps so
       // the order is total (Dart's sort is not stable). Deliberately no
       // title leg — the title is not a stable key here (11-21).
@@ -2143,31 +2165,176 @@ class _TaskListPageState extends State<TaskListPage>
   /// Archive view (归档列表): every archived task on the device,
   /// from the merged task directory, grouped by workspace. Rows long-press
   /// into the shared action sheet (取消归档 / 删除 live there).
+  ///
+  /// Filter row (design 11-24 §5.3): search + project + ordering sit above
+  /// the list; the list and the delete dialog both read
+  /// [_filteredArchiveGroups] so the confirmation count and the wire batches
+  /// always describe the same scope.
   List<Widget> _archiveView(
     BuildContext context,
     DeviceSession session,
     TaskDirectory directory,
   ) {
-    final groups = _archiveGroups(session, directory);
-    final total = groups.fold<int>(0, (n, g) => n + g.$2.length);
+    final all = _allArchiveGroups(session, directory);
+    if (all.isEmpty) {
+      if (_archiveProject != 'all') {
+        final stale = _archiveProject;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _archiveProject == stale) {
+            _archiveProject = 'all';
+          }
+        });
+      }
+      return [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 32),
+          child: Center(
+            child: Text(
+              tr(context, 'tasks.archive.empty'),
+              style: ZType.body.copyWith(color: ZInk.faint(context)),
+            ),
+          ),
+        ),
+      ];
+    }
+    // A refresh can drop the selected workspace entirely (last row deleted or
+    // unarchived). DropdownButton asserts on a value with no matching item,
+    // so an orphaned selection falls back to 所有项目 instead of crashing, and
+    // clears [_archiveProject] after the frame so a later reappearance does
+    // not silently re-engage the dropped filter.
+    final projectOptions = <String, String>{};
+    for (final (ws, _) in all) {
+      final key = workspaceKeyOf(ws);
+      // One option per workspace key: a duplicate entry key would make
+      // DropdownButton assert on two matching items.
+      if (key != null) {
+        projectOptions.putIfAbsent(key, () => workspaceTitle(ws));
+      }
+    }
+    final projectValue =
+        _archiveProject == 'all' || projectOptions.containsKey(_archiveProject)
+            ? _archiveProject
+            : 'all';
+    if (projectValue != _archiveProject) {
+      final stale = _archiveProject;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _archiveProject == stale) {
+          _archiveProject = 'all';
+        }
+      });
+    }
+    final groups = _filteredArchiveGroups(all, project: projectValue);
+    final filtered = _archiveQuery.trim().isNotEmpty || projectValue != 'all';
+    // Delete entry: the four-phase permanent-delete path on 3.18.0+, the
+    // 3.17.x soft-hide batch flow otherwise (which goes straight to its own
+    // confirmation dialog, no precheck layer). A degraded link (precheck
+    // found no permanent-delete pair) reads as the legacy path too. Below
+    // 3.17.1 neither capability is on and no entry renders.
+    final permanent =
+        session.capabilities.archivedPermanentDelete &&
+            session.windowControllerAvailable;
+    final showDeleteEntry =
+        groups.isNotEmpty &&
+            (permanent || session.capabilities.archivedDelete);
     final widgets = <Widget>[
-      // 「全部删除」entry (desktop 3.17.1 deleteArchivedTasks; the official
-      // web's archive-delete-all is the same view-level destructive button).
-      // Hidden below the capability gate — the method only ships in 3.17.1.
-      if (session.capabilities.archivedDelete && total > 0)
+      SearchField(
+        controller: _archiveSearchCtrl,
+        hintText: tr(context, 'tasks.archive.searchHint'),
+        clearLabel: tr(context, 'tasks.archive.clearSearch'),
+        onChanged: (value) => setState(() => _archiveQuery = value),
+        onClear: () => setState(() => _archiveQuery = ''),
+      ),
+      const SizedBox(height: 8),
+      Row(
+        children: [
+          Expanded(
+            child: DropdownField<String>(
+              key: const ValueKey('archive-project-filter'),
+              value: projectValue,
+              decoration: InputDecoration(labelText: tr(context, 'tasks.archive.projectLabel')),
+              items: [
+                DropdownMenuItem(
+                  value: 'all',
+                  child: Text(
+                    tr(context, 'tasks.archive.allProjects'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                for (final MapEntry(key: key, value: title)
+                    in projectOptions.entries)
+                  DropdownMenuItem(
+                    value: key,
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: (v) =>
+                  setState(() => _archiveProject = v ?? _archiveProject),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: DropdownField<String>(
+              key: const ValueKey('archive-sort'),
+              value: _archiveSort,
+              decoration: InputDecoration(labelText: tr(context, 'tasks.tidy.sortLabel')),
+              items: [
+                DropdownMenuItem(
+                  value: 'updated',
+                  child: Text(
+                    tr(context, 'tasks.tidy.sort.updated'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                DropdownMenuItem(
+                  value: 'created',
+                  child: Text(
+                    tr(context, 'tasks.tidy.sort.created'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+              onChanged: (v) {
+                final next = v ?? _archiveSort;
+                if (next == _archiveSort) return;
+                setState(() => _archiveSort = next);
+                _saveOrganizePrefs();
+              },
+            ),
+          ),
+        ],
+      ),
+      if (showDeleteEntry)
         Padding(
           padding: const EdgeInsets.only(top: 4),
-          child: Row(
-            children: [
-              const Spacer(),
-              TextButton(
-                onPressed: () => _clearArchiveDialog(session, groups),
-                style: TextButton.styleFrom(
-                  foregroundColor: ZInk.dangerTone(context),
-                ),
-                child: Text(tr(context, 'tasks.archive.deleteAll')),
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () => permanent
+                  ? _clearArchiveDialog(session, groups)
+                  : _clearArchiveAllLegacy(session, groups),
+              style: TextButton.styleFrom(
+                foregroundColor: ZInk.dangerTone(context),
               ),
-            ],
+              child: Text(
+                tr(
+                  context,
+                  permanent
+                      ? (filtered
+                          ? 'tasks.archive.deleteFiltered'
+                          : 'tasks.archive.permDeleteAll')
+                      : (filtered
+                          ? 'tasks.archive.deleteFilteredLegacy'
+                          : 'tasks.archive.deleteAll'),
+                ),
+              ),
+            ),
           ),
         ),
     ];
@@ -2201,13 +2368,15 @@ class _TaskListPageState extends State<TaskListPage>
             ),
         ]);
     }
-    if (total == 0) {
+    if (groups.isEmpty) {
+      // The archive itself has rows, but the filter matched none: keep the
+      // controls (so the filter can be relaxed) and say so in the list slot.
       widgets.add(
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 32),
           child: Center(
             child: Text(
-              tr(context, 'tasks.archive.empty'),
+              tr(context, 'tasks.archive.noResults'),
               style: ZType.body.copyWith(color: ZInk.faint(context)),
             ),
           ),
@@ -2227,7 +2396,11 @@ class _TaskListPageState extends State<TaskListPage>
   /// rows are keyed to the default group; their archived rows already
   /// surface under that group (no draft header) — [_orderedWorkspaces]
   /// filters those workspaces out.
-  List<(Map<String, dynamic>, List<SessionEntry>)> _archiveGroups(
+  ///
+  /// UNFILTERED: backs the project dropdown's options and the "archive itself
+  /// is empty" verdict, so picking a project cannot collapse the option list.
+  /// Keeps the home ordering — [_filteredArchiveGroups] applies [_archiveSort].
+  List<(Map<String, dynamic>, List<SessionEntry>)> _allArchiveGroups(
       DeviceSession session, TaskDirectory directory) {
     final groups = <(Map<String, dynamic>, List<SessionEntry>)>[];
     for (final ws in _orderedWorkspaces(session, directory)) {
@@ -2244,27 +2417,62 @@ class _TaskListPageState extends State<TaskListPage>
     return groups;
   }
 
+  /// [_allArchiveGroups] narrowed by the filter row (design 11-24 §5.2):
+  /// project scope first, then the title-only case-insensitive search, then
+  /// the archive ordering. Shared by the list and the delete dialog.
+  /// Deliberately no debounce — the archive is one local full read.
+  ///
+  /// [project] is the resolved dropdown value (the view passes 所有项目 for an
+  /// orphaned selection) rather than [_archiveProject], so the list can never
+  /// disagree with the control.
+  List<(Map<String, dynamic>, List<SessionEntry>)> _filteredArchiveGroups(
+    List<(Map<String, dynamic>, List<SessionEntry>)> all, {
+    required String project,
+  }) {
+    final query = _archiveQuery.trim().toLowerCase();
+    final result = <(Map<String, dynamic>, List<SessionEntry>)>[];
+    for (final (ws, entries) in all) {
+      if (project != 'all' && workspaceKeyOf(ws) != project) {
+        continue;
+      }
+      final kept = query.isEmpty
+          ? entries
+          : [
+              for (final e in entries)
+                if (e.title.toLowerCase().contains(query)) e,
+            ];
+      if (kept.isNotEmpty) {
+        result.add((ws, _sortedEntries(kept, sortBy: _archiveSort)));
+      }
+    }
+    return result;
+  }
+
   /// 「全部删除」entry of the archive view.
   ///
-  /// ≥3.18.0 takes the three-phase path (design 11-11 §4): one dialog that
-  /// previews every taskId in place (progress, cancellable), flips to the
-  /// confirmation state (deletable count + per-task deleteItem lines), then
-  /// executes one by one with the same counter. Aggregation is per-task
-  /// status — deleted → succeeded, blocked → skipped, incomplete / throw →
-  /// failed — reusing the official `archives.result` three-placeholder copy.
+  /// ≥3.18.0 takes the four-phase path (design 11-24 §4): one dialog that
+  /// prechecks every taskId (progress, cancellable), shows the three-section
+  /// confirmation, then executes one by one. Aggregation is per-task status —
+  /// deleted → succeeded, blocked → skipped, incomplete / throw → failed —
+  /// reusing the official `archives.result` three-placeholder copy.
   ///
-  /// Preview-phase degrade (unknown method) falls back to the pre-3.18.0
-  /// per-workspace batch delete below; execute-phase failures NEVER fall
-  /// back (already-deleted ids would be re-counted as skipped).
-  Future<void> _clearArchiveDialog(
+  /// [groups] is the archive view's filtered scope (design 11-24 §5.3), so
+  /// the confirmation count and the wire batches always describe the rows the
+  /// list is showing.
+  ///
+  /// Returns `true` when the call went through the legacy batch flow: either
+  /// the session was already degraded before the dialog opened, or the
+  /// precheck found the desktop lacks the permanent-delete pair (design
+  /// 11-24 §4.5; execute-phase failures never fall back).
+  Future<bool> _clearArchiveDialog(
     DeviceSession session,
     List<(Map<String, dynamic>, List<SessionEntry>)> groups,
   ) async {
     final total = groups.fold<int>(0, (n, g) => n + g.$2.length);
-    if (total == 0) return;
+    if (total == 0) return false;
     if (!session.windowControllerAvailable) {
       await _clearArchiveAllLegacy(session, groups);
-      return;
+      return true;
     }
 
     final titles = {
@@ -2274,7 +2482,7 @@ class _TaskListPageState extends State<TaskListPage>
               ? tr(context, 'tasks.untitled')
               : e.title,
     };
-    final outcome = await showDialog<_ArchiveClearOutcome>(
+    final degraded = await showDialog<bool>(
       context: context,
       useRootNavigator: false,
       builder: (_) => _ArchiveClearDialog(
@@ -2284,47 +2492,26 @@ class _TaskListPageState extends State<TaskListPage>
             for (final e in entries) e.sessionId,
         ],
         titles: titles,
+        onExecuted: (deletedIds) async {
+          await _runOp(() async {
+            await _reloadTasks(session);
+            if (!mounted) return;
+            if (deletedIds.contains(_paneSessionId)) {
+              setState(() {
+                _paneSessionId = null;
+                _paneTitle = null;
+              });
+            }
+          });
+        },
       ),
     );
-    if (!mounted || outcome == null) return;
-
-    switch (outcome) {
-      case _ArchiveClearDegraded():
-        await _clearArchiveAllLegacy(session, groups);
-      case _ArchiveClearUnavailable():
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(_archiveFailureCopy(context, 'blocked', null)),
-          ),
-        );
-      case _ArchiveClearDone(
-          :final ok,
-          :final failed,
-          :final skipped,
-          :final deletedIds,
-        ):
-        await _runOp(() async {
-          await _reloadTasks(session);
-          if (!mounted) return;
-          if (deletedIds.contains(_paneSessionId)) {
-            setState(() {
-              _paneSessionId = null;
-              _paneTitle = null;
-            });
-          }
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                trP(context, 'tasks.archive.result', [
-                  '$ok',
-                  '$failed',
-                  '$skipped',
-                ]),
-              ),
-            ),
-          );
-        });
-    }
+    if (!mounted || degraded != true) return false;
+    // Flip the archive view entry to the legacy copy/route immediately so a
+    // cancelled legacy confirmation does not leave stale permanent-delete copy.
+    setState(() {});
+    await _clearArchiveAllLegacy(session, groups);
+    return true;
   }
 
   /// Pre-3.18.0 batch delete (`deleteArchivedTasks`, desktop 3.17.1). One
@@ -4320,71 +4507,66 @@ class _ArchivedDeleteDialogState extends State<_ArchivedDeleteDialog> {
   }
 }
 
-/// Outcome of [_ArchiveClearDialog]: preview-degraded (unknown method → the
-/// legacy batch path), controller unavailable for another reason
-/// (`session-data.unavailable` → official unavailable toast), or a completed
-/// run with the three per-status counters plus the deleted id set.
-sealed class _ArchiveClearOutcome {
-  const _ArchiveClearOutcome();
-}
+/// Phase of [_ArchiveClearDialog] (design 11-24 §4.1): precheck progress →
+/// three-section confirmation → strictly serial execute → result summary.
+enum _ArchiveClearPhase { checking, confirming, running, result }
 
-class _ArchiveClearDegraded extends _ArchiveClearOutcome {
-  const _ArchiveClearDegraded();
-}
+/// One result line of the execute phase (design §4.3): the task title plus
+/// whether the row succeeded, was skipped, or failed.
+enum _ArchiveClearRowStatus { deleted, skipped, failed }
 
-class _ArchiveClearUnavailable extends _ArchiveClearOutcome {
-  const _ArchiveClearUnavailable();
-}
-
-class _ArchiveClearDone extends _ArchiveClearOutcome {
-  const _ArchiveClearDone({
-    required this.ok,
-    required this.failed,
-    required this.skipped,
-    required this.deletedIds,
-  });
-
-  final int ok;
-  final int failed;
-  final int skipped;
-  final Set<String> deletedIds;
-}
-
-/// One dialog for「全部删除」that previews every taskId in place, then flips
-/// to confirmation, then executes one by one updating the same counter
-/// (design 11-11 §4; the official flow does the same per task, only the
-/// shell is one dialog instead of N).
+/// One dialog for「全部删除」that prechecks every taskId in place, shows the
+/// three-section confirmation, then executes one by one (design 11-24 §4).
 ///
-/// - Popping while previewing abandons the operation (no execute runs).
-/// - All-blocked preview (nothing deletable) skips confirmation entirely and
-///   reports the all-skipped aggregate straight into the existing
-///   `archives.result` toast.
-/// - An execute that throws counts as that task's FAILED and stops the loop
-///   — never falls back to the legacy batch (already-deleted ids would be
-///   double-counted).
+/// - Popping while checking abandons the operation (no execute runs).
+/// - All-blocked preview still shows confirmation with a disabled confirm
+///   button (nothing is deleted, the result phase is not entered).
+/// - Every execute outcome is recorded and the loop never stops; `onExecuted`
+///   runs before the result phase so the page reloads behind the summary.
+/// - The dialog returns `true` ONLY when the precheck discovered the desktop
+///   lacks the permanent-delete pair: the page then falls back to the legacy
+///   batch flow.
 class _ArchiveClearDialog extends StatefulWidget {
   const _ArchiveClearDialog({
     required this.session,
     required this.taskIds,
     required this.titles,
+    required this.onExecuted,
   });
 
   final DeviceSession session;
   final List<String> taskIds;
   final Map<String, String> titles;
+  final Future<void> Function(Set<String> deletedIds) onExecuted;
 
   @override
   State<_ArchiveClearDialog> createState() => _ArchiveClearDialogState();
 }
 
 class _ArchiveClearDialogState extends State<_ArchiveClearDialog> {
-  /// taskId → preview for the tasks that passed the precheck.
+  static const int _batchSize = 5;
+
+  _ArchiveClearPhase _phase = _ArchiveClearPhase.checking;
+
+  /// taskId → precheck result, filled in input order as batches complete.
+  final Map<String, ArchivalPrecheckResult> _results = {};
+
+  /// taskId → preview for the tasks that passed the precheck (deletable).
   final Map<String, ArchivalDeletionPreview> _previews = {};
+
   final Set<String> _skippedIds = {};
   final Set<String> _deletedIds = {};
+
+  /// Rows whose precheck itself failed (`error.code`): counted as FAILED in
+  /// the summary (design §4.4 — blocked rows count as skipped).
+  final Set<String> _precheckFailedIds = {};
+
+  /// Result-phase detail lines, in execute order.
+  final List<(String, _ArchiveClearRowStatus, String?)> _details = [];
+
   int _checked = 0;
-  bool _confirming = false;
-  bool _running = false;
+  int _failed = 0;
+  int _ok = 0;
 
   @override
   void initState() {
@@ -4392,48 +4574,63 @@ class _ArchiveClearDialogState extends State<_ArchiveClearDialog> {
     unawaited(_runPreview());
   }
 
+  String _titleOf(String taskId) =>
+      widget.titles[taskId] ?? tr(context, 'tasks.untitled');
+
+  /// Child-session count of one delete line: `sessionIds` minus the root,
+  /// never negative (design §4.2).
+  int _childSessionCount(List<String> sessionIds) =>
+      sessionIds.isEmpty ? 0 : sessionIds.length - 1;
+
   Future<void> _runPreview() async {
-    for (final id in widget.taskIds) {
+    for (var start = 0; start < widget.taskIds.length; start += _batchSize) {
       if (!mounted) return;
+      final end = (start + _batchSize < widget.taskIds.length)
+          ? start + _batchSize
+          : widget.taskIds.length;
+      final batch = widget.taskIds.sublist(start, end);
+      final List<ArchivalPrecheckResult> results;
       try {
-        final preview = await widget.session.previewArchiveDeletion(id);
-        if (!mounted) return;
-        if (preview.blockedReason != null) {
-          _skippedIds.add(id);
-        } else {
-          _previews[id] = preview;
-        }
+        results = await widget.session.previewArchiveDeletionBatch(
+          batch,
+          isCancelled: () => !mounted,
+        );
       } on ArchivalPreviewUnavailable {
+        // Desktop lacks the single method too — the whole flow degrades.
         if (!mounted) return;
-        Navigator.of(context).pop(const _ArchiveClearDegraded());
-        return;
-      } catch (_) {
-        if (!mounted) return;
-        Navigator.of(context).pop(const _ArchiveClearUnavailable());
+        Navigator.of(context).pop(true);
         return;
       }
-      _checked++;
+      // A cancelled batch returns a prefix shorter than the input; the dialog
+      // was popped, so drop it.
+      if (!mounted || results.length != batch.length) return;
+      for (var i = 0; i < batch.length; i++) {
+        _results[batch[i]] = results[i];
+      }
+      _checked += batch.length;
       setState(() {});
     }
     if (!mounted) return;
-    if (_previews.isEmpty) {
-      // Nothing deletable: no confirmation, report the all-skipped aggregate
-      // straight away (the official shape counts blocked rows as skipped).
-      Navigator.of(context).pop(_ArchiveClearDone(
-        ok: 0,
-        failed: 0,
-        skipped: widget.taskIds.length,
-        deletedIds: const {},
-      ));
-      return;
+    for (final id in widget.taskIds) {
+      final result = _results[id];
+      final preview = result?.preview;
+      if (preview != null && preview.blockedReason == null) {
+        _previews[id] = preview;
+        continue;
+      }
+      // Two distinct「本次无法删除」kinds (design §4.4): a blocked preview
+      // counts as SKIPPED, a precheck error as FAILED.
+      if (preview != null) {
+        _skippedIds.add(id);
+      } else {
+        _precheckFailedIds.add(id);
+      }
     }
-    setState(() => _confirming = true);
+    setState(() => _phase = _ArchiveClearPhase.confirming);
   }
 
   Future<void> _runExecute() async {
-    setState(() => _running = true);
-    var ok = 0;
-    var failed = 0;
+    setState(() => _phase = _ArchiveClearPhase.running);
     for (final id in _previews.keys.toList()) {
       if (!mounted) return;
       try {
@@ -4442,42 +4639,82 @@ class _ArchiveClearDialogState extends State<_ArchiveClearDialog> {
         if (!mounted) return;
         switch (res.status) {
           case 'deleted':
-            ok++;
+            _ok++;
             _deletedIds.addAll(res.sessionIds);
+            _details.add((
+              id,
+              _ArchiveClearRowStatus.deleted,
+              '${res.retainedArtifacts}',
+            ));
           case 'blocked':
-            // Preview said deletable but the desktop refused: a skip.
             _skippedIds.add(id);
+            _details.add((id, _ArchiveClearRowStatus.skipped, res.reason));
           default:
-            failed++;
+            _failed++;
+            _details.add((id, _ArchiveClearRowStatus.failed, null));
         }
-      } on ArchivalPreviewUnavailable {
-        // Cross-version race at worst: count this task as failed and STOP.
-        failed++;
-        break;
       } catch (_) {
-        failed++;
-        break;
+        // Every outcome is per-row data: never stop the loop.
+        if (!mounted) return;
+        _failed++;
+        _details.add((id, _ArchiveClearRowStatus.failed, null));
       }
       setState(() {});
     }
     if (!mounted) return;
-    Navigator.of(context).pop(_ArchiveClearDone(
-      ok: ok,
-      failed: failed,
-      skipped: _skippedIds.length,
-      deletedIds: _deletedIds,
-    ));
+    await widget.onExecuted(_deletedIds);
+    if (!mounted) return;
+    setState(() => _phase = _ArchiveClearPhase.result);
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!_confirming) {
-      // Preview state: EVERY taskId gets checked before the user can
-      // confirm; popping abandons the whole operation.
+    if (_phase == _ArchiveClearPhase.result) {
+      // Result phase: summary line + one detail row per executed task
+      // (design §4.4; no title, the official dialog starts at the summary).
+      return AlertDialog(
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 8, 4, 14),
+                child: Text(
+                  trP(context, 'tasks.archive.result', [
+                    '$_ok',
+                    '${_failed + _precheckFailedIds.length}',
+                    '${_skippedIds.length}',
+                  ]),
+                  style: ZType.bodyStrong,
+                ),
+              ),
+              for (final (id, status, extra) in _details)
+                _archiveClearResultRow(
+                  context,
+                  _titleOf(id),
+                  status,
+                  extra,
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(tr(context, 'common.close')),
+          ),
+        ],
+      );
+    }
+
+    if (_phase == _ArchiveClearPhase.checking) {
+      // Checking: EVERY taskId gets checked before the user can confirm;
+      // popping abandons the whole operation (design §4.1).
       return AlertDialog(
         title: Text(trP(
           context,
-          'tasks.archive.deleteTitle',
+          'tasks.archive.permDeleteTitle',
           ['${widget.taskIds.length}'],
         )),
         content: SingleChildScrollView(
@@ -4490,6 +4727,11 @@ class _ArchiveClearDialogState extends State<_ArchiveClearDialog> {
                 'tasks.archive.checking',
                 ['$_checked', '${widget.taskIds.length}'],
               )),
+              const SizedBox(height: 4),
+              Text(
+                tr(context, 'tasks.archive.checkingDescription'),
+                style: ZType.sub.copyWith(color: ZInk.soft(context)),
+              ),
               const SizedBox(height: 12),
               LinearProgressIndicator(
                 value: widget.taskIds.isEmpty
@@ -4501,7 +4743,7 @@ class _ArchiveClearDialogState extends State<_ArchiveClearDialog> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(context).pop(),
+            onPressed: () => Navigator.of(context).pop(false),
             child: Text(tr(context, 'common.cancel')),
           ),
           FilledButton(
@@ -4509,60 +4751,319 @@ class _ArchiveClearDialogState extends State<_ArchiveClearDialog> {
               backgroundColor: Theme.of(context).colorScheme.error,
             ),
             onPressed: null,
-            child: Text(tr(context, 'tasks.archive.deleteAll')),
+            child: Text(tr(context, 'tasks.archive.checkingShort')),
           ),
         ],
       );
     }
 
-    // Confirmation state: deletable count + one deleteItem line per task
-    // ($0/$1/$2 = title / children / files in the official order).
-    final lines = _previews.entries.toList();
-    return AlertDialog(
-      title: Text(trP(
-        context,
-        'tasks.archive.deleteTitle',
-        ['${_previews.length}'],
-      )),
-      content: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = 0; i < lines.length; i++)
-              Padding(
-                padding: EdgeInsets.only(top: i == 0 ? 0 : 6),
-                child: Text(trP(
-                  context,
-                  'tasks.archive.deleteItem',
-                  [
-                    widget.titles[lines[i].key] ?? '',
-                    '${lines[i].value.sessionIds.length - 1}',
-                    '${lines[i].value.deletedFiles}',
-                  ],
-                )),
+    // Confirmation / running: same three-section list stays visible; only the
+    // actions change. Running (and PopScope) forbid closing mid-execute.
+    return PopScope<Object?>(
+      canPop: _phase != _ArchiveClearPhase.running,
+      child: AlertDialog(
+        title: Text(trP(
+          context,
+          'tasks.archive.permDeleteTitle',
+          ['${_previews.length}'],
+        )),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                tr(context, 'tasks.archive.permDeleteDescription'),
+                style: ZType.body.copyWith(color: ZInk.soft(context)),
               ),
-          ],
+              const SizedBox(height: 18),
+              _archiveClearDeleteSection(context),
+              const SizedBox(height: 18),
+              _archiveClearKeepSection(context),
+              const SizedBox(height: 18),
+              _archiveClearCannotSection(context),
+              const SizedBox(height: 4),
+            ],
+          ),
         ),
+        actions: [
+          TextButton(
+            onPressed: _phase == _ArchiveClearPhase.running
+                ? null
+                : () => Navigator.of(context).pop(false),
+            child: Text(tr(context, 'common.cancel')),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+            onPressed: (_phase == _ArchiveClearPhase.running ||
+                    _previews.isEmpty)
+                ? null
+                : _runExecute,
+            child: Text(
+              _phase == _ArchiveClearPhase.running
+                  ? tr(context, 'tasks.archive.working')
+                  : trP(
+                      context,
+                      'tasks.archive.deleteCount',
+                      ['${_previews.length}'],
+                    ),
+            ),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _running ? null : () => Navigator.of(context).pop(),
-          child: Text(tr(context, 'common.cancel')),
+    );
+  }
+
+  /// One confirmation-section header (design §4.2 visual spec): an 18px icon
+  /// in [ZInk.iconNeutral], 8px gap, then the [ZType.heading] label.
+  Widget _archiveClearSectionTitle(
+    BuildContext context,
+    IconData icon,
+    String label,
+  ) {
+    return Row(
+      children: [
+        Icon(icon, size: 18, color: ZInk.iconNeutral(context)),
+        const SizedBox(width: 8),
+        Expanded(child: Text(label, style: ZType.heading)),
+      ],
+    );
+  }
+
+  /// The official「无」for an empty section: [ZType.sub], [ZInk.muted],
+  /// 4px padding (design §4.2 visual spec).
+  Widget _archiveClearNone(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(4),
+      child: Text(
+        tr(context, 'tasks.archive.none'),
+        style: ZType.sub.copyWith(color: ZInk.muted(context)),
+      ),
+    );
+  }
+
+  /// One confirmation-list line (design §4.2 visual spec): 8/4 vertical and
+  /// horizontal padding in [ZType.body]; an optional 16px leading icon with
+  /// an 8px gap, tinted like the text. [left] widens the inset so the two
+  /// fixed notes line up with the icon rows' text.
+  Widget _archiveClearLine(
+    BuildContext context,
+    String text, {
+    IconData? icon,
+    Color? color,
+    double left = 4,
+  }) {
+    final effective = color ?? ZInk.solid(context);
+    final style = ZType.body.copyWith(color: effective);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(left, 8, 4, 8),
+      child: icon == null
+          ? Text(text, style: style)
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(icon, size: 16, color: effective),
+                const SizedBox(width: 8),
+                Expanded(child: Text(text, style: style)),
+              ],
+            ),
+    );
+  }
+
+  /// 「将删除」: one `deleteItem` line per deletable preview.
+  Widget _archiveClearDeleteSection(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _archiveClearSectionTitle(
+          context,
+          ZSymbols.delete,
+          tr(context, 'tasks.archive.willDelete'),
         ),
-        FilledButton(
-          style: FilledButton.styleFrom(
-            backgroundColor: Theme.of(context).colorScheme.error,
+        const SizedBox(height: 8),
+        if (_previews.isEmpty)
+          _archiveClearNone(context)
+        else
+          for (final MapEntry(key: id, value: preview) in _previews.entries)
+            _archiveClearLine(
+              context,
+              trP(
+                context,
+                'tasks.archive.deleteItem',
+                [
+                  _titleOf(id),
+                  '${_childSessionCount(preview.sessionIds)}',
+                  '${preview.deletedFiles}',
+                ],
+              ),
+            ),
+      ],
+    );
+  }
+
+  /// 「将保留」: every independent fork, every retained attachment, then the
+  /// two fixed notes (design §4.2).
+  Widget _archiveClearKeepSection(BuildContext context) {
+    final forks = <ArchivalSessionRef>[
+      for (final p in _previews.values) ...p.forks,
+    ];
+    final artifacts = <ArchivalRetainedArtifact>[
+      for (final p in _previews.values) ...p.retainedArtifacts,
+    ];
+    final rows = <Widget>[
+      for (final fork in forks)
+        _archiveClearLine(
+          context,
+          trP(
+            context,
+            'tasks.archive.keepFork',
+            [fork.title.trim().isEmpty ? fork.sessionId : fork.title],
           ),
-          onPressed: _running ? null : _runExecute,
-          child: Text(
-            _running
-                ? trP(context, 'tasks.archive.checking',
-                    ['$_checked', '${widget.taskIds.length}'])
-                : tr(context, 'tasks.archive.deleteAll'),
+          icon: ZSymbols.fork_right,
+        ),
+      for (final artifact in artifacts)
+        _archiveClearLine(
+          context,
+          trP(
+            context,
+            'tasks.archive.keepAttachment',
+            [
+              artifact.fileName,
+              artifact.referrers.isEmpty
+                  ? tr(context, 'tasks.archive.previousReference')
+                  : artifact.referrers
+                      .map((r) =>
+                          r.title.trim().isEmpty ? r.sessionId : r.title)
+                      .join(', '),
+            ],
           ),
+          icon: ZSymbols.attach_file,
+        ),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _archiveClearSectionTitle(
+          context,
+          ZSymbols.fork_right,
+          tr(context, 'tasks.archive.willKeep'),
+        ),
+        const SizedBox(height: 8),
+        if (rows.isEmpty)
+          _archiveClearNone(context)
+        else
+          ...rows,
+        _archiveClearLine(
+          context,
+          tr(context, 'tasks.archive.keepShares'),
+          color: ZInk.soft(context),
+          left: 28,
+        ),
+        _archiveClearLine(
+          context,
+          tr(context, 'tasks.archive.keepExternal'),
+          color: ZInk.soft(context),
+          left: 28,
         ),
       ],
+    );
+  }
+
+  /// Why [id] sits in「本次无法删除」: its blocked reason, or the batch error
+  /// code when the precheck itself failed.
+  String? _cannotReasonOf(String id) {
+    final result = _results[id];
+    return result?.preview?.blockedReason ?? result?.errorCode;
+  }
+
+  /// 「本次无法删除」: blocked previews and precheck failures, each with its
+  /// reason through [_archiveFailureCopy] (design §4.2).
+  Widget _archiveClearCannotSection(BuildContext context) {
+    final blocked = <String>[
+      for (final id in widget.taskIds)
+        if (!_previews.containsKey(id)) id,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _archiveClearSectionTitle(
+          context,
+          ZSymbols.warning_amber,
+          tr(context, 'tasks.archive.cannotDelete'),
+        ),
+        const SizedBox(height: 8),
+        if (blocked.isEmpty)
+          _archiveClearNone(context)
+        else
+          for (final id in blocked)
+            _archiveClearLine(
+              context,
+              '${_titleOf(id)} — '
+              '${_archiveFailureCopy(context, 'blocked', _cannotReasonOf(id))}',
+            ),
+      ],
+    );
+  }
+
+  /// One result-phase detail line (design §4.3): a 16px status icon, the task
+  /// text, and the retained-attachment count / blocked reason / incomplete
+  /// retry copy (design §4.4 visual spec).
+  Widget _archiveClearResultRow(
+    BuildContext context,
+    String title,
+    _ArchiveClearRowStatus status,
+    String? extra,
+  ) {
+    final (IconData icon, Color iconColor, Color textColor) = switch (status) {
+      _ArchiveClearRowStatus.deleted => (
+          ZSymbols.check,
+          ZInk.successTone(context),
+          ZInk.solid(context),
+        ),
+      _ArchiveClearRowStatus.failed => (
+          ZSymbols.warning_amber,
+          ZInk.warningTone(context),
+          ZInk.solid(context),
+        ),
+      _ArchiveClearRowStatus.skipped => (
+          ZSymbols.block,
+          ZInk.muted(context),
+          ZInk.soft(context),
+        ),
+    };
+    final String text;
+    switch (status) {
+      case _ArchiveClearRowStatus.deleted:
+        text = trP(
+          context,
+          'tasks.archive.deletedResult',
+          [title, extra ?? '0'],
+        );
+      case _ArchiveClearRowStatus.skipped:
+        text = '$title — ${_archiveFailureCopy(context, 'blocked', extra)}';
+      case _ArchiveClearRowStatus.failed:
+        text = '$title — ${_archiveFailureCopy(context, 'incomplete', null)}';
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 16, color: iconColor),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: ZType.body.copyWith(color: textColor),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -21,6 +21,8 @@ import 'package:zgo/protocol/desktop_capabilities.dart';
 /// | 10| `modelSelectionCatalog`       | 3.14.0    | snapshot         | unchanged        | -               | DS:2908              |
 /// | 11| `modelProviderUi`             | 3.14.0    | snapshot+verdict | unchanged        | providerVerdict | TL:893/894/903; MP:41/47 |
 /// | 12| `archivedDelete`              | 3.17.1    | liveThenSnapshot | (new 10-30)      | -               | TLP:2060-2076        |
+/// | 13| `conversationQuoteComment`    | 3.18.0    | liveThenSnapshot | (new 11-21)      | -               | DS:3876/3882         |
+/// | 14| `archivedPermanentDelete`     | 3.18.0    | liveThenSnapshot | (new 11-24)      | -               | TLP:_archiveView     |
 ///
 /// Step 2 is the shipped state: the `step2 source` column is authoritative
 /// and `_caps` mirrors it; the `step1 source` column records the frozen
@@ -68,6 +70,8 @@ final List<_Cap> _caps = [
       (c) => c.archivedDelete),
   _Cap('conversationQuoteComment', 3, 18, 0, CapabilitySource.liveThenSnapshot,
       (c) => c.conversationQuoteComment),
+  _Cap('archivedPermanentDelete', 3, 18, 0, CapabilitySource.liveThenSnapshot,
+      (c) => c.archivedPermanentDelete),
 ];
 
 RemoteConnectionParams _paramsOf(String? version) =>
@@ -189,6 +193,36 @@ void main() {
         reason: 'the live version is authoritative in both directions',
       );
     });
+
+    test(
+      'archivedPermanentDelete opens at 3.18.0, distinct from archivedDelete',
+      () {
+        // 3.17.1 serves only the soft-hide pair: the batch entry exists, the
+        // four-phase permanent delete does not.
+        final old = _capsOf('3.17.1', live: null);
+        expect(old.archivedDelete, isTrue);
+        expect(old.archivedPermanentDelete, isFalse);
+        expect(_capsOf('3.17.9', live: null).archivedPermanentDelete, isFalse);
+        final newDesktop = _capsOf('3.18.0', live: null);
+        expect(newDesktop.archivedDelete, isTrue);
+        expect(newDesktop.archivedPermanentDelete, isTrue);
+        expect(
+          _capsOf('3.17.1', live: '3.18.0').archivedPermanentDelete,
+          isTrue,
+          reason: 'a stale link snapshot must not hide a running 3.18 desktop',
+        );
+        expect(
+          _capsOf('3.18.0', live: '3.17.1').archivedPermanentDelete,
+          isFalse,
+          reason: 'the live version is authoritative in both directions',
+        );
+        expect(
+          _capsOf('3.18.0', live: '3.18.0-beta').archivedPermanentDelete,
+          isFalse,
+          reason: 'unparsable live version must not fall back to 3.18 snapshot',
+        );
+      },
+    );
   });
 
   group('frozen capabilities', () {
