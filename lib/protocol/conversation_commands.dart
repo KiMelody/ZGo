@@ -196,6 +196,16 @@ abstract interface class ConversationCommands {
   /// Cancels a background work item (terminal / subagent banner ✕).
   Future<dynamic> cancelBackgroundWork(String sessionId, String workId);
 
+  /// Reads one poll of a background bash work item's live output
+  /// (`backgroundBashOutputV4`, desktop 4.0.0). The transport probes the
+  /// method at runtime; a desktop without the method (or refusing it)
+  /// answers an [BackgroundBashOutput.isUnsupported] result instead of
+  /// throwing.
+  Future<BackgroundBashOutput> backgroundBashOutput(
+    String sessionId, {
+    required String workId,
+  });
+
   /// Answers the `workspaceHookReview` interaction (3.12.3 workspace
   /// hooks); [reviewItemIds] carries the checked hooks.
   Future<dynamic> respondWorkspaceHookReview(
@@ -283,6 +293,30 @@ abstract interface class ConversationCommands {
   /// binding a chain's resend back to the chip that waits on it. Internal
   /// transitions and `switchModelConfig` are never emitted.
   Stream<CommandLedgerOutcome> get commandOutcomes;
+}
+
+/// One `backgroundBashOutputV4` answer (desktop 4.0.0, task
+/// 11-24-alignment-core-gaps R3): `{kind: 'output', status, output}` while
+/// the work item is observable, `{kind: 'unsupported', workId}` when the
+/// desktop runtime cannot serve the read. `kind` values other than those
+/// two (or an unparseable answer) mean the item is gone / unavailable;
+/// callers stop polling and show their error state.
+class BackgroundBashOutput {
+  final String kind;
+  final String status;
+  final String output;
+
+  const BackgroundBashOutput({
+    required this.kind,
+    this.status = '',
+    this.output = '',
+  });
+
+  bool get isOutput => kind == 'output';
+
+  bool get isUnsupported => kind == 'unsupported';
+
+  bool get isRunning => isOutput && status == 'running';
 }
 
 /// Whether a `stop` ack is the desktop's "the expected foreground execution

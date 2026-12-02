@@ -193,6 +193,7 @@ Widget _pillsApp(
   bool sideChat = false,
   BackgroundActivityGate? activity,
   ({int bash, int workflow, int subagent}) Function()? runningWorkCounts,
+  int unreadCompletedCount = 0,
   VoidCallback? onOpenBackgroundWorks,
   Future<void> Function(String sessionId)? onPauseGoal,
   Future<void> Function(String sessionId)? onResumeGoal,
@@ -220,6 +221,7 @@ Widget _pillsApp(
                 ),
             runningWorkCounts: runningWorkCounts ??
                 () => (bash: 0, workflow: 0, subagent: 0),
+            unreadCompletedCount: unreadCompletedCount,
             onOpenBackgroundWorks: onOpenBackgroundWorks,
             sideChat: sideChat,
             onPauseGoal: onPauseGoal ?? (_) async {},
@@ -1124,6 +1126,87 @@ void main() {
       expect(find.text('活跃中'), findsOneWidget);
       expect(find.text('2'), findsOneWidget);
       expect(find.byIcon(ZSymbols.smart_toy), findsOneWidget);
+    });
+
+    testWidgets('completed activities alone keep the pill with their count',
+        (tester) async {
+      final gate = BackgroundActivityGate(
+        window: const Duration(milliseconds: 100),
+      );
+      addTearDown(gate.dispose);
+      await tester.pumpWidget(_pillsApp(
+        _stateWith(const {}),
+        git: _gitController(_FakeGit(_cleanRepoHandler)),
+        settings: _ui(gitEnabled: false),
+        activity: gate,
+        unreadCompletedCount: 3,
+      ));
+      await tester.pump();
+
+      expect(find.text('已完成 3 项'), findsOneWidget);
+      expect(find.byTooltip('打开已完成的后台任务'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Semantics &&
+              w.properties.label == '打开后台任务：已完成 3 项',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byIcon(ZSymbols.smart_toy), findsOneWidget);
+    });
+
+    testWidgets('running and completed counts share one pill', (tester) async {
+      final gate = BackgroundActivityGate(
+        window: const Duration(milliseconds: 100),
+      );
+      addTearDown(gate.dispose);
+      await tester.pumpWidget(_pillsApp(
+        _stateWith(const {}),
+        git: _gitController(_FakeGit(_cleanRepoHandler)),
+        settings: _ui(gitEnabled: false),
+        activity: gate,
+        runningWorkCounts: () => (bash: 1, workflow: 0, subagent: 0),
+        unreadCompletedCount: 2,
+      ));
+      await tester.pump();
+
+      expect(find.text('运行中 1 · 已完成 2'), findsOneWidget);
+      expect(find.byTooltip('打开运行中与已完成的后台任务'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Semantics &&
+              w.properties.label == '打开后台任务：运行中 1 个，已完成 2 项',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the completed copy is real English', (tester) async {
+      final gate = BackgroundActivityGate(
+        window: const Duration(milliseconds: 100),
+      );
+      addTearDown(gate.dispose);
+      await tester.pumpWidget(_pillsApp(
+        _stateWith(const {}),
+        git: _gitController(_FakeGit(_cleanRepoHandler)),
+        settings: _ui(gitEnabled: false, locale: 'en-US'),
+        activity: gate,
+        unreadCompletedCount: 3,
+      ));
+      await tester.pump();
+
+      expect(find.text('3 completed'), findsOneWidget);
+      expect(find.byTooltip('Open completed background tasks'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Semantics &&
+              w.properties.label == 'Open background tasks: 3 completed',
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('the activity pill holds through the destroy window',

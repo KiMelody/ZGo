@@ -30,6 +30,7 @@ import 'confirm_gate.dart';
 import 'copy_mappings.dart';
 import 'diff_view.dart';
 import 'error_detail_sheet.dart';
+import 'file_read_result.dart';
 import 'git_panel.dart';
 import 'image_viewer_page.dart';
 import 'markdown_view.dart';
@@ -1617,6 +1618,14 @@ class ChatRow extends StatelessWidget {
         actions: actions,
       ),
       'timelineMarker' => _TimelineMarkerWidget(row: row),
+      // Desktop-produced artifact card (task 11-24-alignment-core-gaps R2):
+      // pdf/pptx/docx/xlsx/image/html/md/text; only `current` types with a
+      // preview surface open.
+      'artifact' => _ArtifactRow(
+        row: row,
+        conversation: conversation,
+        sessionId: sessionId,
+      ),
       // Unknown kinds must never disappear silently (R4/D3): protocol drift
       // otherwise leaves unexplained gaps in long conversations.
       _ => _UnsupportedRow(row: row),
@@ -2037,8 +2046,31 @@ class _AttachmentViewState extends State<_AttachmentView> {
   Uint8List? _imageBytes;
   bool _failed = false;
 
-  bool get _isImage =>
-      '${widget.attachment['mime'] ?? ''}'.startsWith('image/');
+  /// Re-entry guard of the non-image preview read: the card stays inert
+  /// while `attachmentRead` is in flight.
+  bool _opening = false;
+
+  String get _mime => '${widget.attachment['mime'] ?? ''}'.toLowerCase();
+
+  bool get _isImage => _mime.startsWith('image/');
+
+  String get _ref => '${widget.attachment['ref'] ?? ''}';
+
+  /// Non-image attachments open through the attachment read only when the
+  /// ref exists and the extension/mime has a preview surface (R1) — video,
+  /// audio and archive formats keep their inert card even without a suffix.
+  bool get _dispatchable =>
+      _ref.isNotEmpty &&
+      !_mime.startsWith('video/') &&
+      !_mime.startsWith('audio/') &&
+      ChatPreview.dispatchable('${widget.attachment['fileName'] ?? ''}');
+
+  /// Wire size when known (`size` on attachment rows, `sizeBytes` on the
+  /// artifact shape) — the pre-flight cap check.
+  int? get _knownSize {
+    final size = widget.attachment['size'] ?? widget.attachment['sizeBytes'];
+    return size is num ? size.toInt() : null;
+  }
 
   @override
   void initState() {
@@ -2060,11 +2092,52 @@ class _AttachmentViewState extends State<_AttachmentView> {
     }
   }
 
+  /// Pulls the whole attachment and hands it to the in-memory dispatch
+  /// (R1): over-cap payloads never reach a preview page.
+  Future<void> _openPreview() async {
+    if (_opening) return;
+    final fileName = '${widget.attachment['fileName'] ?? ''}';
+    final known = _knownSize;
+    if (known != null && known > previewReadCapBytes) {
+      _toast(tr(context, 'chat.preview.tooLarge'));
+      return;
+    }
+    setState(() => _opening = true);
+    try {
+      final res = await widget.conversation.conversationCommands.attachmentRead(
+        widget.sessionId,
+        ref: _ref,
+      );
+      if (!mounted) return;
+      setState(() => _opening = false);
+      if (res.bytes.length > previewReadCapBytes) {
+        _toast(tr(context, 'chat.preview.tooLarge'));
+        return;
+      }
+      await openAttachmentBytes(
+        context,
+        fileName: fileName,
+        bytes: res.bytes,
+        mimeType: res.mediaType ?? widget.attachment['mime'] as String?,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _opening = false);
+      _toast(trP(context, 'chat.attach.openFailed', [fileName]));
+    }
+  }
+
+  void _toast(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final fileName = '${widget.attachment['fileName'] ?? ''}';
     if (!_isImage) {
-      return Container(
+      final card = Container(
         margin: const EdgeInsets.only(bottom: 12),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
@@ -2074,11 +2147,18 @@ class _AttachmentViewState extends State<_AttachmentView> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              ZSymbols.insert_drive_file,
-              size: 16,
-              color: ZInk.muted(context),
-            ),
+            if (_opening)
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 1.5),
+              )
+            else
+              Icon(
+                ZSymbols.insert_drive_file,
+                size: 16,
+                color: ZInk.muted(context),
+              ),
             const SizedBox(width: 6),
             Flexible(
               child: Text(
@@ -2089,6 +2169,12 @@ class _AttachmentViewState extends State<_AttachmentView> {
             ),
           ],
         ),
+      );
+      if (!_dispatchable) return card;
+      return InkWell(
+        onTap: _opening ? null : _openPreview,
+        borderRadius: BorderRadius.circular(ZRadius.field),
+        child: card,
       );
     }
     if (_failed) {
@@ -2131,6 +2217,194 @@ class _AttachmentViewState extends State<_AttachmentView> {
       ),
     );
   }
+}
+
+/// Artifact types with a preview surface (R2). The office containers
+/// (pptx/docx/xlsx) have no page in this app and stay card-only.
+const _previewableArtifactTypes = {'image', 'pdf', 'html', 'md', 'text'};
+
+/// Artifact row (task 11-24-alignment-core-gaps R2): the artifact the
+/// desktop produced (pdf/pptx/docx/xlsx/image/html/md/text) renders as a
+/// card with its display name, type and size. Only `current` rows whose
+/// type has a preview surface open; the read path is the same
+/// `attachmentRead` + [openAttachmentBytes] pair the attachment card uses
+/// (`ref` alone — artifact rows carry no `target`/`attachmentIndex`).
+class _ArtifactRow extends StatefulWidget {
+  final Map<String, dynamic> row;
+  final ConversationPort conversation;
+  final String sessionId;
+
+  const _ArtifactRow({
+    required this.row,
+    required this.conversation,
+    required this.sessionId,
+  });
+
+  @override
+  State<_ArtifactRow> createState() => _ArtifactRowState();
+}
+
+class _ArtifactRowState extends State<_ArtifactRow> {
+  /// Re-entry guard while `attachmentRead` is in flight.
+  bool _opening = false;
+
+  String get _displayName {
+    for (final key in const ['displayName', 'logicalArtifactKey', 'ref']) {
+      final value = '${widget.row[key] ?? ''}'.trim();
+      if (value.isNotEmpty) return value;
+    }
+    return '';
+  }
+
+  String get _artifactType => '${widget.row['artifactType'] ?? ''}';
+
+  String get _ref => '${widget.row['ref'] ?? ''}';
+
+  String? get _mimeType => widget.row['mimeType'] as String?;
+
+  int? get _sizeBytes => (widget.row['sizeBytes'] as num?)?.toInt();
+
+  /// `state` is the single literal `current` on the 4.0.0 wire; anything
+  /// else is a future value — keep the card, drop the tap.
+  bool get _openable =>
+      '${widget.row['state'] ?? 'current'}' == 'current' &&
+      _ref.isNotEmpty &&
+      _previewableArtifactTypes.contains(_artifactType);
+
+  String? _effectiveArtifactMime(String? responseMediaType) {
+    final resMime = responseMediaType?.trim() ?? '';
+    if (resMime.isNotEmpty &&
+        !resMime.toLowerCase().startsWith('application/octet-stream')) {
+      return resMime;
+    }
+    final rowMime = _mimeType?.trim() ?? '';
+    if (rowMime.isNotEmpty &&
+        !rowMime.toLowerCase().startsWith('application/octet-stream')) {
+      return rowMime;
+    }
+    return switch (_artifactType) {
+      'pdf' => 'application/pdf',
+      'image' => 'image/png',
+      'html' => 'text/html',
+      'md' => 'text/markdown',
+      'text' => 'text/plain',
+      _ => null,
+    };
+  }
+
+  /// Pulls the artifact bytes and hands them to the in-memory dispatch;
+  /// same cap gate as the attachment card.
+  Future<void> _open() async {
+    if (!_openable || _opening) return;
+    final known = _sizeBytes;
+    if (known != null && known > previewReadCapBytes) {
+      _toast(tr(context, 'chat.preview.tooLarge'));
+      return;
+    }
+    setState(() => _opening = true);
+    try {
+      final res = await widget.conversation.conversationCommands.attachmentRead(
+        widget.sessionId,
+        ref: _ref,
+      );
+      if (!mounted) return;
+      setState(() => _opening = false);
+      if (res.bytes.length > previewReadCapBytes) {
+        _toast(tr(context, 'chat.preview.tooLarge'));
+        return;
+      }
+      await openAttachmentBytes(
+        context,
+        fileName: _displayName,
+        bytes: res.bytes,
+        mimeType: _effectiveArtifactMime(res.mediaType),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _opening = false);
+      _toast(trP(context, 'chat.artifact.openFailed', [_displayName]));
+    }
+  }
+
+  void _toast(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final meta = [
+      if (_artifactType.isNotEmpty) _artifactType,
+      if (_sizeBytes != null) _formatBytes(_sizeBytes!),
+    ].join(' · ');
+    final icon = switch (_artifactType) {
+      'image' => ZSymbols.image,
+      'pdf' || 'html' || 'md' || 'text' => ZSymbols.description,
+      _ => ZSymbols.insert_drive_file,
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: ZTile.seam),
+      child: Material(
+        color: ZInk.tile(context),
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(ZRadius.tile),
+        ),
+        child: InkWell(
+          onTap: !_openable || _opening ? null : _open,
+          child: Padding(
+            padding: const EdgeInsets.all(ZTile.headPadding),
+            child: Row(
+              children: [
+                Icon(icon, size: ZTile.iconSize, color: ZInk.muted(context)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: ZType.body.copyWith(color: ZInk.solid(context)),
+                      ),
+                      if (meta.isNotEmpty)
+                        Text(
+                          meta,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: ZType.caption
+                              .copyWith(color: ZInk.muted(context)),
+                        ),
+                    ],
+                  ),
+                ),
+                if (_opening) ...[
+                  const SizedBox(width: 8),
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 1.5),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Human byte size of an artifact card: B under 1 KiB, one decimal for
+/// KB/MB (artifact sizes are metadata, not a live counter).
+String _formatBytes(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  final kb = bytes / 1024;
+  if (kb < 1024) return '${kb.toStringAsFixed(1)} KB';
+  return '${(kb / 1024).toStringAsFixed(1)} MB';
 }
 
 /// Full-width assistant markdown (no bubble); feedback row (copy / like /

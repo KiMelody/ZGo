@@ -194,6 +194,27 @@ class RecordingConversationTransport implements ConversationTransport {
     required String ref,
   }) async => (bytes: Uint8List(0), mediaType: 'application/octet-stream');
 
+  /// Programmed `backgroundBashOutput` answers, dequeued front-first per
+  /// call (empty → a running empty-output answer). [BackgroundBashOutput]
+  /// entries are returned; Exception/Error entries are thrown (the
+  /// transient-failure probes).
+  final List<Object?> backgroundBashOutputResults = [];
+
+  @override
+  Future<BackgroundBashOutput> backgroundBashOutput(
+    String sessionId, {
+    required String workId,
+  }) async {
+    _accept('backgroundBashOutput', [sessionId, workId]);
+    if (backgroundBashOutputResults.isNotEmpty) {
+      final next = backgroundBashOutputResults.removeAt(0);
+      if (next is Exception) throw next;
+      if (next is Error) throw next;
+      return next as BackgroundBashOutput;
+    }
+    return const BackgroundBashOutput(kind: 'output', status: 'running');
+  }
+
   /// Programmed `rowsRange` answers, dequeued front-first per call
   /// (empty → plain accepted); load-older / management-sheet paging tests.
   final List<Object?> rowsRangeResults = [];
@@ -369,6 +390,34 @@ class FakeConversation extends ChangeNotifier implements ConversationPort {
 
   @override
   ConversationTransport get conversationCommands => _commands;
+
+  /// Lazy `backgroundBashOutputV4` verdict, mirroring [DeviceSession]:
+  /// starts true, flips false after a programmed unsupported answer.
+  @override
+  bool backgroundBashOutputSupported = true;
+
+  @override
+  Future<BackgroundBashOutput> readBackgroundBashOutput(
+    String sessionId,
+    String workId,
+  ) async {
+    if (!backgroundBashOutputSupported) {
+      return const BackgroundBashOutput(kind: 'unsupported');
+    }
+    final res = await _commands.backgroundBashOutput(
+      sessionId,
+      workId: workId,
+    );
+    if (res.isUnsupported && backgroundBashOutputSupported) {
+      backgroundBashOutputSupported = false;
+      notifyListeners();
+    }
+    return res;
+  }
+
+  /// Programmed [ConversationTransport.backgroundBashOutput] answers.
+  List<Object?> get backgroundBashOutputResults =>
+      _commands.backgroundBashOutputResults;
 
   /// Programmed `conversationRowsRangeV4` answers, dequeued front-first per
   /// call (empty → plain accepted); load-older / management-sheet paging
@@ -953,6 +1002,28 @@ class ChatGatewayBundle extends ChangeNotifier
   @override
   ConversationCommands get conversationCommands =>
       conversation.conversationCommands;
+
+  @override
+  bool get backgroundBashOutputSupported =>
+      conversation.backgroundBashOutputSupported;
+  set backgroundBashOutputSupported(bool value) =>
+      conversation.backgroundBashOutputSupported = value;
+
+  @override
+  Future<BackgroundBashOutput> readBackgroundBashOutput(
+    String sessionId,
+    String workId,
+  ) async {
+    final wasSupported = conversation.backgroundBashOutputSupported;
+    final res = await conversation.readBackgroundBashOutput(sessionId, workId);
+    if (wasSupported && !conversation.backgroundBashOutputSupported) {
+      notifyListeners();
+    }
+    return res;
+  }
+
+  List<Object?> get backgroundBashOutputResults =>
+      conversation.backgroundBashOutputResults;
 
   /// Ledger terminal settlements for the suspension-chip tests.
   void emitCommandOutcome(CommandLedgerOutcome outcome) =>

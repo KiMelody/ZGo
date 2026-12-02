@@ -14,6 +14,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../protocol/file_service.dart';
 import '../../state/device_session.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
@@ -541,4 +542,88 @@ class ChatPreview {
       return null;
     }
   }
+}
+
+/// In-memory preview dispatch for attachment and artifact bytes (task
+/// 11-24-alignment-core-gaps R1/R2): [ChatPreview.open]'s routing table,
+/// fed from `attachmentReadV4` instead of a workspace read. The extension
+/// decides the surface first (no extension → [mimeType]); blacklisted
+/// formats never reach a surface (the card gate keeps them inert). All
+/// pushes go through [zRoute] so the back stack matches the file-entry
+/// path.
+Future<void> openAttachmentBytes(
+  BuildContext context, {
+  required String fileName,
+  required Uint8List bytes,
+  String? mimeType,
+}) async {
+  final ext = _attachmentExt(fileName, mimeType);
+  if (ChatPreview._blacklistExts.contains(ext)) return;
+  if (ChatPreview._imageExts.contains(ext)) {
+    Navigator.of(context).push(
+      zRoute((_) => ImageViewerPage(bytes: bytes, fileName: fileName)),
+    );
+    return;
+  }
+  if (ext == 'pdf') {
+    Navigator.of(context).push(
+      zRoute(
+        (_) => PdfPreviewPage(
+          path: fileName,
+          stat: (_) async => FileStat(size: bytes.length),
+          readRange: (_, offset, length) async => Uint8List.sublistView(
+            bytes,
+            offset.clamp(0, bytes.length),
+            (offset + length).clamp(0, bytes.length),
+          ),
+          readMediaDataUrl: (_) async =>
+              'data:application/pdf;base64,${base64Encode(bytes)}',
+        ),
+      ),
+    );
+    return;
+  }
+  final render = switch (ext) {
+    'html' || 'htm' => FilePreviewRender.html,
+    'md' || 'markdown' => FilePreviewRender.markdown,
+    'svg' => FilePreviewRender.svg,
+    _ => FilePreviewRender.plainText,
+  };
+  Navigator.of(context).push(
+    zRoute(
+      (_) => FilePreviewPage(
+        path: fileName,
+        render: render,
+        // Only the attachment's own name maps to the in-memory bytes: an
+        // html page's sub-resource reads must miss (notFound) instead of
+        // silently re-reading the main document.
+        readText: (p) async => p == fileName
+            ? FileTextResult(
+                text: utf8.decode(bytes, allowMalformed: true),
+                totalBytes: bytes.length,
+                truncated: false,
+              )
+            : const FileTextResult(failure: FileReadFailure.notFound),
+        readMediaDataUrl: (_) async => null,
+      ),
+    ),
+  );
+}
+
+/// Extension of an in-memory attachment: the name's own suffix first, then
+/// the desktop media type (schema-required on artifact rows, optional on
+/// attachment rows).
+String _attachmentExt(String fileName, String? mimeType) {
+  final ext = ChatPreview._extOf(fileName);
+  if (ext.isNotEmpty) return ext;
+  final mime = mimeType?.toLowerCase() ?? '';
+  if (mime.startsWith('image/svg')) return 'svg';
+  if (mime.startsWith('image/')) return 'png';
+  if (mime.startsWith('application/pdf')) return 'pdf';
+  if (mime.startsWith('text/markdown')) return 'md';
+  if (mime.startsWith('text/html')) return 'html';
+  if (mime.startsWith('text/')) return 'txt';
+  if (mime.startsWith('video/')) return 'mp4';
+  if (mime.startsWith('audio/')) return 'mp3';
+  return '';
 }

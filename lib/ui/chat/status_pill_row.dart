@@ -514,6 +514,12 @@ class ChatStatusPills extends StatefulWidget {
   /// Running background-work counts by kind, evaluated on every rebuild.
   final ({int bash, int workflow, int subagent}) Function() runningWorkCounts;
 
+  /// Completed-but-unseen background activities (R4): the pill keeps
+  /// showing while either something runs or this count is positive, and
+  /// its copy distinguishes the three shapes (running only / completed
+  /// only / both). The page owns the local read watermark.
+  final int unreadCompletedCount;
+
   /// Opens the background-task sheet; null keeps the activity pill inert.
   final VoidCallback? onOpenBackgroundWorks;
 
@@ -534,6 +540,7 @@ class ChatStatusPills extends StatefulWidget {
     this.actions,
     required this.activity,
     required this.runningWorkCounts,
+    this.unreadCompletedCount = 0,
     this.onOpenBackgroundWorks,
     this.sideChat = false,
     this.onPauseGoal,
@@ -601,7 +608,10 @@ class _ChatStatusPillsState extends State<ChatStatusPills> {
   List<StatusPillSpec> _pills(BuildContext context, bool gitEnabled) {
     final counts = widget.runningWorkCounts();
     final total = counts.bash + counts.workflow + counts.subagent;
-    widget.activity.reconcile(total);
+    // The pill's visibility window covers running work AND the unseen
+    // completed activities (R4): either keeps it up, the page-owned gate
+    // decides when it dies after both drop to zero.
+    widget.activity.reconcile(total + widget.unreadCompletedCount);
     final pills = <StatusPillSpec>[];
     final goal = _goalPill(context);
     if (goal != null) pills.add(goal);
@@ -702,14 +712,44 @@ class _ChatStatusPillsState extends State<ChatStatusPills> {
     );
   }
 
-  /// Activity pill (design §5): the running total of all three kinds with the
-  /// official aria copy; the page-owned gate decides when it shows, including
-  /// the destroy window after everything went terminal.
+  /// Activity pill (R4): three copy shapes — running only keeps the
+  /// official `活跃中` + running badge; completed only shows `已完成 N 项`;
+  /// both read `运行中 M · 已完成 N`. The semantics label and tooltip
+  /// follow the same split so TalkBack and long-press never disagree with
+  /// the visible copy.
   StatusPillSpec _activityPill(
     BuildContext context,
     ({int bash, int workflow, int subagent}) counts,
     int total,
   ) {
+    final unread = widget.unreadCompletedCount;
+    if (total > 0 && unread > 0) {
+      return StatusPillSpec(
+        id: 'activity',
+        icon: ZSymbols.smart_toy,
+        label: trP(context, 'chat.capsule.activity.mixed', [
+          '$total',
+          '$unread',
+        ]),
+        semanticsLabel: trP(context, 'chat.bgSheet.ariaMixed', [
+          '$total',
+          '$unread',
+        ]),
+        tooltip: tr(context, 'chat.bgSheet.tooltipMixedKinds'),
+        onTap: widget.onOpenBackgroundWorks,
+      );
+    }
+    if (unread > 0) {
+      return StatusPillSpec(
+        id: 'activity',
+        icon: ZSymbols.smart_toy,
+        label: trP(context, 'chat.capsule.activity.completed', ['$unread']),
+        semanticsLabel:
+            trP(context, 'chat.bgSheet.ariaCompleted', ['$unread']),
+        tooltip: tr(context, 'chat.bgSheet.tooltipCompleted'),
+        onTap: widget.onOpenBackgroundWorks,
+      );
+    }
     final aria = trP(context, 'chat.bgSheet.aria', [
       '${counts.bash}',
       '${counts.workflow}',

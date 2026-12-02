@@ -1011,6 +1011,19 @@ class ConversationState extends ChangeNotifier {
   int totalCount = 0;
   bool ready = false;
 
+  /// Number of completed background activities (`completedActivityCount`,
+  /// desktop 4.0.0 snapshot + `state.updated` top-level member). The wire
+  /// value is nullable; null/absent normalizes to 0 (R4 reads it for the
+  /// activity pill's unread count).
+  int completedActivityCount = 0;
+
+  /// The desktop's latest activity-summary dismissal watermark
+  /// (`activitySummaryDismissed`, desktop 4.0.0): `{at, workIds,
+  /// subagentIds, workflowRunIds}`. Shallow copy of the wire map; null
+  /// clears it. The client never writes it back — the desktop refreshes it
+  /// on the next real user message (research/core-gaps-evidence R4).
+  Map<String, dynamic>? activitySummaryDismissed;
+
   /// Whether this conversation ever carried row-level `actions` (the
   /// desktop's per-row command-availability patch). Sticky: once seen it
   /// never resets — the desktop's capability does not change mid-session,
@@ -1155,6 +1168,11 @@ class ConversationState extends ChangeNotifier {
     );
   }
 
+  /// `completedActivityCount` wire normalization: nullable non-negative
+  /// number → int; absent/null/negative/bad shape reads as 0.
+  static int _parseCompletedActivityCount(Object? raw) =>
+      raw is num && raw >= 0 ? raw.toInt() : 0;
+
   void _applySnapshot(Map<String, dynamic> snap, int toSeq) {
     _detectConfigRevert(snap);
     _optimisticStop = false; // authority spoke — recalibrate the projection
@@ -1232,6 +1250,12 @@ class ConversationState extends ChangeNotifier {
     }
     firstRowId = oldestSignal;
     workflowRuns = _parseWorkflowRuns(snapshot?['workflowRuns']);
+    completedActivityCount =
+        _parseCompletedActivityCount(snapshot?['completedActivityCount']);
+    final dismissed = snapshot?['activitySummaryDismissed'];
+    activitySummaryDismissed = dismissed is Map
+        ? Map<String, dynamic>.from(dismissed)
+        : null;
   }
 
   void _applyDelta(Map<String, dynamic> delta) {
@@ -1301,6 +1325,21 @@ class ConversationState extends ChangeNotifier {
           // button returns).
           if (typedPatch['control'] is Map) _optimisticStop = false;
           if (typedPatch.isNotEmpty) contentChangeSeq += 1;
+          // R4 summary members ride every `state.updated` patch top level.
+          // Only an explicitly present key moves them: absent means "no
+          // statement", an explicit null on activitySummaryDismissed clears
+          // the watermark.
+          if (typedPatch.containsKey('completedActivityCount')) {
+            completedActivityCount = _parseCompletedActivityCount(
+              typedPatch['completedActivityCount'],
+            );
+          }
+          if (typedPatch.containsKey('activitySummaryDismissed')) {
+            final dismissed = typedPatch['activitySummaryDismissed'];
+            activitySummaryDismissed = dismissed is Map
+                ? Map<String, dynamic>.from(dismissed)
+                : null;
+          }
           if (snapshot != null) {
             snapshot = {...snapshot!, ...typedPatch};
             // A patch carrying `workflowRuns` replaces the whole family

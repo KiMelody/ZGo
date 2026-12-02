@@ -363,6 +363,14 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   late final BackgroundActivityGate _activityGate =
       BackgroundActivityGate(window: widget.turnFooterConfirmWindow);
 
+  /// Local read watermark of the completed-activity summary (R4, design
+  /// 11-24 §5.2): the completed-activity count the user has seen. The
+  /// desktop has no dismiss RPC — it rewrites `activitySummaryDismissed`
+  /// when a new user message lands, so the page tracks the rest locally.
+  /// [_dismissedSummaryAt] mirrors the last `at` value seen.
+  int _dismissedCompletedCount = 0;
+  Object? _dismissedSummaryAt;
+
   /// Page-level navigation callbacks handed to the timeline and the
   /// status-strip widgets (ADR-0008 rule ii): fork / side-chat / subagent
   /// drill-in. The two flows live on this page so the pushed pages reuse
@@ -3199,9 +3207,16 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   /// 终端/工作流/子智能体). Anchored to the chat route's navigator
   /// (`useRootNavigator: false`) so it stays inside the dual-pane chat pane
   /// (chat-conventions §6).
+  ///
+  /// Opening it is also the R4 "seen it" action: the completed-activity
+  /// watermark snaps to the current count, so the pill stops prompting as
+  /// soon as the user reaches the management surface.
   void _showBackgroundWorksSheet() {
     final state = _state;
     if (state == null || !mounted) return;
+    _dismissedCompletedCount = state.completedActivityCount;
+    _dismissedSummaryAt = state.activitySummaryDismissed?['at'];
+    setState(() {});
     showZSheet<void>(
       context,
       useRootNavigator: false,
@@ -3214,6 +3229,33 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
         confirmWindow: widget.turnFooterConfirmWindow,
       ),
     );
+  }
+
+  /// Unread completed-activity count for the status strip (R4, design
+  /// 11-24 §5.2), with the local watermark kept in sync on every build:
+  /// 1. a desktop `activitySummaryDismissed.at` change (a new real user
+  ///    message landed) marks everything up to the current count as seen;
+  /// 2. zero completed activities reset the watermark;
+  /// 3. a falling count clamps the watermark (never prompt for a count the
+  ///    desktop already shrank past).
+  int _unreadCompletedCount(ConversationState state) {
+    final completed = state.completedActivityCount;
+    final summaryAt = state.activitySummaryDismissed?['at'];
+    if (summaryAt != _dismissedSummaryAt) {
+      _dismissedSummaryAt = summaryAt;
+      if (summaryAt != null) {
+        _dismissedCompletedCount = completed;
+      } else if (completed == 0) {
+        _dismissedCompletedCount = 0;
+      } else if (completed < _dismissedCompletedCount) {
+        _dismissedCompletedCount = completed;
+      }
+    } else if (completed == 0) {
+      _dismissedCompletedCount = 0;
+    } else if (completed < _dismissedCompletedCount) {
+      _dismissedCompletedCount = completed;
+    }
+    return completed > _dismissedCompletedCount ? completed : 0;
   }
 
   /// Whether the workspace-hook review entry shows (R4, design 11-24 §4):
@@ -4028,6 +4070,9 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
               state,
               subagentsRunningView(state, _feed),
             ),
+            // Completed-but-unseen background activities (R4): the pill
+            // carries the count until the user opens the management sheet.
+            unreadCompletedCount: _unreadCompletedCount(state),
             onOpenBackgroundWorks: _showBackgroundWorksSheet,
             // Side chats keep the goal pill visible but inert (design §8).
             sideChat: widget.chromeless,
@@ -5846,7 +5891,11 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: Listenable.merge([widget.state, widget.feed]),
+      animation: Listenable.merge([
+        widget.state,
+        widget.feed,
+        widget.conversation,
+      ]),
       builder: (context, _) {
         final running = subagentsRunningView(widget.state, widget.feed);
         _syncSubscriptions(running);
@@ -5991,9 +6040,15 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
   }
 
   /// One running bash work row: spinner + title + elapsed + ✕ (direct
-  /// cancel — the retired works bar's behavior, no confirm).
+  /// cancel — the retired works bar's behavior, no confirm). A bash row
+  /// additionally offers the live output entry (R3) while the desktop
+  /// serves `backgroundBashOutputV4`.
   Widget _buildWorkItem(BuildContext context, Map<String, dynamic> work) {
     final title = '${work['title'] ?? work['kind'] ?? ''}';
+    final workId = '${work['workId'] ?? work['id'] ?? ''}';
+    final canViewOutput = work['kind'] == 'bash' &&
+        workId.isNotEmpty &&
+        widget.conversation.backgroundBashOutputSupported;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -6012,6 +6067,20 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
               style: ZType.body.copyWith(color: ZInk.solid(context)),
             ),
           ),
+          if (canViewOutput)
+            TextButton(
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                minimumSize: Size.zero,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: () => _showBashOutput(context, workId),
+              child: Text(
+                tr(context, 'chat.bgSheet.viewOutput'),
+                style: ZType.caption,
+              ),
+            ),
           _SheetElapsed(startedAt: work['startedAt'] as num?),
           IconButton(
             icon: Icon(ZSymbols.close, size: 14, color: ZInk.muted(context)),
@@ -6020,6 +6089,25 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
             onPressed: () => _cancelWork(work),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Live output sheet of one bash work item (R3). A second modal over the
+  /// management sheet; the poller owns its own timer for its lifetime.
+  void _showBashOutput(BuildContext context, String workId) {
+    showZSheet<void>(
+      context,
+      useRootNavigator: false,
+      isScrollControlled: true,
+      builder: (sheetContext) => zSheetScaffold(
+        sheetContext,
+        maxHeightFactor: 0.6,
+        child: _BackgroundBashOutputSheet(
+          conversation: widget.conversation,
+          sessionId: _sessionId,
+          workId: workId,
+        ),
       ),
     );
   }
@@ -6334,6 +6422,181 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
           tr(context, 'chat.subagentSheet.loadMore'),
           style: ZType.sub,
         ),
+      ),
+    );
+  }
+}
+
+/// Live output of one background bash work item (task 11-24-alignment-core-
+/// gaps R3): polls `backgroundBashOutputV4` immediately and then once a
+/// second while the desktop keeps answering `status: 'running'`. The poll
+/// stops on the terminal answer, on an unsupported verdict (dedicated copy;
+/// the session also latches its "view output" entry off), on any other
+/// `kind` and on the first error. The timer belongs to this State and is
+/// always cancelled in [dispose]; every post-await branch checks [mounted]
+/// before touching state or copy.
+class _BackgroundBashOutputSheet extends StatefulWidget {
+  final ConversationPort conversation;
+  final String sessionId;
+  final String workId;
+
+  const _BackgroundBashOutputSheet({
+    required this.conversation,
+    required this.sessionId,
+    required this.workId,
+  });
+
+  @override
+  State<_BackgroundBashOutputSheet> createState() =>
+      _BackgroundBashOutputSheetState();
+}
+
+class _BackgroundBashOutputSheetState extends State<_BackgroundBashOutputSheet> {
+  /// The official cadence (research core-gaps §R3.1): one read per second,
+  /// no push subscription.
+  static const _pollInterval = Duration(seconds: 1);
+
+  Timer? _timer;
+
+  /// One read at a time — a slow answer must not stack polls.
+  bool _inFlight = false;
+
+  bool _unsupported = false;
+  bool _failed = false;
+  String _status = '';
+  String _output = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _poll();
+    _timer = Timer.periodic(_pollInterval, (_) => _poll());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _timer = null;
+    super.dispose();
+  }
+
+  void _stopPolling() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  Future<void> _poll() async {
+    if (_inFlight) return;
+    _inFlight = true;
+    try {
+      final res = await widget.conversation.readBackgroundBashOutput(
+        widget.sessionId,
+        widget.workId,
+      );
+      if (!mounted) return;
+      if (res.isUnsupported) {
+        _stopPolling();
+        setState(() => _unsupported = true);
+        return;
+      }
+      if (!res.isOutput) {
+        // The work item is gone / unobservable on the desktop.
+        _stopPolling();
+        setState(() => _failed = true);
+        return;
+      }
+      setState(() {
+        _status = res.status;
+        _output = res.output;
+      });
+      if (!res.isRunning) _stopPolling();
+    } catch (_) {
+      if (!mounted) return;
+      _stopPolling();
+      setState(() => _failed = true);
+    } finally {
+      _inFlight = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        ZSpacing.screen,
+        0,
+        ZSpacing.screen,
+        ZSpacing.screen,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  tr(context, 'chat.bgSheet.outputTitle'),
+                  style: ZType.heading.copyWith(color: ZInk.solid(context)),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: tr(context, 'common.close'),
+                icon: Icon(
+                  ZSymbols.close,
+                  size: 18,
+                  color: ZInk.muted(context),
+                ),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ],
+          ),
+          if (_unsupported)
+            Text(
+              tr(context, 'chat.bgSheet.outputUnsupported'),
+              style: ZType.sub.copyWith(color: ZInk.muted(context)),
+            )
+          else if (_failed)
+            Text(
+              tr(context, 'chat.bgSheet.outputFailed'),
+              style: ZType.sub.copyWith(color: ZInk.muted(context)),
+            )
+          else ...[
+            Row(
+              children: [
+                if (_status.isEmpty)
+                  Text(
+                    tr(context, 'chat.preview.loading'),
+                    style: ZType.caption.copyWith(color: ZInk.muted(context)),
+                  )
+                else ...[
+                  if (_status == 'running') ...[
+                    const SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(strokeWidth: 1.5),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  Text(
+                    _status == 'running'
+                        ? tr(context, 'chat.bgSheet.outputStatusRunning')
+                        : tr(context, 'chat.bgSheet.outputStatusEnded'),
+                    style: ZType.caption.copyWith(color: ZInk.muted(context)),
+                  ),
+                ],
+              ],
+            ),
+            if (_output.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              SelectableText(
+                _output,
+                style: ZType.sub.copyWith(color: ZInk.solid(context)),
+              ),
+            ],
+          ],
+        ],
       ),
     );
   }

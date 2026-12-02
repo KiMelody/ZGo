@@ -279,6 +279,8 @@ const _zh = {
   'chat.appBar': '任务会话',
   // Status-pill row (official 4.0.0 `chat.capsule.*`).
   'chat.capsule.activity.running': '活跃中',
+  'chat.capsule.activity.completed': '已完成 \$0 项',
+  'chat.capsule.activity.mixed': '运行中 \$0 · 已完成 \$1',
   'chat.capsule.goal.elapsed': '已运行 \$0',
   'chat.capsule.goal.failed': '失败',
   'chat.capsule.goal.notSatisfied': '未达成',
@@ -413,6 +415,8 @@ const _zh = {
   'chat.bgSheet.title': '运行中的后台任务',
   'chat.bgSheet.aria':
       '打开运行中的后台任务：Bash \$0 个，工作流 \$1 个，子智能体 \$2 个，共 \$3 个',
+  'chat.bgSheet.ariaCompleted': '打开后台任务：已完成 \$0 项',
+  'chat.bgSheet.ariaMixed': '打开后台任务：运行中 \$0 个，已完成 \$1 项',
   'chat.bgSheet.sectionTerminal': '终端',
   'chat.bgSheet.sectionWorkflow': '工作流',
   'chat.bgSheet.cancelWork': '取消此后台任务',
@@ -421,6 +425,14 @@ const _zh = {
   'chat.bgSheet.tooltipWorkflow': '打开运行中的工作流',
   'chat.bgSheet.tooltipAgent': '打开运行中的智能体',
   'chat.bgSheet.tooltipMixed': '打开运行中的终端与智能体',
+  'chat.bgSheet.tooltipCompleted': '打开已完成的后台任务',
+  'chat.bgSheet.tooltipMixedKinds': '打开运行中与已完成的后台任务',
+  'chat.bgSheet.viewOutput': '查看输出',
+  'chat.bgSheet.outputTitle': '后台命令输出',
+  'chat.bgSheet.outputStatusRunning': '运行中，每秒刷新',
+  'chat.bgSheet.outputStatusEnded': '已结束',
+  'chat.bgSheet.outputUnsupported': '当前桌面版本不支持查看后台命令输出',
+  'chat.bgSheet.outputFailed': '无法读取后台命令输出',
   // ---- Workflow runs (11-03 read-only) ----
   'chat.workflowCard.status.pending': '待启动',
   'chat.workflowCard.status.running': '运行中',
@@ -738,6 +750,8 @@ const _zh = {
   'chat.attach.pickFailed': '选择文件失败: \$0',
   'chat.attach.uploading': '正在上传附件…',
   'chat.attach.loadFailed': '[图片加载失败] \$0',
+  'chat.attach.openFailed': '无法读取附件 \$0',
+  'chat.artifact.openFailed': '无法读取产物 \$0',
   'chat.attach.tooLarge': '附件不能超过 \$0 MB',
   'chat.attach.requestTooLarge': '当前附件总量过大，请移除部分附件或压缩后重试。',
   'chat.attach.imageTooLarge': '当前图片附件过大，请移除部分图片或压缩后重试。',
@@ -2068,6 +2082,8 @@ const _en = {
   'chat.appBar': 'Task session',
   // Status-pill row (official 4.0.0 `chat.capsule.*`).
   'chat.capsule.activity.running': 'Active',
+  'chat.capsule.activity.completed': '\$0 completed',
+  'chat.capsule.activity.mixed': 'Active \$0 · \$1 completed',
   'chat.capsule.goal.elapsed': 'Elapsed \$0',
   'chat.capsule.goal.failed': 'Failed',
   'chat.capsule.goal.notSatisfied': 'Not achieved',
@@ -2212,6 +2228,9 @@ const _en = {
   'chat.bgSheet.title': 'Running background tasks',
   'chat.bgSheet.aria':
       'Open running background tasks: \$0 Bash, \$1 workflow, \$2 Subagent, \$3 total',
+  'chat.bgSheet.ariaCompleted': 'Open background tasks: \$0 completed',
+  'chat.bgSheet.ariaMixed':
+      'Open background tasks: \$0 running, \$1 completed',
   'chat.bgSheet.sectionTerminal': 'Terminal',
   'chat.bgSheet.sectionWorkflow': 'Workflows',
   'chat.bgSheet.cancelWork': 'Cancel this background work',
@@ -2220,6 +2239,17 @@ const _en = {
   'chat.bgSheet.tooltipWorkflow': 'Open running workflows',
   'chat.bgSheet.tooltipAgent': 'Open running agents',
   'chat.bgSheet.tooltipMixed': 'Open running terminals and agents',
+  'chat.bgSheet.tooltipCompleted': 'Open completed background tasks',
+  'chat.bgSheet.tooltipMixedKinds':
+      'Open running and completed background tasks',
+  'chat.bgSheet.viewOutput': 'View output',
+  'chat.bgSheet.outputTitle': 'Background command output',
+  'chat.bgSheet.outputStatusRunning': 'Running · refreshing every second',
+  'chat.bgSheet.outputStatusEnded': 'Ended',
+  'chat.bgSheet.outputUnsupported':
+      'This desktop version does not support viewing background command output',
+  'chat.bgSheet.outputFailed':
+      'Could not read the background command output',
   // ---- Workflow runs (11-03 read-only) ----
   'chat.workflowCard.status.pending': 'Pending',
   'chat.workflowCard.status.running': 'Running',
@@ -2557,6 +2587,8 @@ const _en = {
   'chat.attach.pickFailed': 'File picking failed: \$0',
   'chat.attach.uploading': 'Uploading attachments…',
   'chat.attach.loadFailed': '[image failed to load] \$0',
+  'chat.attach.openFailed': 'Could not read attachment \$0',
+  'chat.artifact.openFailed': 'Could not read artifact \$0',
   'chat.attach.tooLarge': 'Attachments must be \$0 MB or smaller',
   'chat.attach.requestTooLarge': 'Current attachments are too large for one request. Remove or compress attachments and try again.',
   'chat.attach.imageTooLarge': 'Current image attachments are too large. Remove or compress images and try again.',

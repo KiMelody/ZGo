@@ -17,6 +17,7 @@ import 'conversation_commands.dart';
 import 'conversation_state.dart';
 import 'conversation_subscription.dart';
 import 'id.dart';
+import 'method_probe.dart';
 import 'remote_client.dart';
 import 'replayable_queue.dart';
 
@@ -1048,6 +1049,59 @@ class ConversationTransport implements ConversationCommands {
   /// Cancels a background work item (terminal / subagent banner ✕).
   Future<dynamic> cancelBackgroundWork(String sessionId, String workId) =>
       sendCommand(sessionId, 'cancelBackgroundWork', {'workId': workId});
+
+  /// Runtime probe for [backgroundBashOutput]. Probing this V4 method is an
+  /// explicit PRD R3 requirement — a deliberate exception to the `*V4`
+  /// hardcode exemption in `.trellis/spec/protocol/method-probing.md` §4.
+  late final MethodProbe _backgroundBashOutputProbe = MethodProbe(
+    (method, args) => channels.call(channel, method, args),
+  );
+
+  /// `backgroundBashOutputV4` (desktop 4.0.0): one poll of a background
+  /// bash work item's live output. Payload is `{...scope, sessionId,
+  /// workId}`; the answer is `{kind:'output', status, output}` or
+  /// `{kind:'unsupported', workId}`.
+  ///
+  /// Only the desktop's exact `Method not found:` wording naming THIS
+  /// method (or an explicit `kind:'unsupported'` body) downgrades to the
+  /// unsupported verdict — `MethodProbe.missingMethod` is deliberately not
+  /// consulted here because a bare `not found` must not disable the
+  /// feature for the session. Every other error (network / timeout /
+  /// permission) propagates unchanged.
+  @override
+  Future<BackgroundBashOutput> backgroundBashOutput(
+    String sessionId, {
+    required String workId,
+  }) async {
+    await handshake();
+    try {
+      final res = await _backgroundBashOutputProbe.run(
+        'backgroundBashOutput',
+        const ['backgroundBashOutputV4'],
+        argsOf: (method) => <Object?>[
+          {...scope, 'sessionId': sessionId, 'workId': workId},
+        ],
+      );
+      if (res is! Map) return const BackgroundBashOutput(kind: '');
+      if (res['kind'] == 'unsupported') {
+        return const BackgroundBashOutput(kind: 'unsupported');
+      }
+      return BackgroundBashOutput(
+        kind: '${res['kind'] ?? ''}',
+        status: '${res['status'] ?? ''}',
+        output: '${res['output'] ?? ''}',
+      );
+    } on ChannelRpcError catch (e) {
+      // Tightened unknown-method verdict (method-probing.md §3a): the
+      // consequence is a session-lifetime disable, so only the exact
+      // wording prefix AND this method name may match.
+      if (e.message.contains('Method not found:') &&
+          e.message.contains('backgroundBashOutputV4')) {
+        return const BackgroundBashOutput(kind: 'unsupported');
+      }
+      rethrow;
+    }
+  }
 
   /// Deletes the whole session (chat「更多」menu, confirm first).
   Future<dynamic> deleteSession(String sessionId) =>

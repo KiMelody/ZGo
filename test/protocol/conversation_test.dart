@@ -3145,6 +3145,163 @@ void main() {
       expect(channels.queries, isEmpty);
     });
   });
+
+  group('activity summary members (R4, 11-24-alignment-core-gaps)', () {
+    late ConversationState state;
+
+    setUp(() {
+      state = ConversationState();
+    });
+
+    test('snapshot parses completedActivityCount and activitySummaryDismissed',
+        () {
+      _injectSnapshot(state, snapshot: {
+        'completedActivityCount': 3,
+        'activitySummaryDismissed': {
+          'at': '2026-12-02T10:00:00Z',
+          'workIds': ['w1'],
+          'subagentIds': <Object?>[],
+          'workflowRunIds': <Object?>[],
+        },
+      });
+
+      expect(state.completedActivityCount, 3);
+      expect(state.activitySummaryDismissed, {
+        'at': '2026-12-02T10:00:00Z',
+        'workIds': ['w1'],
+        'subagentIds': <Object?>[],
+        'workflowRunIds': <Object?>[],
+      });
+    });
+
+    test('snapshot null/bad values normalize to zero and clear the map', () {
+      _injectSnapshot(state, snapshot: {
+        'completedActivityCount': 2,
+        'activitySummaryDismissed': {'at': 'old'},
+      });
+
+      _injectSnapshot(state, seq: 6, snapshot: {
+        'completedActivityCount': null,
+        'activitySummaryDismissed': null,
+      });
+
+      expect(state.completedActivityCount, 0);
+      expect(state.activitySummaryDismissed, isNull);
+
+      _injectSnapshot(state, seq: 7, snapshot: {
+        'completedActivityCount': -4,
+        'activitySummaryDismissed': 'bad-shape',
+      });
+      expect(state.completedActivityCount, 0);
+      expect(state.activitySummaryDismissed, isNull);
+    });
+
+    test('state.updated patch updates both members', () {
+      _injectSnapshot(state, seq: 1, snapshot: {
+        'completedActivityCount': 1,
+        'activitySummaryDismissed': {
+          'at': 'a',
+          'workIds': <Object?>[],
+        },
+      });
+
+      state.applyFrame({
+        'payload': {
+          'kind': 'deltas',
+          'deltas': [
+            {
+              'op': 'state.updated',
+              'patch': {
+                'completedActivityCount': 4,
+                'activitySummaryDismissed': {
+                  'at': 'b',
+                  'workIds': ['w2'],
+                },
+              },
+            },
+          ],
+        },
+        'fromSeq': 1,
+        'toSeq': 2,
+      }, onGap: () => fail('should not gap'));
+
+      expect(state.completedActivityCount, 4);
+      expect(state.activitySummaryDismissed?['at'], 'b');
+      expect(state.activitySummaryDismissed?['workIds'], ['w2']);
+    });
+
+    test('state.updated explicit null clears the dismissal and count', () {
+      _injectSnapshot(state, seq: 1, snapshot: {
+        'completedActivityCount': 2,
+        'activitySummaryDismissed': {'at': 'a'},
+      });
+
+      state.applyFrame({
+        'payload': {
+          'kind': 'deltas',
+          'deltas': [
+            {
+              'op': 'state.updated',
+              'patch': {
+                'completedActivityCount': null,
+                'activitySummaryDismissed': null,
+              },
+            },
+          ],
+        },
+        'fromSeq': 1,
+        'toSeq': 2,
+      }, onGap: () => fail('should not gap'));
+
+      expect(state.completedActivityCount, 0);
+      expect(state.activitySummaryDismissed, isNull);
+    });
+
+    test('state.updated without the members leaves them untouched', () {
+      _injectSnapshot(state, seq: 1, snapshot: {
+        'completedActivityCount': 2,
+        'activitySummaryDismissed': {'at': 'a'},
+      });
+
+      state.applyFrame({
+        'payload': {
+          'kind': 'deltas',
+          'deltas': [
+            {'op': 'state.updated', 'patch': {'revision': 2}},
+          ],
+        },
+        'fromSeq': 1,
+        'toSeq': 2,
+      }, onGap: () => fail('should not gap'));
+
+      expect(state.completedActivityCount, 2);
+      expect(state.activitySummaryDismissed?['at'], 'a');
+    });
+
+    test('a patch before the snapshot survives the snapshot merge', () {
+      state.applyFrame({
+        'payload': {
+          'kind': 'deltas',
+          'deltas': [
+            {
+              'op': 'state.updated',
+              'patch': {
+                'completedActivityCount': 5,
+                'activitySummaryDismissed': {'at': 'pre-snapshot'},
+              },
+            },
+          ],
+        },
+        'fromSeq': 0,
+        'toSeq': 1,
+      }, onGap: () => fail('should not gap'));
+
+      _injectSnapshot(state, seq: 2);
+
+      expect(state.completedActivityCount, 5);
+      expect(state.activitySummaryDismissed?['at'], 'pre-snapshot');
+    });
+  });
 }
 
 /// Channel client with test-driven responses: handshake (and unsubscribe)

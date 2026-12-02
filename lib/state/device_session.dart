@@ -557,6 +557,21 @@ abstract interface class ConversationPort implements Listenable {
   /// queue / model switches / row actions / attachments / …).
   ConversationCommands get conversationCommands;
 
+  /// Whether the desktop can serve `backgroundBashOutputV4` (task
+  /// 11-24-alignment-core-gaps R3). Starts true; a probe that answers
+  /// unsupported latches it false for the session so the UI hides the
+  /// "view output" entry.
+  bool get backgroundBashOutputSupported;
+
+  /// Polls one background bash work item's live output
+  /// (`backgroundBashOutputV4`). An unsupported answer latches
+  /// [backgroundBashOutputSupported] false and notifies listeners; every
+  /// other error propagates unchanged.
+  Future<BackgroundBashOutput> readBackgroundBashOutput(
+    String sessionId,
+    String workId,
+  );
+
   /// Offline replayable-command queue (3.12.3 `web-remote-replayable`);
   /// null on older desktops and while no workspace is open.
   ReplayableCommandQueue? get replayableQueue;
@@ -4213,6 +4228,36 @@ class DeviceSession extends ChangeNotifier
   /// (subscribe/prepare/skills) and state reading stay on the session below.
   @override
   ConversationCommands get conversationCommands => _requireConversation;
+
+  /// Lazy `backgroundBashOutputV4` availability verdict (R3): starts true;
+  /// the first unsupported answer latches it false for this session's
+  /// lifetime (the sheet's "view output" entry then disappears).
+  bool _backgroundBashOutputSupported = true;
+
+  @override
+  bool get backgroundBashOutputSupported => _backgroundBashOutputSupported;
+
+  @override
+  Future<BackgroundBashOutput> readBackgroundBashOutput(
+    String sessionId,
+    String workId,
+  ) async {
+    if (!_backgroundBashOutputSupported) {
+      return const BackgroundBashOutput(kind: 'unsupported');
+    }
+    // Via the public getter, not [_requireConversation]: test subclasses
+    // replace [conversationCommands] (FakeDeviceSession) and the read must
+    // exercise the same seam UI code gets.
+    final result = await conversationCommands.backgroundBashOutput(
+      sessionId,
+      workId: workId,
+    );
+    if (result.isUnsupported && _backgroundBashOutputSupported) {
+      _backgroundBashOutputSupported = false;
+      if (!_disposed) notifyListeners();
+    }
+    return result;
+  }
 
   /// Offline replayable-command queue (ConversationPort), version-gated the
   /// same way as the automation/off-peak wire gates above: pre-3.12.3

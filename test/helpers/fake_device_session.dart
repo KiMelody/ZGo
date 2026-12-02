@@ -302,6 +302,11 @@ class FakeDeviceSession extends DeviceSession {
   List<Object?> get createSelectionSideSessionResults =>
       _conversationCommands.createSelectionSideSessionResults;
 
+  /// Programmed [ConversationTransport.backgroundBashOutput] answers
+  /// (R3 latch tests program output/unsupported/throwing entries here).
+  List<Object?> get backgroundBashOutputResults =>
+      _conversationCommands.backgroundBashOutputResults;
+
   /// Recorded [openWorkspace] calls `(workspace, taskId)` for assertions on
   /// the open path's workspace scope; [openWorkspacePurposes] keeps the
   /// purpose of each call in the same order.
