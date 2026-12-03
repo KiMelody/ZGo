@@ -307,6 +307,19 @@ class FakeDeviceSession extends DeviceSession {
   List<Object?> get backgroundBashOutputResults =>
       _conversationCommands.backgroundBashOutputResults;
 
+  /// Programmed workflow-control acks / fallback reads (workflow-controls
+  /// Wave 1 state tests drive the latches and polling through these).
+  List<Object?> get cancelBackgroundWorkResults =>
+      _conversationCommands.cancelBackgroundWorkResults;
+  List<Object?> get resumeWorkflowRunResults =>
+      _conversationCommands.resumeWorkflowRunResults;
+  List<Object?> get amendWorkflowRunSettingsResults =>
+      _conversationCommands.amendWorkflowRunSettingsResults;
+  List<Object?> get workflowRunsResults =>
+      _conversationCommands.workflowRunsResults;
+  List<Object?> get workflowRunArtifactsResults =>
+      _conversationCommands.workflowRunArtifactsResults;
+
   /// Recorded [openWorkspace] calls `(workspace, taskId)` for assertions on
   /// the open path's workspace scope; [openWorkspacePurposes] keeps the
   /// purpose of each call in the same order.

@@ -1090,6 +1090,59 @@ class ConversationTransport implements ConversationCommands {
   Future<dynamic> cancelBackgroundWork(String sessionId, String workId) =>
       sendCommand(sessionId, 'cancelBackgroundWork', {'workId': workId});
 
+  /// Resumes a stopped workflow run (`resumeWorkflowRun`, official 4.0.0
+  /// command; `workId` is the run's `runId`, research
+  /// workflow-controls-evidence §R1). Answers the FULL ack map so callers
+  /// classify capability / business refusals by `reasonCode` and read
+  /// `result.{runId, toolCallId, supersededRunId?}`. `name` ships only when
+  /// non-empty (the wire schema marks it optional).
+  Future<Map<String, dynamic>> resumeWorkflowRun(
+    String sessionId, {
+    required String workId,
+    String? name,
+  }) async {
+    final res = await sendCommand(sessionId, 'resumeWorkflowRun', {
+      'workId': workId,
+      if (name != null && name.isNotEmpty) 'name': name,
+    });
+    return _commandAck(res);
+  }
+
+  /// Re-tunes a live workflow run (`amendWorkflowRunSettings`, official
+  /// 4.0.0; `workId` is the run's `runId`). Only supplied fields go on the
+  /// wire — the schema's `maxConcurrency` is an int >= 1, enforced by the
+  /// caller. An omitted model keeps the run's current model; the explicit
+  /// session-model choice rides as `'subagentModel': null`
+  /// (`useSessionModel`, mutually exclusive with `subagentModel`).
+  /// Answers the FULL ack map like [resumeWorkflowRun].
+  Future<Map<String, dynamic>> amendWorkflowRunSettings(
+    String sessionId, {
+    required String workId,
+    String? subagentModel,
+    int? maxConcurrency,
+    bool useSessionModel = false,
+  }) async {
+    assert(
+      !useSessionModel || subagentModel == null,
+      'useSessionModel and subagentModel are mutually exclusive',
+    );
+    final res = await sendCommand(sessionId, 'amendWorkflowRunSettings', {
+      'workId': workId,
+      if (useSessionModel)
+        'subagentModel': null
+      else if (subagentModel != null)
+        'subagentModel': subagentModel,
+      if (maxConcurrency != null) 'maxConcurrency': maxConcurrency,
+    });
+    return _commandAck(res);
+  }
+
+  /// Typed ack view of a V4 command: a non-Map answer (never expected from
+  /// the envelope, possible from an older bridge) normalizes to an empty
+  /// map instead of leaking `dynamic`.
+  static Map<String, dynamic> _commandAck(Object? res) =>
+      res is Map ? res.cast<String, dynamic>() : const <String, dynamic>{};
+
   /// Runtime probe for [backgroundBashOutput]. Probing this V4 method is an
   /// explicit PRD R3 requirement — a deliberate exception to the `*V4`
   /// hardcode exemption in `.trellis/spec/protocol/method-probing.md` §4.
@@ -1201,6 +1254,66 @@ class ConversationTransport implements ConversationCommands {
     return channels.call(channel, 'conversationPlansV4', [
       {...scope, 'sessionId': sessionId},
     ]);
+  }
+
+  /// `conversationWorkflowRunsV4` (desktop 4.0.0): workflow run summaries
+  /// the conversation mirror may not cover (research
+  /// workflow-controls-evidence §R2). One argument object, `limit` clamped
+  /// to 1..64 per the wire schema; the answer carries `{runs: [header]}`.
+  /// Reads degrade to an empty list — a desktop without the method (or one
+  /// refusing it) must not crash the list surface, the mirror stays shown.
+  Future<List<Map<String, dynamic>>> conversationWorkflowRunsV4(
+    String sessionId, {
+    int? limit,
+  }) async {
+    try {
+      await handshake();
+      final res = await channels.call(channel, 'conversationWorkflowRunsV4', [
+        {
+          ...scope,
+          'sessionId': sessionId,
+          if (limit != null) 'limit': limit.clamp(1, 64).toInt(),
+        },
+      ]);
+      return _entriesOf(res, 'runs');
+    } catch (e) {
+      log('[v4] conversationWorkflowRunsV4 unavailable: $e');
+      return const [];
+    }
+  }
+
+  /// `conversationWorkflowRunArtifactsV4` (desktop 4.0.0): one run's
+  /// artifact list. Same payload family (`{...scope, sessionId, runId}`),
+  /// same empty degrade on an unsupported / missing method.
+  Future<List<Map<String, dynamic>>> conversationWorkflowRunArtifactsV4(
+    String sessionId, {
+    required String runId,
+  }) async {
+    try {
+      await handshake();
+      final res = await channels.call(
+        channel,
+        'conversationWorkflowRunArtifactsV4',
+        [
+          {...scope, 'sessionId': sessionId, 'runId': runId},
+        ],
+      );
+      return _entriesOf(res, 'artifacts');
+    } catch (e) {
+      log('[v4] conversationWorkflowRunArtifactsV4 unavailable: $e');
+      return const [];
+    }
+  }
+
+  /// Entries of a read answer: the named member when the answer wraps them
+  /// (`{runs: [...]}` / `{artifacts: [...]}`), or a bare list.
+  static List<Map<String, dynamic>> _entriesOf(Object? res, String key) {
+    final raw = res is Map ? res[key] : res;
+    if (raw is! List) return const [];
+    return [
+      for (final e in raw)
+        if (e is Map) e.cast<String, dynamic>(),
+    ];
   }
 
   Future<dynamic> fileChanges(

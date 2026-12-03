@@ -225,9 +225,114 @@ class RecordingConversationTransport implements ConversationTransport {
     return const BackgroundBashOutput(kind: 'output', status: 'running');
   }
 
+  /// Programmed `cancelBackgroundWork` acks, dequeued front-first per call
+  /// (empty → plain accepted). The workflow-cancel path programs a
+  /// capability-unsupported map here to drive the state latch.
+  final List<Object?> cancelBackgroundWorkResults = [];
+
+  @override
+  Future<dynamic> cancelBackgroundWork(
+    String sessionId,
+    String workId,
+  ) async {
+    _accept('cancelBackgroundWork', [sessionId, workId]);
+    if (cancelBackgroundWorkResults.isEmpty) {
+      return const {'status': 'accepted'};
+    }
+    final next = cancelBackgroundWorkResults.removeAt(0);
+    if (next is Exception) throw next;
+    if (next is Error) throw next;
+    return next;
+  }
+
   /// Programmed `rowsRange` answers, dequeued front-first per call
   /// (empty → plain accepted); load-older / management-sheet paging tests.
   final List<Object?> rowsRangeResults = [];
+
+  /// Programmed `resumeWorkflowRun` / `amendWorkflowRunSettings` acks,
+  /// dequeued front-first per call (empty → plain accepted). An
+  /// Exception/Error entry is thrown; a capability-refusal map exercises
+  /// the state-layer latch.
+  final List<Object?> resumeWorkflowRunResults = [];
+  final List<Object?> amendWorkflowRunSettingsResults = [];
+
+  @override
+  Future<Map<String, dynamic>> resumeWorkflowRun(
+    String sessionId, {
+    required String workId,
+    String? name,
+  }) async {
+    _accept('resumeWorkflowRun', [sessionId, workId, name]);
+    if (resumeWorkflowRunResults.isEmpty) {
+      return const {'status': 'accepted'};
+    }
+    final next = resumeWorkflowRunResults.removeAt(0);
+    if (next is Exception) throw next;
+    if (next is Error) throw next;
+    return Map<String, dynamic>.from(next as Map);
+  }
+
+  @override
+  Future<Map<String, dynamic>> amendWorkflowRunSettings(
+    String sessionId, {
+    required String workId,
+    String? subagentModel,
+    int? maxConcurrency,
+    bool useSessionModel = false,
+  }) async {
+    _accept('amendWorkflowRunSettings', [
+      sessionId,
+      workId,
+      subagentModel,
+      maxConcurrency,
+      useSessionModel,
+    ]);
+    if (amendWorkflowRunSettingsResults.isEmpty) {
+      return const {'status': 'accepted'};
+    }
+    final next = amendWorkflowRunSettingsResults.removeAt(0);
+    if (next is Exception) throw next;
+    if (next is Error) throw next;
+    return Map<String, dynamic>.from(next as Map);
+  }
+
+  /// Programmed workflow fallback reads, dequeued front-first per call
+  /// (empty → empty list). List entries are returned; Exception/Error
+  /// entries are thrown (the degrade probes).
+  final List<Object?> workflowRunsResults = [];
+  final List<Object?> workflowRunArtifactsResults = [];
+
+  @override
+  Future<List<Map<String, dynamic>>> conversationWorkflowRunsV4(
+    String sessionId, {
+    int? limit,
+  }) async {
+    _accept('conversationWorkflowRunsV4', [sessionId, limit]);
+    if (workflowRunsResults.isEmpty) return const [];
+    final next = workflowRunsResults.removeAt(0);
+    if (next is Exception) throw next;
+    if (next is Error) throw next;
+    return [
+      for (final e in next as List)
+        if (e is Map) e.cast<String, dynamic>(),
+    ];
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> conversationWorkflowRunArtifactsV4(
+    String sessionId, {
+    required String runId,
+  }) async {
+    _accept('conversationWorkflowRunArtifactsV4', [sessionId, runId]);
+    if (workflowRunArtifactsResults.isEmpty) return const [];
+    final next = workflowRunArtifactsResults.removeAt(0);
+    if (next is Exception) throw next;
+    if (next is Error) throw next;
+    return [
+      for (final e in next as List)
+        if (e is Map) e.cast<String, dynamic>(),
+    ];
+  }
 
   @override
   Future<dynamic> rowsRange(
@@ -428,6 +533,138 @@ class FakeConversation extends ChangeNotifier implements ConversationPort {
   /// Programmed [ConversationTransport.backgroundBashOutput] answers.
   List<Object?> get backgroundBashOutputResults =>
       _commands.backgroundBashOutputResults;
+
+  /// Programmed workflow-control acks / fallback reads (dequeued
+  /// front-first by the shared recording transport).
+  List<Object?> get cancelBackgroundWorkResults =>
+      _commands.cancelBackgroundWorkResults;
+  List<Object?> get resumeWorkflowRunResults =>
+      _commands.resumeWorkflowRunResults;
+  List<Object?> get amendWorkflowRunSettingsResults =>
+      _commands.amendWorkflowRunSettingsResults;
+  List<Object?> get workflowRunsResults => _commands.workflowRunsResults;
+  List<Object?> get workflowRunArtifactsResults =>
+      _commands.workflowRunArtifactsResults;
+
+  /// Workflow-control capability latches, mirroring [DeviceSession]: start
+  /// true, flip false after a programmed capability-unsupported ack (the
+  /// shared transport fake must answer that pair to drive them).
+  @override
+  bool workflowCancelSupported = true;
+  @override
+  bool workflowResumeSupported = true;
+  @override
+  bool workflowAmendSettingsSupported = true;
+
+  static const Map<String, dynamic> _workflowRefusal = {
+    'status': 'rejected',
+    'reasonCode': commandCapabilityUnsupportedReasonCode,
+  };
+
+  /// The shared latch step: a capability refusal flips [set] once and
+  /// notifies, exactly like [DeviceSession]; business rejections pass
+  /// through untouched.
+  void _latchWorkflow(
+    Map<String, dynamic> ack,
+    bool enabled, {
+    required void Function() disable,
+  }) {
+    if (!enabled || !isCapabilityUnsupportedAck(ack)) return;
+    disable();
+    notifyListeners();
+  }
+
+  @override
+  Future<Map<String, dynamic>> cancelWorkflowRun(
+    String sessionId, {
+    required String workId,
+  }) async {
+    if (!workflowCancelSupported) return _workflowRefusal;
+    final res = await _commands.cancelBackgroundWork(sessionId, workId);
+    final ack = res is Map
+        ? res.cast<String, dynamic>()
+        : const <String, dynamic>{};
+    _latchWorkflow(
+      ack,
+      workflowCancelSupported,
+      disable: () => workflowCancelSupported = false,
+    );
+    return ack;
+  }
+
+  @override
+  Future<Map<String, dynamic>> resumeWorkflowRun(
+    String sessionId, {
+    required String workId,
+    String? name,
+  }) async {
+    if (!workflowResumeSupported) return _workflowRefusal;
+    final ack = await _commands.resumeWorkflowRun(
+      sessionId,
+      workId: workId,
+      name: name,
+    );
+    _latchWorkflow(
+      ack,
+      workflowResumeSupported,
+      disable: () => workflowResumeSupported = false,
+    );
+    return ack;
+  }
+
+  @override
+  Future<Map<String, dynamic>> amendWorkflowRunSettings(
+    String sessionId, {
+    required String workId,
+    String? subagentModel,
+    int? maxConcurrency,
+    bool useSessionModel = false,
+  }) async {
+    if (!workflowAmendSettingsSupported) return _workflowRefusal;
+    final ack = await _commands.amendWorkflowRunSettings(
+      sessionId,
+      workId: workId,
+      subagentModel: subagentModel,
+      maxConcurrency: maxConcurrency,
+      useSessionModel: useSessionModel,
+    );
+    _latchWorkflow(
+      ack,
+      workflowAmendSettingsSupported,
+      disable: () => workflowAmendSettingsSupported = false,
+    );
+    return ack;
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchWorkflowRuns(
+    String sessionId, {
+    int? limit,
+  }) async {
+    try {
+      return await _commands.conversationWorkflowRunsV4(
+        sessionId,
+        limit: limit,
+      );
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchWorkflowRunArtifacts(
+    String sessionId, {
+    required String runId,
+  }) async {
+    try {
+      return await _commands.conversationWorkflowRunArtifactsV4(
+        sessionId,
+        runId: runId,
+      );
+    } catch (_) {
+      return const [];
+    }
+  }
 
   /// Programmed `conversationRowsRangeV4` answers, dequeued front-first per
   /// call (empty → plain accepted); load-older / management-sheet paging
@@ -1127,6 +1364,104 @@ class ChatGatewayBundle extends ChangeNotifier
 
   List<Object?> get backgroundBashOutputResults =>
       conversation.backgroundBashOutputResults;
+
+  @override
+  bool get workflowCancelSupported => conversation.workflowCancelSupported;
+  set workflowCancelSupported(bool value) =>
+      conversation.workflowCancelSupported = value;
+
+  @override
+  bool get workflowResumeSupported => conversation.workflowResumeSupported;
+  set workflowResumeSupported(bool value) =>
+      conversation.workflowResumeSupported = value;
+
+  @override
+  bool get workflowAmendSettingsSupported =>
+      conversation.workflowAmendSettingsSupported;
+  set workflowAmendSettingsSupported(bool value) =>
+      conversation.workflowAmendSettingsSupported = value;
+
+  @override
+  Future<Map<String, dynamic>> cancelWorkflowRun(
+    String sessionId, {
+    required String workId,
+  }) {
+    final wasSupported = conversation.workflowCancelSupported;
+    return conversation
+        .cancelWorkflowRun(sessionId, workId: workId)
+        .then((ack) {
+      if (wasSupported && !conversation.workflowCancelSupported) {
+        notifyListeners();
+      }
+      return ack;
+    });
+  }
+
+  @override
+  Future<Map<String, dynamic>> resumeWorkflowRun(
+    String sessionId, {
+    required String workId,
+    String? name,
+  }) {
+    final wasSupported = conversation.workflowResumeSupported;
+    return conversation
+        .resumeWorkflowRun(sessionId, workId: workId, name: name)
+        .then((ack) {
+      if (wasSupported && !conversation.workflowResumeSupported) {
+        notifyListeners();
+      }
+      return ack;
+    });
+  }
+
+  @override
+  Future<Map<String, dynamic>> amendWorkflowRunSettings(
+    String sessionId, {
+    required String workId,
+    String? subagentModel,
+    int? maxConcurrency,
+    bool useSessionModel = false,
+  }) {
+    final wasSupported = conversation.workflowAmendSettingsSupported;
+    return conversation
+        .amendWorkflowRunSettings(
+          sessionId,
+          workId: workId,
+          subagentModel: subagentModel,
+          maxConcurrency: maxConcurrency,
+          useSessionModel: useSessionModel,
+        )
+        .then((ack) {
+      if (wasSupported && !conversation.workflowAmendSettingsSupported) {
+        notifyListeners();
+      }
+      return ack;
+    });
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchWorkflowRuns(
+    String sessionId, {
+    int? limit,
+  }) =>
+      conversation.fetchWorkflowRuns(sessionId, limit: limit);
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchWorkflowRunArtifacts(
+    String sessionId, {
+    required String runId,
+  }) =>
+      conversation.fetchWorkflowRunArtifacts(sessionId, runId: runId);
+
+  List<Object?> get resumeWorkflowRunResults =>
+      conversation.resumeWorkflowRunResults;
+  List<Object?> get amendWorkflowRunSettingsResults =>
+      conversation.amendWorkflowRunSettingsResults;
+  List<Object?> get workflowRunsResults => conversation.workflowRunsResults;
+  List<Object?> get workflowRunArtifactsResults =>
+      conversation.workflowRunArtifactsResults;
+  List<Object?> get cancelBackgroundWorkResults =>
+      conversation.cancelBackgroundWorkResults;
 
   /// Ledger terminal settlements for the suspension-chip tests.
   void emitCommandOutcome(CommandLedgerOutcome outcome) =>

@@ -572,6 +572,63 @@ abstract interface class ConversationPort implements Listenable {
     String workId,
   );
 
+  /// Whether the desktop serves the `cancelBackgroundWork` V4 command for
+  /// workflow runs (task 11-24-alignment-workflow-controls R1). Starts true;
+  /// a `fault.command.capabilityUnsupported` ack latches it false for the
+  /// session. Business rejections (`not_running` / `not_found` / …) do NOT.
+  bool get workflowCancelSupported;
+
+  /// Whether the desktop serves `resumeWorkflowRun`; same latch semantics as
+  /// [workflowCancelSupported].
+  bool get workflowResumeSupported;
+
+  /// Whether the desktop serves `amendWorkflowRunSettings`; same latch
+  /// semantics as [workflowCancelSupported].
+  bool get workflowAmendSettingsSupported;
+
+  /// Cancels a running workflow run (`cancelBackgroundWork`, `workId` is the
+  /// run's `runId`). Answers the ack map; a latched-off capability answers
+  /// the capability refusal with zero wire.
+  Future<Map<String, dynamic>> cancelWorkflowRun(
+    String sessionId, {
+    required String workId,
+  });
+
+  /// Resumes a stopped workflow run (`resumeWorkflowRun`); ack map answer,
+  /// capability refusal on a latched-off session.
+  Future<Map<String, dynamic>> resumeWorkflowRun(
+    String sessionId, {
+    required String workId,
+    String? name,
+  });
+
+  /// Re-tunes a live workflow run (`amendWorkflowRunSettings`); ack map
+  /// answer, capability refusal on a latched-off session. Omitted
+  /// [subagentModel] keeps the run's current model; [useSessionModel]
+  /// switches it back to the session model (mutually exclusive).
+  Future<Map<String, dynamic>> amendWorkflowRunSettings(
+    String sessionId, {
+    required String workId,
+    String? subagentModel,
+    int? maxConcurrency,
+    bool useSessionModel = false,
+  });
+
+  /// Workflow run summaries for the mirror-incomplete fallback
+  /// (`conversationWorkflowRunsV4`); empty list when the desktop cannot
+  /// serve the read.
+  Future<List<Map<String, dynamic>>> fetchWorkflowRuns(
+    String sessionId, {
+    int? limit,
+  });
+
+  /// One run's artifact list (`conversationWorkflowRunArtifactsV4`); empty
+  /// list when the desktop cannot serve the read.
+  Future<List<Map<String, dynamic>>> fetchWorkflowRunArtifacts(
+    String sessionId, {
+    required String runId,
+  });
+
   /// Offline replayable-command queue (3.12.3 `web-remote-replayable`);
   /// null on older desktops and while no workspace is open.
   ReplayableCommandQueue? get replayableQueue;
@@ -4298,6 +4355,134 @@ class DeviceSession extends ChangeNotifier
       if (!_disposed) notifyListeners();
     }
     return result;
+  }
+
+  /// Workflow-run control verdicts (task 11-24-alignment-workflow-controls
+  /// R1): three INDEPENDENT session-lifetime latches, each flipped by the
+  /// wire's `fault.command.capabilityUnsupported` ack
+  /// ([isCapabilityUnsupportedAck]) only — business rejections
+  /// (`not_running` / `not_found` / `unchanged` / …) keep the capability
+  /// enabled because the desktop itself served the command.
+  bool _workflowCancelSupported = true;
+  bool _workflowResumeSupported = true;
+  bool _workflowAmendSettingsSupported = true;
+
+  /// Zero-wire answer of a latched-off control command; the same pair the
+  /// desktop uses for the refusal, so callers classify it identically.
+  static const Map<String, dynamic> _workflowCapabilityRefusal = {
+    'status': 'rejected',
+    'reasonCode': commandCapabilityUnsupportedReasonCode,
+  };
+
+  @override
+  bool get workflowCancelSupported => _workflowCancelSupported;
+
+  @override
+  bool get workflowResumeSupported => _workflowResumeSupported;
+
+  @override
+  bool get workflowAmendSettingsSupported => _workflowAmendSettingsSupported;
+
+  @override
+  Future<Map<String, dynamic>> cancelWorkflowRun(
+    String sessionId, {
+    required String workId,
+  }) async {
+    if (_disposed) throw StateError('DeviceSession disposed');
+    if (!_workflowCancelSupported) return _workflowCapabilityRefusal;
+    final res = await conversationCommands.cancelBackgroundWork(
+      sessionId,
+      workId,
+    );
+    final ack =
+        res is Map ? res.cast<String, dynamic>() : const <String, dynamic>{};
+    if (isCapabilityUnsupportedAck(ack) && _workflowCancelSupported) {
+      _workflowCancelSupported = false;
+      if (!_disposed) notifyListeners();
+    }
+    return ack;
+  }
+
+  @override
+  Future<Map<String, dynamic>> resumeWorkflowRun(
+    String sessionId, {
+    required String workId,
+    String? name,
+  }) async {
+    if (_disposed) throw StateError('DeviceSession disposed');
+    if (!_workflowResumeSupported) return _workflowCapabilityRefusal;
+    final ack = await conversationCommands.resumeWorkflowRun(
+      sessionId,
+      workId: workId,
+      name: name,
+    );
+    if (isCapabilityUnsupportedAck(ack) && _workflowResumeSupported) {
+      _workflowResumeSupported = false;
+      if (!_disposed) notifyListeners();
+    }
+    return ack;
+  }
+
+  @override
+  Future<Map<String, dynamic>> amendWorkflowRunSettings(
+    String sessionId, {
+    required String workId,
+    String? subagentModel,
+    int? maxConcurrency,
+    bool useSessionModel = false,
+  }) async {
+    if (_disposed) throw StateError('DeviceSession disposed');
+    if (!_workflowAmendSettingsSupported) return _workflowCapabilityRefusal;
+    final ack = await conversationCommands.amendWorkflowRunSettings(
+      sessionId,
+      workId: workId,
+      subagentModel: subagentModel,
+      maxConcurrency: maxConcurrency,
+      useSessionModel: useSessionModel,
+    );
+    if (isCapabilityUnsupportedAck(ack) && _workflowAmendSettingsSupported) {
+      _workflowAmendSettingsSupported = false;
+      if (!_disposed) notifyListeners();
+    }
+    return ack;
+  }
+
+  /// Mirror fallback reads (research workflow-controls-evidence §R2): the
+  /// transport already degrades an unsupported / missing method to an empty
+  /// list; this wrapper additionally absorbs connection-state failures so
+  /// the run page keeps rendering from the mirror.
+  @override
+  Future<List<Map<String, dynamic>>> fetchWorkflowRuns(
+    String sessionId, {
+    int? limit,
+  }) async {
+    if (_disposed) return const [];
+    try {
+      return await conversationCommands.conversationWorkflowRunsV4(
+        sessionId,
+        limit: limit,
+      );
+    } catch (e) {
+      _log('[workflow] run list read unavailable: $e');
+      return const [];
+    }
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchWorkflowRunArtifacts(
+    String sessionId, {
+    required String runId,
+  }) async {
+    if (_disposed) return const [];
+    try {
+      return await conversationCommands.conversationWorkflowRunArtifactsV4(
+        sessionId,
+        runId: runId,
+      );
+    } catch (e) {
+      _log('[workflow] artifact read unavailable: $e');
+      return const [];
+    }
   }
 
   /// Offline replayable-command queue (ConversationPort), version-gated the

@@ -179,6 +179,24 @@ abstract interface class ConversationCommands {
 
   Future<dynamic> plans(String sessionId);
 
+  /// Workflow run summaries (`conversationWorkflowRunsV4`, desktop 4.0.0):
+  /// one `{...scope, sessionId, limit?}` argument, `limit` clamped to
+  /// 1..64 (wire schema). Answers the run header list (`runs` of the
+  /// answer); an unsupported / missing method degrades to an empty list —
+  /// the mirror stays the display source.
+  Future<List<Map<String, dynamic>>> conversationWorkflowRunsV4(
+    String sessionId, {
+    int? limit,
+  });
+
+  /// One run's artifact list (`conversationWorkflowRunArtifactsV4`, desktop
+  /// 4.0.0): `{...scope, sessionId, runId}`. Answers the `artifacts` list;
+  /// unsupported / missing degrades to empty.
+  Future<List<Map<String, dynamic>>> conversationWorkflowRunArtifactsV4(
+    String sessionId, {
+    required String runId,
+  });
+
   Future<dynamic> fileChanges(
     String sessionId, {
     required Map<String, dynamic> target,
@@ -195,6 +213,33 @@ abstract interface class ConversationCommands {
 
   /// Cancels a background work item (terminal / subagent banner ✕).
   Future<dynamic> cancelBackgroundWork(String sessionId, String workId);
+
+  /// Resumes a stopped workflow run (`resumeWorkflowRun`, official 4.0.0
+  /// command; `workId` is the run's `runId`, design 11-24 §2.1). Answers the
+  /// raw command ack map so callers classify success / rejection by
+  /// `status` / `reasonCode` and read `result.{runId, toolCallId,
+  /// supersededRunId?}`; a `fault.command.capabilityUnsupported` ack latches
+  /// the feature off at the state layer.
+  Future<Map<String, dynamic>> resumeWorkflowRun(
+    String sessionId, {
+    required String workId,
+    String? name,
+  });
+
+  /// Re-tunes a live workflow run (`amendWorkflowRunSettings`, official
+  /// 4.0.0; `workId` is the run's `runId`). Payload carries only the
+  /// supplied fields (`maxConcurrency` >= 1 per the wire schema). An
+  /// omitted `subagentModel` keeps the run's current model; an explicit
+  /// `null` means the session model, expressed by `useSessionModel: true`
+  /// (mutually exclusive with `subagentModel`). Answers the raw ack map
+  /// like [resumeWorkflowRun].
+  Future<Map<String, dynamic>> amendWorkflowRunSettings(
+    String sessionId, {
+    required String workId,
+    String? subagentModel,
+    int? maxConcurrency,
+    bool useSessionModel = false,
+  });
 
   /// Reads one poll of a background bash work item's live output
   /// (`backgroundBashOutputV4`, desktop 4.0.0). The transport probes the
@@ -328,3 +373,17 @@ bool isStopTargetChangedAck(Object? ack) =>
     ack is Map &&
     ack['status'] == 'rejected' &&
     ack['reasonCode'] == 'guard.stopTargetChanged';
+
+/// The wire's capability refusal for a V4 envelope command the desktop does
+/// not serve (research workflow-controls-evidence §R1: the runtime throws
+/// `V4CapabilityUnsupportedError`, which surfaces in the ack map as a
+/// `rejected` + this `reasonCode` — never as an exception).
+const String commandCapabilityUnsupportedReasonCode =
+    'fault.command.capabilityUnsupported';
+
+/// Whether [ack] is that capability refusal. Only this exact pair may
+/// disable a workflow-control capability bit at the state layer — business
+/// rejections (`not_running` / `not_found` / …) keep the feature enabled.
+bool isCapabilityUnsupportedAck(Map<String, dynamic> ack) =>
+    ack['status'] == 'rejected' &&
+    ack['reasonCode'] == commandCapabilityUnsupportedReasonCode;
