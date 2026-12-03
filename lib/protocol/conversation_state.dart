@@ -1957,6 +1957,61 @@ class ConversationState extends ChangeNotifier {
   Map<String, dynamic>? get plan =>
       (snapshot?['plan'] as Map?)?.cast<String, dynamic>();
 
+  /// Desktop runtime initialization state (official 4.0.0 snapshot /
+  /// `state.updated` member, task 11-24 R3): a discriminated union on
+  /// `status` — `{status:'initializing', attemptId}` /
+  /// `{status:'ready', attemptId}` / `{status:'failed', attemptId,
+  /// reasonCode, message}`. Null when the snapshot carries no member
+  /// (older desktops, non-historyFirst sessions).
+  Map<String, dynamic>? get runtimeInitialization =>
+      (snapshot?['runtimeInitialization'] as Map?)?.cast<String, dynamic>();
+
+  /// `runtimeInitialization.status` narrowed to the three official words;
+  /// absent or unrecognized reads as `ready` (the pre-historyFirst default
+  /// answer is "nothing to recover").
+  String get runtimeInitStatus {
+    final status = runtimeInitialization?['status'];
+    if (status == 'initializing') return 'initializing';
+    if (status == 'failed') return 'failed';
+    return 'ready';
+  }
+
+  /// The failure reason for the banner (`failed` state only): the wire
+  /// `message` when present, else the `reasonCode`. Null when the runtime
+  /// is not failed.
+  String? get runtimeInitErrorMessage {
+    if (runtimeInitStatus != 'failed') return null;
+    final init = runtimeInitialization;
+    final message = init?['message'];
+    if (message is String && message.trim().isNotEmpty) return message;
+    final reasonCode = init?['reasonCode'];
+    return reasonCode is String && reasonCode.isNotEmpty ? reasonCode : null;
+  }
+
+  /// The failed attempt's id — the value a retry must pass back VERBATIM as
+  /// `retryInitialization` (a different value makes the runtime reuse the
+  /// old publisher instead of retrying, design 11-24 §2.3 R-02).
+  String? get runtimeInitAttemptId {
+    final id = runtimeInitialization?['attemptId'];
+    return id is String ? id : null;
+  }
+
+  /// Per-action availability map (official 4.0.0 `availability`: `fork` /
+  /// `compact` / `switchModelConfig` / `setFollowupMode` / `queueEdit` /
+  /// `sendQueuedNow` / `pauseGoal` / `resumeGoal` / `rewindFiles`, each
+  /// `{allowed:true} | {allowed:false, reasonCode}`).
+  Map<String, dynamic>? get availability =>
+      (snapshot?['availability'] as Map?)?.cast<String, dynamic>();
+
+  /// Whether [actionKey] may fire — `availability[key].allowed`, defaulting
+  /// to true (absent member / unknown key / pre-4.0.0 desktop all read as
+  /// allowed; the desktop's guard is the authority, this only mirrors it).
+  bool isActionAllowed(String actionKey) {
+    final entry = availability?[actionKey];
+    if (entry is! Map) return true;
+    return entry['allowed'] != false;
+  }
+
   /// inputRouting: {mode: startNow|enqueue|guide|reject|choice, reasonCode?}
   String get inputRoutingMode =>
       (snapshot?['inputRouting'] as Map?)?['mode'] as String? ?? 'startNow';

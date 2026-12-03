@@ -472,9 +472,26 @@ class ConversationSubscription extends _SubscriptionBase<ConversationState> {
   final _loggedUnknownDeltaOps = <String>{};
   final _loggedUnknownDeltaPaths = <String>{};
 
+  /// Optional `retryInitialization` argument of the NEXT subscribe (a
+  /// historyFirst recovery retry, task 11-24 R2): only written into the
+  /// subscribe body when non-empty AND the desktop's hello broadcast
+  /// `historyFirst` (the host forwards the key only on that branch, and the
+  /// value must be the failed state's `attemptId` verbatim — a different
+  /// value makes the runtime reuse the old publisher instead of retrying).
+  /// The subscribe body itself never carries `historyFirst` (the host
+  /// injects it).
+  final String? retryInitialization;
+
+  /// Consumed once the first subscribe ack lands: later bridge-recovery
+  /// resubscribes on the same subscription must not resend a stale attempt id.
+  bool _retryInitializationConsumed = false;
+
   /// Internal: created by [ConversationTransport.subscribe]; not public API.
-  ConversationSubscription(ConversationTransport transport, this.sessionId)
-    : super(transport, ConversationState(), 'v4');
+  ConversationSubscription(
+    ConversationTransport transport,
+    this.sessionId, {
+    this.retryInitialization,
+  }) : super(transport, ConversationState(), 'v4');
 
   @override
   String get _frameEventName => 'onDynamicConversationFrame';
@@ -485,12 +502,23 @@ class ConversationSubscription extends _SubscriptionBase<ConversationState> {
   @override
   String get _resyncMethod => 'resyncConversationV4';
   @override
-  Map<String, dynamic> get _subscribeArgs => {
-    'sessionId': sessionId,
-    // Official conversationSubscribe body (renderer @270820092) carries the
-    // key only when the client declared the capability in clientHello.
-    if (_transport.workflowRunDeltas) 'workflowRunDeltas': true,
-  };
+  Map<String, dynamic> get _subscribeArgs {
+    final retry = retryInitialization;
+    return {
+      'sessionId': sessionId,
+      // Official conversationSubscribe body (renderer @270820092) carries the
+      // key only when the client declared the capability in clientHello.
+      if (_transport.workflowRunDeltas) 'workflowRunDeltas': true,
+      // History-first recovery retry (task 11-24 R2): the host forwards
+      // `retryInitialization` only on its historyFirst branch, and only the
+      // failed state's `attemptId` verbatim makes the runtime retry.
+      if (retry != null &&
+          retry.isNotEmpty &&
+          !_retryInitializationConsumed &&
+          _transport.serverHistoryFirst)
+        'retryInitialization': retry,
+    };
+  }
   @override
   Map<String, dynamic> get _unsubscribeArgs => const {};
   @override
@@ -504,8 +532,15 @@ class ConversationSubscription extends _SubscriptionBase<ConversationState> {
 
   @override
   void _onSubscribeAck(Map<String, dynamic> ack) {
+    _retryInitializationConsumed = true;
     if (ack['logEpoch'] is String) {
       state.logEpoch = ack['logEpoch'] as String;
+    }
+    // `openTiming` (official 4.0.0 ack extension) is diagnostics only (R2
+    // decision): one log line, never state.
+    final openTiming = ack['openTiming'];
+    if (openTiming is Map) {
+      _transport.log('[$_logTag] subscribe openTiming: $openTiming');
     }
   }
 

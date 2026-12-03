@@ -507,6 +507,17 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   /// same pre-list slot as [_error]; cleared when a resume starts.
   String? _resumeError;
 
+  /// Re-entrancy guard of the historyFirst recovery retry (task 11-24 R2):
+  /// while the forced re-subscribe is in flight the banner's retry tap is
+  /// swallowed, so a double tap cannot open two subscriptions for one
+  /// session.
+  bool _recoveringRuntime = false;
+
+  /// Re-entrancy guard of 「重启任务」 (task 11-24 R4): true from the tap
+  /// until the restart + forced re-subscribe settles; the menu entry stays
+  /// visible but disabled, showing the 「正在重启任务…」 copy.
+  bool _restartingRuntime = false;
+
   /// The route this page lives on, captured in [didChangeDependencies] so
   /// the app-level [ChatRouteObserverScope] can (un)subscribe this State as
   /// RouteAware.
@@ -1546,7 +1557,13 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   /// page must not steal the single bridge from the page the user is on
   /// (returning to it fires [didPopNext], which then recovers).
   void _onHostChanged() {
-    if (!mounted || _restoring) return;
+    // A runtime init retry / restart is itself re-pointing the session (the
+    // forced re-subscribe advances the revoke generation mid-flight); a
+    // notify landing in that window must not start a second, competing
+    // resume chain.
+    if (!mounted || _restoring || _recoveringRuntime || _restartingRuntime) {
+      return;
+    }
     // Draft pages hold no handle; the embedded pane defers to the list page.
     if (widget.embedded || widget.sessionId == null) return;
     // A chromeless tab shares the host route, so `isCurrent` is true even
@@ -1664,6 +1681,80 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     return commandErrorCopy('$error', locale) ??
         businessErrorCopy('$error', locale) ??
         '$error';
+  }
+
+  // ----------------------------------- runtime init & restart (11-24 R2/R4)
+
+  /// Retry of a failed runtime initialization (design 11-24 §2.3, R-02):
+  /// the desktop only re-runs the publisher when the `retryInitialization`
+  /// it receives EQUALS the failed state's `attemptId` — a fresh value
+  /// would silently reuse the old publisher. So the current attempt id is
+  /// read and passed back VERBATIM, and the forced re-subscribe's fresh
+  /// handle takes over the page ([_bindHandle]); the old one is revoked
+  /// host-side and would be orphaned otherwise.
+  Future<void> _retryRuntimeInit() async {
+    final sessionId = _sessionId;
+    final state = _state;
+    if (sessionId == null || state == null || _recoveringRuntime) return;
+    final attemptId = state.runtimeInitAttemptId;
+    if (attemptId == null || attemptId.isEmpty) return;
+    setState(() => _recoveringRuntime = true);
+    try {
+      final handle = await widget.host
+          .forceResubscribe(sessionId, retryInitialization: attemptId)
+          .timeout(const Duration(seconds: 60));
+      if (!mounted) {
+        await handle.close();
+        return;
+      }
+      await _bindHandle(handle, sessionId: sessionId);
+    } catch (e) {
+      debugPrint('[chat] runtime init retry $sessionId failed: $e');
+      if (!mounted) return;
+      final locale = localeOf(context);
+      _toast(
+        trP(context, 'chat.op.failed', [
+          commandErrorCopy('$e', locale) ?? '$e',
+        ]),
+      );
+    } finally {
+      if (mounted) setState(() => _recoveringRuntime = false);
+    }
+  }
+
+  /// 「重启任务」 (design 11-24 §4): restarts the session's desktop runtime,
+  /// then forces a fresh subscription. The host's invalidateWorkspaceRuntime
+  /// only FORGETS the acked subscription server-side (no fault is pushed to
+  /// the client), so without the re-subscribe the page would keep rendering
+  /// a dead subscription. Both the typed unsupported refusal and generic
+  /// failures get their own copy.
+  Future<void> _restartRuntime() async {
+    final sessionId = _sessionId;
+    if (sessionId == null || _restartingRuntime) return;
+    setState(() => _restartingRuntime = true);
+    try {
+      await widget.host.restartSessionRuntime(sessionId);
+      // R-04: the desktop invalidated the runtime behind this subscription;
+      // release the old handle and adopt the fresh one.
+      final handle = await widget.host
+          .forceResubscribe(sessionId)
+          .timeout(const Duration(seconds: 60));
+      if (!mounted) {
+        await handle.close();
+        return;
+      }
+      await _bindHandle(handle, sessionId: sessionId);
+    } on SessionRestartUnsupportedException catch (e) {
+      debugPrint('[chat] restart $sessionId unsupported: $e');
+      if (!mounted) return;
+      _toast(tr(context, 'chat.more.restartUnsupported'));
+    } catch (e) {
+      debugPrint('[chat] restart $sessionId failed: $e');
+      if (!mounted) return;
+      _toast(tr(context, 'chat.more.restartFailed'));
+    } finally {
+      if (mounted) setState(() => _restartingRuntime = false);
+    }
   }
 
   void _scrollToBottom() {
@@ -3462,10 +3553,21 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     _toast(tr(context, 'chat.more.linkCopied'));
   }
 
+  /// `availability[key].allowed` mirrored for the page's own entries
+  /// (task 11-24 R3): absent state or unknown key reads allowed, exactly like
+  /// [ConversationState.isActionAllowed]. The desktop's guard stays the
+  /// authority — this only greys the button it would refuse anyway.
+  bool _actionAllowed(String actionKey) {
+    final state = _state;
+    return state == null || state.isActionAllowed(actionKey);
+  }
+
   /// The "更多" dropdown actions (second header row).
   void _onMoreMenu(String action) {
     final sessionId = _sessionId;
     switch (action) {
+      case 'restart':
+        if (sessionId != null) unawaited(_restartRuntime());
       case 'rename':
         _renameSession();
       case 'pin':
@@ -3627,7 +3729,8 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
       res['status'] == 'accepted' ||
       res['status'] == 'noop';
 
-  /// Menu order: pin toggle / rename / archive / unread, then the
+  /// Menu order: pin toggle / rename / archive / unread, then 「重启任务」
+  /// (official 4.0.0 order: after 标记未读, before the copy group), then the
   /// copy actions (official 06 order: 复制路径 / 复制任务路径 / 复制日志
   /// 路径 / 复制会话 ID); client-only extras (link, compact, usage, plans)
   /// trail.
@@ -3640,6 +3743,10 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     _menuItem('rename', ZSymbols.edit, 'chat.more.rename'),
     _menuItem('archive', ZSymbols.archive, 'chat.more.archive'),
     _menuItem('unread', ZSymbols.mark_email_unread, 'chat.more.unread'),
+    // Draft pages have no session runtime to restart (the official hook
+    // resolves false on an empty sessionId); every opened session keeps the
+    // entry mounted, disabled while the link is unusable or a restart runs.
+    if (_sessionId != null) _restartMenuItem(),
     const PopupMenuDivider(),
     _menuItem('copyPath', ZSymbols.folder_copy, 'chat.more.copyPath'),
     _menuItem('copyTaskPath', ZSymbols.description, 'chat.more.copyTaskPath'),
@@ -3647,7 +3754,12 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     _menuItem('copyId', ZSymbols.tag, 'chat.more.copyId'),
     const PopupMenuDivider(),
     _menuItem('copyLink', ZSymbols.link, 'chat.more.copyLink'),
-    _menuItem('compact', ZSymbols.compress, 'chat.more.compact'),
+    _menuItem(
+      'compact',
+      ZSymbols.compress,
+      'chat.more.compact',
+      enabled: _actionAllowed('compact'),
+    ),
     _menuItem('usage', ZSymbols.query_stats, 'chat.more.usage'),
     _menuItem('plans', ZSymbols.checklist, 'chat.more.plans'),
     if (widget.host is ExtensionCatalogHost)
@@ -3655,6 +3767,27 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     const PopupMenuDivider(),
     _menuItem('deleteSession', ZSymbols.delete, 'tasks.action.delete'),
   ];
+
+  /// 「重启任务」 entry (task 11-24 R4): official 4.0.0 shows it on every
+  /// opened session (even a running one) and disables it while offline or a
+  /// restart is in flight (`disabled: A || x`); the in-flight label is the
+  /// official `taskList.restarting` (「正在重启任务…」).
+  PopupMenuItem<String> _restartMenuItem() {
+    final offline =
+        widget.host.status != DeviceStatus.connected || widget.host.kicked;
+    final busy = _restartingRuntime;
+    return PopupMenuItem(
+      value: 'restart',
+      enabled: !offline && !busy,
+      child: Row(
+        children: [
+          Icon(ZSymbols.autorenew, size: 18),
+          const SizedBox(width: 8),
+          Text(tr(context, busy ? 'chat.more.restarting' : 'chat.more.restart')),
+        ],
+      ),
+    );
+  }
 
   /// Message list gutter; [_compensateAnchor] lands the pinned state on the
   /// true content end, which sits this far above the viewport bottom.
@@ -3922,6 +4055,12 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
                           // (edit-resend / retry / fork / side-ask)
                           // never render inside a side-chat tab.
                           sideChat: widget.chromeless,
+                          // Session availability (task 11-24 R3): resolved
+                          // here as construct-time inputs so the group memo
+                          // invalidates on a pure availability flip.
+                          forkAllowed: state.isActionAllowed('fork'),
+                          rewindFilesAllowed:
+                              state.isActionAllowed('rewindFiles'),
                         );
                         // Unchanged turn → the identical widget instance;
                         // Flutter skips its whole subtree update.
@@ -5018,6 +5157,17 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
             quotes: _quotes,
             onRemove: (i) => setState(() => _quotes.removeAt(i)),
           ),
+        // Desktop runtime initialization state (task 11-24 R2/R3):
+        // 「初始化任务中」 while the historyFirst runtime recovers behind the
+        // rendered history, and a failure banner with a retry that passes the
+        // failed `attemptId` back verbatim. Unconditional slot at a constant
+        // position (spec §8.1): it shrink-wraps internally when the runtime
+        // is ready, so the composer's Element pairing never shifts.
+        _RuntimeInitBannerSlot(
+          state: state,
+          retrying: _recoveringRuntime,
+          onRetry: _retryRuntimeInit,
+        ),
         AnimatedBuilder(
           animation: (state == null)
             ? widget.host
@@ -5112,9 +5262,15 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     );
   }
 
-  PopupMenuItem<String> _menuItem(String value, IconData icon, String key) {
+  PopupMenuItem<String> _menuItem(
+    String value,
+    IconData icon,
+    String key, {
+    bool enabled = true,
+  }) {
     return PopupMenuItem(
       value: value,
+      enabled: enabled,
       child: Row(
         children: [
           Icon(icon, size: 18),
@@ -5384,6 +5540,92 @@ class _StatusStripSlot extends StatelessWidget {
 }
 
 /// ---------------------------------------------------------------- rows
+
+/// HistoryFirst runtime initialization banner (task 11-24 R2/R3), mounted
+/// directly above the composer at a CONSTANT Column position: the slot itself
+/// is always present and shrink-wraps when the runtime is ready, so the
+/// composer's Element pairing never shifts (spec §8.1).
+///
+/// - `initializing`: light neutral bar (「初始化任务中」, official
+///   `chat.placeholder.loading`).
+/// - `failed`: danger bar with the classified reason (official
+///   `chat.initialization.failed`) and the official 「重试」
+///   (`chat.initialization.retry`) action; the page passes the failed
+///   attempt id back verbatim on retry (design §2.3 R-02).
+class _RuntimeInitBannerSlot extends StatelessWidget {
+  final ConversationState? state;
+  final bool retrying;
+  final VoidCallback onRetry;
+
+  const _RuntimeInitBannerSlot({
+    required this.state,
+    required this.retrying,
+    required this.onRetry,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final state = this.state;
+    if (state == null) return const SizedBox.shrink();
+    return AnimatedBuilder(
+      animation: state,
+      builder: (context, _) {
+        final status = state.runtimeInitStatus;
+        if (status == 'initializing') {
+          return Container(
+            key: const ValueKey('runtimeInitBanner'),
+            width: double.infinity,
+            color: ZInk.card(context).withValues(alpha: 0.70),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            child: Row(
+              children: [
+                const SizedBox(
+                  width: 12,
+                  height: 12,
+                  child: CircularProgressIndicator(strokeWidth: 1.5),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    tr(context, 'chat.runtimeInit.initializing'),
+                    style: ZType.sub.copyWith(color: ZInk.soft(context)),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        if (status == 'failed') {
+          final reason = state.runtimeInitErrorMessage;
+          return Material(
+            key: const ValueKey('runtimeInitBanner'),
+            color: ZColors.danger.withValues(alpha: 0.15),
+            child: ListTile(
+              dense: true,
+              title: Text(
+                tr(context, 'chat.runtimeInit.failed'),
+                style: ZType.sub,
+              ),
+              subtitle: reason == null
+                  ? null
+                  : Text(
+                      reason,
+                      style: ZType.caption.copyWith(
+                        color: ZInk.muted(context),
+                      ),
+                    ),
+              trailing: TextButton(
+                onPressed: retrying ? null : onRetry,
+                child: Text(tr(context, 'chat.runtimeInit.retry')),
+              ),
+            ),
+          );
+        }
+        return const SizedBox.shrink();
+      },
+    );
+  }
+}
 
 /// Central placeholder while the Conversation V4 state has not arrived
 /// (subscribe ack pending). Spinner plus two optional status lines: the
@@ -6816,11 +7058,15 @@ class _QueueBar extends StatelessWidget {
                         tooltip: tr(context, 'chat.queue.sendNow'),
                         onTap: () => _sendQueuedNow(
                             context, sessionId, items[i], i),
+                        // availability.sendQueuedNow (task 11-24 R3).
+                        enabled: state.isActionAllowed('sendQueuedNow'),
                       ),
                       _QueueAction(
                         icon: ZSymbols.edit,
                         tooltip: tr(context, 'chat.queue.edit'),
                         onTap: () => _edit(context, sessionId, items[i]),
+                        // availability.queueEdit (task 11-24 R3).
+                        enabled: state.isActionAllowed('queueEdit'),
                       ),
                       _QueueAction(
                         icon: ZSymbols.close,
@@ -7038,10 +7284,15 @@ class _QueueAction extends StatelessWidget {
   final String tooltip;
   final VoidCallback onTap;
 
+  /// Session availability (task 11-24 R3): false greys the button and drops
+  /// its tap handler (`availability.queueEdit` / `sendQueuedNow`).
+  final bool enabled;
+
   const _QueueAction({
     required this.icon,
     required this.tooltip,
     required this.onTap,
+    this.enabled = true,
   });
 
   @override
@@ -7050,10 +7301,10 @@ class _QueueAction extends StatelessWidget {
       icon: Icon(
         icon,
         size: 16,
-        color: ZInk.muted(context),
+        color: enabled ? ZInk.muted(context) : ZInk.ghost(context),
       ),
       tooltip: tooltip,
-      onPressed: onTap,
+      onPressed: enabled ? onTap : null,
       visualDensity: VisualDensity.compact,
     );
   }
@@ -8668,6 +8919,18 @@ class _ModelModeSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Session availability (task 11-24 R3) rides live state notifications:
+    // the sheet is stateless and opened imperatively, so wrapping the body
+    // keeps an OPEN sheet's chip gating in step with availability flips.
+    final state = this.state;
+    if (state == null) return _buildBody(context);
+    return AnimatedBuilder(
+      animation: state,
+      builder: (context, _) => _buildBody(context),
+    );
+  }
+
+  Widget _buildBody(BuildContext context) {
     final sid = sessionId ?? '';
     final config = state?.config ?? const {};
     final modelOption = prep?.option('model');
@@ -8702,6 +8965,10 @@ class _ModelModeSheet extends StatelessWidget {
     final modeOption = prep?.option('mode');
     final thoughtOption = prep?.option('thought_level');
     final followup = '${config['followupMode'] ?? 'queue'}';
+    // Session availability (task 11-24 R3): the sheet is rebuilt from the
+    // live state on every notify, so these read directly.
+    final switchAllowed = state?.isActionAllowed('switchModelConfig') ?? true;
+    final followupAllowed = state?.isActionAllowed('setFollowupMode') ?? true;
 
     // Current selection: prefer the LIVE session config (updates after a
     // switch), fall back to prepareWorkspace's currentValue / draft. The
@@ -8811,7 +9078,7 @@ class _ModelModeSheet extends StatelessWidget {
                   onTap: () {
                     if (_isDraft) {
                       onDraftChange?.call('model', v.value);
-                    } else {
+                    } else if (switchAllowed) {
                       // Behavior frozen (design 10-24 §4): the page method is
                       // the very chain that used to live here — thought
                       // validity, optimistic patch, revert trace, retry
@@ -8819,6 +9086,8 @@ class _ModelModeSheet extends StatelessWidget {
                       onSwitchModel?.call(v);
                     }
                   },
+                  // availability.switchModelConfig (task 11-24 R3).
+                  enabled: _isDraft || switchAllowed,
                 ),
               ],
               const SizedBox(height: 12),
@@ -8848,7 +9117,11 @@ class _ModelModeSheet extends StatelessWidget {
                       selected:
                           currentThoughtValue == value ||
                           state?.currentThought == value,
-                      onSelected: (_) {
+                      // availability.switchModelConfig (task 11-24 R3): the
+                      // thought pick issues the same command; drafts stay
+                      // editable (nothing is sent from a draft).
+                      onSelected: _isDraft || switchAllowed
+                          ? (_) {
                         if (_isDraft) {
                           onDraftChange?.call('thought', value);
                         } else {
@@ -8892,7 +9165,8 @@ class _ModelModeSheet extends StatelessWidget {
                             },
                           );
                         }
-                      },
+                      }
+                          : null,
                     ),
                 ],
               ),
@@ -8909,7 +9183,9 @@ class _ModelModeSheet extends StatelessWidget {
                     ChoiceChip(
                       label: Text(level),
                       selected: state?.currentThought == level,
-                      onSelected: (_) {
+                      // availability.switchModelConfig (task 11-24 R3).
+                      onSelected: switchAllowed
+                          ? (_) {
                         // The degraded path never patched optimistically, so
                         // the record's re-land is a no-op — the retry only
                         // re-sends the command (behavior frozen otherwise).
@@ -8931,7 +9207,8 @@ class _ModelModeSheet extends StatelessWidget {
                             thought: level,
                           ),
                         );
-                      },
+                      }
+                          : null,
                     ),
                 ],
               ),
@@ -9037,13 +9314,19 @@ class _ModelModeSheet extends StatelessWidget {
                             : tr(context, 'chat.followup.guide'),
                       ),
                       selected: followup == f,
-                      onSelected: (_) => _apply(
-                        context,
-                        () => conversation.conversationCommands.setFollowupMode(sid, f),
-                        onAccepted: () => state?.optimisticPatch({
-                          'config': {...?state!.config, 'followupMode': f},
-                        }),
-                      ),
+                      onSelected: followupAllowed
+                          ? (_) => _apply(
+                              context,
+                              () => conversation.conversationCommands
+                                  .setFollowupMode(sid, f),
+                              onAccepted: () => state?.optimisticPatch({
+                                'config': {
+                                  ...?state!.config,
+                                  'followupMode': f,
+                                },
+                              }),
+                            )
+                          : null,
                     ),
                 ],
               ),
@@ -10304,6 +10587,9 @@ class _InputBarState extends State<_InputBar> {
                         icon: ZSymbols.memory,
                         onTap: onModelSheet,
                         showLabel: wide,
+                        // availability.switchModelConfig (task 11-24 R3).
+                        enabled: state?.isActionAllowed('switchModelConfig') ??
+                            true,
                       ),
                     ),
                   if (toolsVisible && _thoughtPickerVisible)
@@ -10318,6 +10604,10 @@ class _InputBarState extends State<_InputBar> {
                         icon: ZSymbols.psychology_alt,
                         onTap: () => _pickThought(context),
                         showLabel: wide,
+                        // The thought pick issues the same switchModelConfig
+                        // command, so it follows that availability key too.
+                        enabled: state?.isActionAllowed('switchModelConfig') ??
+                            true,
                       ),
                     ),
                   // The composer stays sendable while a turn
@@ -10522,15 +10812,22 @@ class _ControlChip extends StatelessWidget {
   /// are icon-only 28×28 buttons; labels appear on wider layouts.
   final bool showLabel;
 
+  /// Session availability (task 11-24 R3): false greys the chip and drops
+  /// its tap handler — the desktop would refuse the command anyway
+  /// (`availability.switchModelConfig.allowed`).
+  final bool enabled;
+
   const _ControlChip({
     required this.label,
     required this.icon,
     required this.onTap,
     this.showLabel = true,
+    this.enabled = true,
   });
 
   @override
   Widget build(BuildContext context) {
+    final color = enabled ? ZInk.muted(context) : ZInk.ghost(context);
     if (!showLabel) {
       // Icon-only state paints just the glyph, so TalkBack would read an
       // unnamed button. `label` is already the caller's user-visible copy
@@ -10542,7 +10839,7 @@ class _ControlChip extends StatelessWidget {
         label: label,
         child: InkWell(
           borderRadius: BorderRadius.circular(ZRadius.tile),
-          onTap: onTap,
+          onTap: enabled ? onTap : null,
           // Transparent touch box at the 44×48 floor; the painted icon stays
           // ZTile.iconSize (only the hit area grows).
           child: ConstrainedBox(
@@ -10550,15 +10847,14 @@ class _ControlChip extends StatelessWidget {
               minWidth: zTouchWidth,
               minHeight: zTouchHeight,
             ),
-            child:
-                Icon(icon, size: ZTile.iconSize, color: ZInk.muted(context)),
+            child: Icon(icon, size: ZTile.iconSize, color: color),
           ),
         ),
       );
     }
     return InkWell(
       borderRadius: BorderRadius.circular(ZRadius.tile),
-      onTap: onTap,
+      onTap: enabled ? onTap : null,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
@@ -10568,7 +10864,7 @@ class _ControlChip extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 12, color: ZInk.muted(context)),
+            Icon(icon, size: 12, color: color),
             const SizedBox(width: 4),
             // Loose so the built-in ellipsis engages whenever a caller caps
             // the chip (_kControlChipMaxWidth); inert at intrinsic width.
@@ -10578,7 +10874,9 @@ class _ControlChip extends StatelessWidget {
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: ZType.caption.copyWith(color: ZInk.soft(context)),
+                style: ZType.caption.copyWith(
+                  color: enabled ? ZInk.soft(context) : ZInk.ghost(context),
+                ),
               ),
             ),
           ],

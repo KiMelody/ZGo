@@ -605,6 +605,47 @@ abstract interface class ConversationPort implements Listenable {
   /// - every failure throws [SessionResumeException] so the page renders
   ///   classified copy (never a raw desktop line).
   Future<ChatHandle> resumeSessionOnReturn(String sessionId);
+
+  /// Forced re-subscribe of [sessionId] (task 11-24 R2/R4): unlike
+  /// [subscribe] this never answers the cached handle — the old
+  /// subscription is removed and disposed first (unsubscribe + listener/
+  /// timer teardown), then a fresh one is established and cached. Used by
+  /// the historyFirst recovery retry ([retryInitialization] carries the
+  /// failed state's `attemptId` VERBATIM — design §2.3 R-02) and by
+  /// 「重启任务」 after the desktop invalidated the runtime behind the
+  /// subscription.
+  Future<ChatHandle> forceResubscribe(
+    String sessionId, {
+    String? retryInitialization,
+  });
+
+  /// Whether the desktop serves `zcode-agent.restartSessionRuntime`
+  /// (task 11-24 R4): starts true; the first unsupported answer latches it
+  /// false for the session (the menu entry keeps rendering but the call
+  /// short-circuits with zero wire).
+  bool get sessionRestartSupported;
+
+  /// Restarts the session's desktop runtime
+  /// (`zcode-agent.restartSessionRuntime` with
+  /// `[{workspacePath, sessionId, workspaceIdentity?}]`). An unsupported
+  /// answer ([SessionRestartUnsupportedException]) latches
+  /// [sessionRestartSupported] false; every other error propagates
+  /// unchanged and does NOT latch.
+  Future<void> restartSessionRuntime(String sessionId);
+}
+
+/// The desktop does not serve `zcode-agent.restartSessionRuntime` (older
+/// build, or `fault.sessionLifecycle.unsupported`). The chat page maps it to
+/// the 「当前桌面版本不支持重启任务」 copy.
+class SessionRestartUnsupportedException implements Exception {
+  const SessionRestartUnsupportedException([this.message]);
+
+  /// Raw desktop message when the port translated the refusal, for logs.
+  final String? message;
+
+  @override
+  String toString() => 'SessionRestartUnsupportedException'
+      '${message == null ? '' : ': $message'}';
 }
 
 /// Why [ConversationPort.resumeSessionOnReturn] could not bring a session
@@ -5117,6 +5158,89 @@ class DeviceSession extends ChangeNotifier
     });
     _chatTerminalSubs[sessionId] = terminalSub;
     return _handleFor(sessionId, sub);
+  }
+
+  /// Forced re-subscribe (task 11-24 R2/R4): the caller explicitly declared
+  /// the existing subscription stale (historyFirst retry after a failed
+  /// runtime initialization, or a runtime restart invalidated it). The old
+  /// handle is removed and disposed FIRST (the reference sequence of
+  /// [_rerouteAfterTerminalRefusal]: remove / cancel listener / dispose —
+  /// its unsubscribe RPC runs inside dispose) so the desktop sees the old
+  /// subscription gone before the new subscribe rides the same session;
+  /// then a fresh subscription is established (with the optional
+  /// [retryInitialization] verbatim) and cached.
+  ///
+  /// The revoke generation advances, exactly like a host-side revoke: a
+  /// page still holding the old [ChatHandle] must re-bind to the returned
+  /// one (`ChatPage._bindHandle`), and the notify wakes its orphan check if
+  /// it does not.
+  @override
+  Future<ChatHandle> forceResubscribe(
+    String sessionId, {
+    String? retryInitialization,
+  }) async {
+    if (_disposed) throw StateError('DeviceSession disposed');
+    final old = _chatSubs.remove(sessionId);
+    final terminal = _chatTerminalSubs.remove(sessionId);
+    await terminal?.cancel();
+    if (old != null) {
+      _chatGenerations[sessionId] = _chatGenerationOf(sessionId) + 1;
+      await old.dispose();
+    }
+    if (_disposed) throw StateError('DeviceSession disposed');
+    final sub = await _requireConversation.subscribe(
+      sessionId,
+      retryInitialization: retryInitialization,
+    );
+    if (_disposed) {
+      await sub.dispose();
+      throw StateError('DeviceSession disposed');
+    }
+    _chatSubs[sessionId] = sub;
+    _chatTerminalSubs[sessionId] = sub.terminalFailures.listen((_) async {
+      if (_disposed) return;
+      if (_foreignOwnership(sessionId) != null) {
+        await _rerouteAfterTerminalRefusal(sessionId, sub);
+        return;
+      }
+      _sessionMissingIds.add(sessionId);
+      notifyListeners();
+    });
+    notifyListeners();
+    return _handleFor(sessionId, sub);
+  }
+
+  /// Session-lifetime verdict of `zcode-agent.restartSessionRuntime` (task
+  /// 11-24 R4): starts true; the first unsupported answer latches it false
+  /// (a desktop never gains a method mid-session). See
+  /// [isSessionRestartUnsupportedError].
+  bool _sessionRestartSupported = true;
+
+  @override
+  bool get sessionRestartSupported => _sessionRestartSupported;
+
+  /// Restarts the session's desktop runtime (design 11-24 §4.1). The RPC's
+  /// lifecycle invalidation forgets the acked subscription server-side
+  /// without pushing a fault, so a successful restart needs the caller's
+  /// follow-up [forceResubscribe].
+  @override
+  Future<void> restartSessionRuntime(String sessionId) async {
+    if (_disposed) throw StateError('DeviceSession disposed');
+    if (!_sessionRestartSupported) {
+      throw const SessionRestartUnsupportedException();
+    }
+    try {
+      await callChannel('zcode-agent', restartSessionRuntimeMethod, [
+        {'sessionId': sessionId, ...offPeakScope},
+      ]);
+    } on ChannelRpcError catch (e) {
+      if (isSessionRestartUnsupportedError(e)) {
+        _sessionRestartSupported = false;
+        if (!_disposed) notifyListeners();
+        throw SessionRestartUnsupportedException(e.message);
+      }
+      rethrow;
+    }
   }
 
   /// The session's owning workspace when it is NOT the active one; null when

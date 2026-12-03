@@ -60,6 +60,16 @@ class RecordingConversationTransport implements ConversationTransport {
   @override
   Stream<CommandLedgerOutcome> get commandOutcomes => _outcomes.stream;
 
+  /// The fake never negotiates a handshake: nothing declared itself
+  /// historyFirst (the real declaration path has its own transport tests).
+  @override
+  bool get serverHistoryFirst => false;
+
+  /// Same for the workflow-run delta capability: the fake subscribes are
+  /// synthesized, never wire frames.
+  @override
+  bool get workflowRunDeltas => false;
+
   void emitCommandOutcome(CommandLedgerOutcome outcome) => _outcomes.add(outcome);
 
   /// Programmed failures keyed by the recorded method name; the
@@ -477,15 +487,24 @@ class FakeConversation extends ChangeNotifier implements ConversationPort {
     subscribedSessions.add(sessionId);
     final fail = failSubscribeWith;
     if (fail != null) throw fail('subscribe');
-    return ChatHandle(
+    final handle = ChatHandle(
       state: childStates[sessionId] ?? state,
       // Orphan simulation (11-08 session restore): [revoke] marks this
       // session as host-revoked, exactly what a workspace switch does to a
       // preserved page's handle.
       revoked: () => revokedSessions.contains(sessionId),
-      close: () async => closedSessions.add(sessionId),
+      close: () async {
+        _sessionHandles.remove(sessionId);
+        closedSessions.add(sessionId);
+      },
     );
+    _sessionHandles[sessionId] = handle;
+    return handle;
   }
+
+  /// The LIVE subscription handle per sessionId (subscribe-set), so
+  /// [forceResubscribe] can dispose it exactly like the host does.
+  final Map<String, ChatHandle> _sessionHandles = {};
 
   /// Session ids whose live handle reads `isRevoked` (the page's orphan
   /// check). [revoke] is the host-side workspace-switch simulation.
@@ -494,6 +513,90 @@ class FakeConversation extends ChangeNotifier implements ConversationPort {
   void revoke(String sessionId) {
     revokedSessions.add(sessionId);
     notifyListeners();
+  }
+
+  /// Every [forceResubscribe] call as (sessionId, retryInitialization) —
+  /// the historyFirst retry / restart tests assert the attemptId comes
+  /// through VERBATIM. The answer is a fresh handle over a fresh state
+  /// (never the cached one), and the OLD handle's `close` runs first (a
+  /// dispose simulation, recorded in [closedSessions]).
+  final List<(String, String?)> forceResubscribes = [];
+  final Map<String, ChatHandle> _forcedHandles = {};
+
+  /// When set, [forceResubscribe] throws with it.
+  Object Function(String method)? failForceResubscribeWith;
+
+  /// When non-null, [forceResubscribe] parks on it after recording the call
+  /// — the in-flight window a page's re-entrancy guard is asserted against.
+  Future<void>? forceResubscribeGate;
+
+  /// The state a forced re-subscribe answers with; defaults to a fresh
+  /// [ConversationState] per call so a test can hold the old and new apart.
+  final ConversationState forcedResumeState = ConversationState();
+
+  /// Whether [forceResubscribe] answers [forcedResumeState] or a fresh one.
+  bool forceResubscribeReusesState = false;
+
+  @override
+  Future<ChatHandle> forceResubscribe(
+    String sessionId, {
+    String? retryInitialization,
+  }) async {
+    forceResubscribes.add((sessionId, retryInitialization));
+    final fail = failForceResubscribeWith;
+    if (fail != null) throw fail('forceResubscribe');
+    final gate = forceResubscribeGate;
+    if (gate != null) await gate;
+    // The host removes and disposes the old subscription before subscribing
+    // anew — the plain-subscribe handle included.
+    final previous = _forcedHandles.remove(sessionId) ??
+        _sessionHandles.remove(sessionId);
+    if (previous != null) await previous.close();
+    final handle = ChatHandle(
+      state: forceResubscribeReusesState
+          ? forcedResumeState
+          : ConversationState(),
+      close: () async {
+        _forcedHandles.remove(sessionId);
+        closedSessions.add(sessionId);
+      },
+    );
+    _forcedHandles[sessionId] = handle;
+    return handle;
+  }
+
+  /// Lazy `restartSessionRuntime` verdict, mirroring [DeviceSession]:
+  /// starts true, flips false after one programmed unsupported answer.
+  @override
+  bool sessionRestartSupported = true;
+
+  /// Programmed [restartSessionRuntime] outcomes, dequeued front-first per
+  /// call; an Exception entry is thrown (an unsupported verdict latches
+  /// [sessionRestartSupported] false exactly like the session does).
+  final List<Object?> restartSessionResults = [];
+  final List<String> restartedSessions = [];
+
+  /// When non-null, [restartSessionRuntime] parks on it after recording the
+  /// call — the in-flight window of the restart menu's disabled state.
+  Future<void>? restartSessionGate;
+
+  @override
+  Future<void> restartSessionRuntime(String sessionId) async {
+    restartedSessions.add(sessionId);
+    if (!sessionRestartSupported) {
+      throw const SessionRestartUnsupportedException();
+    }
+    final gate = restartSessionGate;
+    if (gate != null) await gate;
+    if (restartSessionResults.isNotEmpty) {
+      final next = restartSessionResults.removeAt(0);
+      if (next is Exception) {
+        if (next is SessionRestartUnsupportedException) {
+          sessionRestartSupported = false;
+        }
+        throw next;
+      }
+    }
   }
 
   @override
@@ -1045,6 +1148,36 @@ class ChatGatewayBundle extends ChangeNotifier
   @override
   Future<ChatHandle> resumeSessionOnReturn(String sessionId) =>
       conversation.resumeSessionOnReturn(sessionId);
+
+  @override
+  Future<ChatHandle> forceResubscribe(
+    String sessionId, {
+    String? retryInitialization,
+  }) =>
+      conversation.forceResubscribe(
+        sessionId,
+        retryInitialization: retryInitialization,
+      );
+
+  List<(String, String?)> get forceResubscribes =>
+      conversation.forceResubscribes;
+  ConversationState get forcedResumeState => conversation.forcedResumeState;
+  Object Function(String method)? get failForceResubscribeWith =>
+      conversation.failForceResubscribeWith;
+  set failForceResubscribeWith(Object Function(String method)? value) =>
+      conversation.failForceResubscribeWith = value;
+
+  @override
+  bool get sessionRestartSupported => conversation.sessionRestartSupported;
+  set sessionRestartSupported(bool value) =>
+      conversation.sessionRestartSupported = value;
+
+  @override
+  Future<void> restartSessionRuntime(String sessionId) =>
+      conversation.restartSessionRuntime(sessionId);
+
+  List<Object?> get restartSessionResults => conversation.restartSessionResults;
+  List<String> get restartedSessions => conversation.restartedSessions;
 
   List<String> get resumedSessions => conversation.resumedSessions;
   List<FutureOr<ChatHandle> Function()> get resumeSessionResults =>

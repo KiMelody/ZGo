@@ -191,6 +191,82 @@ void main() {
         reason: 'the objective block must not appear');
   });
 
+  group('availability gating (11-24 R3)', () {
+    /// The header pause/resume control is the only icon-sized InkWell in
+    /// the goal banner; disabled means it carries no tap handler.
+    InkWell pauseControl(WidgetTester tester, IconData icon) =>
+        tester.widget<InkWell>(
+          find.ancestor(
+            of: find.byIcon(icon),
+            matching: find.byType(InkWell),
+          ).first,
+        );
+
+    testWidgets('pauseGoal.allowed=false drops the pause tap', (tester) async {
+      final state = _stateWith({
+        'goal': goal,
+        'availability': {
+          'pauseGoal': {'allowed': false, 'reasonCode': 'runtime.busy'},
+        },
+      });
+      await tester.pumpWidget(_wrap(state));
+      await tester.pump();
+
+      expect(pauseControl(tester, ZSymbols.pause).onTap, isNull);
+    });
+
+    testWidgets('pauseGoal defaults to allowed when availability is absent',
+        (tester) async {
+      final state = _stateWith({'goal': goal});
+      await tester.pumpWidget(_wrap(state));
+      await tester.pump();
+
+      expect(pauseControl(tester, ZSymbols.pause).onTap, isNotNull);
+    });
+
+    testWidgets('resumeGoal.allowed=false drops the resume tap',
+        (tester) async {
+      final state = _stateWith({
+        'goal': {...goal, 'status': 'paused'},
+        'availability': {
+          'resumeGoal': {'allowed': false, 'reasonCode': 'runtime.busy'},
+        },
+      });
+      await tester.pumpWidget(_wrap(state));
+      await tester.pump();
+
+      expect(pauseControl(tester, ZSymbols.play_arrow).onTap, isNull);
+    });
+
+    testWidgets('a state.updated flip greys the pause control next frame',
+        (tester) async {
+      final state = _stateWith({'goal': goal});
+      await tester.pumpWidget(_wrap(state));
+      await tester.pump();
+      expect(pauseControl(tester, ZSymbols.pause).onTap, isNotNull);
+
+      state.applyFrame({
+        'toSeq': 2,
+        'payload': {
+          'kind': 'deltas',
+          'deltas': [
+            {
+              'op': 'state.updated',
+              'patch': {
+                'availability': {
+                  'pauseGoal': {'allowed': false},
+                },
+              },
+            },
+          ],
+        },
+      }, onGap: () {});
+      await tester.pump();
+
+      expect(pauseControl(tester, ZSymbols.pause).onTap, isNull);
+    });
+  });
+
   group('showPlanStepsSheet', () {
     testWidgets('renders all three step states with the official icons',
         (tester) async {

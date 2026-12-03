@@ -217,13 +217,28 @@ class _GoalPanelState extends State<GoalPanel> {
               Text(goalDurationText(context, used),
                   style: ZType.caption.copyWith(color: ZInk.muted(context))),
             const Spacer(),
-            InkWell(
-              onTap: _busy ? null : () => _togglePause(sessionId, paused),
-              child: Icon(
-                paused ? ZSymbols.play_arrow : ZSymbols.pause,
-                size: 16,
-                color: ZInk.muted(context),
-              ),
+            Builder(
+              builder: (context) {
+                // availability gate (task 11-24 R3): the official web passes
+                // onPauseGoal/onResumeGoal only when the matching
+                // `availability.{pauseGoal,resumeGoal}.allowed` is true.
+                final pauseToggleEnabled = !_busy &&
+                    widget.state.isActionAllowed(
+                      paused ? 'resumeGoal' : 'pauseGoal',
+                    );
+                return InkWell(
+                  onTap: pauseToggleEnabled
+                      ? () => _togglePause(sessionId, paused)
+                      : null,
+                  child: Icon(
+                    paused ? ZSymbols.play_arrow : ZSymbols.pause,
+                    size: 16,
+                    color: pauseToggleEnabled
+                        ? ZInk.muted(context)
+                        : ZInk.ghost(context),
+                  ),
+                );
+              },
             ),
           ],
         ),

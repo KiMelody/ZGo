@@ -113,6 +113,22 @@ class _FakeBridge implements BridgeSession {
   /// Every (sessionId) the conversation subscribe carried, in order.
   final List<String> conversationSubscribes = [];
 
+  /// Every conversation subscribe BODY (sessionId + optional
+  /// retryInitialization), in order.
+  final List<Map> conversationSubscribeBodies = [];
+
+  /// Programmed channel RPC answers (task 11-24 R4 restart tests): keyed by
+  /// `channel.method`; an Exception entry is thrown as the desktop's error.
+  final Map<String, Object?> channelAnswers = {};
+
+  /// Every `(channel, method, args)` handed to the fake channel, restart
+  /// wire-shape assertions included.
+  final List<(String, String, List<Object?>)> channelCalls = [];
+
+  /// Whether the hello broadcast `capabilities.historyFirst` (task 11-24 R2
+  /// retry-passthrough tests). Off keeps the older-desktop hello shape.
+  bool historyFirstBroadcast = false;
+
   @override
   late final ChannelClient channels = _buildChannels();
 
@@ -133,16 +149,25 @@ class _FakeBridge implements BridgeSession {
       Object? payload;
       switch (method) {
         case 'helloConversationV4':
-          payload = <String, dynamic>{'connectionId': 'conn-1'};
+          payload = <String, dynamic>{
+            'connectionId': 'conn-1',
+            if (historyFirstBroadcast)
+              'capabilities': <String, dynamic>{'historyFirst': true},
+          };
         case 'subscribeSessionsIndexV4':
           payload = <String, dynamic>{
             'ack': <String, dynamic>{'subscriptionId': 'idx-1'},
           };
         case 'subscribeConversationV4':
-          final sid = args is List && args.isNotEmpty && args.first is Map
-              ? '${(args.first as Map)['sessionId'] ?? ''}'
-              : '';
+          final subscribeBody =
+              args is List && args.isNotEmpty && args.first is Map
+              ? (args.first as Map).cast<String, dynamic>()
+              : const <String, dynamic>{};
+          final sid = '${subscribeBody['sessionId'] ?? ''}';
           conversationSubscribes.add(sid);
+          // The retryInitialization arm (task 11-24 R2): recorded verbatim
+          // so the forceResubscribe tests can assert the attemptId.
+          conversationSubscribeBodies.add(subscribeBody);
           final err = conversationError;
           if (err != null) {
             resType = ChannelClient.resPromiseError;
@@ -155,7 +180,16 @@ class _FakeBridge implements BridgeSession {
             };
           }
         default:
-          payload = <String, dynamic>{};
+          // Anything else (restartSessionRuntime, etc.): record the wire
+          // call and answer from the programmed table.
+          channelCalls.add(('${header[2]}', method, args is List ? args : const []));
+          final answer = channelAnswers['${header[2]}.$method'];
+          if (answer is Exception) {
+            resType = ChannelClient.resPromiseError;
+            payload = {'message': answer.toString()};
+          } else {
+            payload = answer ?? <String, dynamic>{};
+          }
       }
       final writer = ValueWriter();
       encodeValue(writer, [resType, id]);
@@ -697,6 +731,202 @@ void main() {
       );
       expect(session.openWorkspaceCalls, isEmpty);
       expect(session.chatSubscribes, isEmpty);
+    });
+  });
+
+  group('forceResubscribe (task 11-24 R2)', () {
+    test('disposes the old subscription, subscribes anew and replaces the '
+        'cached handle', () async {
+      final h = _Harness();
+      await h.start();
+      addTearDown(h.session.dispose);
+      // The desktop must broadcast historyFirst for the body key to ride; a
+      // bridge rebuild re-runs the handshake with the flag armed.
+      h.activeBridge.historyFirstBroadcast = true;
+      h.activeBridge.recovered.value++;
+      final first = await h.session.subscribe('sA');
+      final firstState = first.state;
+      expect(h.activeBridge.conversationSubscribes, ['sA']);
+
+      final second = await h.session.forceResubscribe(
+        'sA',
+        retryInitialization: 'attempt-1',
+      );
+      await settle();
+
+      expect(h.activeBridge.conversationSubscribes, ['sA', 'sA'],
+          reason: 'the old subscription was torn down and a new one opened');
+      expect(second.state, isNot(same(firstState)));
+      expect(second.isRevoked, isFalse);
+      expect(second.generation, 1,
+          reason: 'a forced resubscribe revokes the reader like a host '
+              'teardown');
+      // The old handle was disposed: it reads revoked now.
+      expect(first.isRevoked, isTrue);
+      expect(
+        h.activeBridge.conversationSubscribeBodies.last['retryInitialization'],
+        'attempt-1',
+        reason: 'the attemptId rides the subscribe body verbatim',
+      );
+
+      // The cached handle is the NEW one: a plain subscribe answers it back.
+      final cached = await h.session.subscribe('sA');
+      expect(cached.state, same(second.state));
+      await settle();
+      expect(h.activeBridge.conversationSubscribes, hasLength(2),
+          reason: 'no third subscribe — the forced handle is cached');
+    });
+
+    test('without retryInitialization the subscribe body stays clean',
+        () async {
+      final h = _Harness();
+      await h.start();
+      addTearDown(h.session.dispose);
+      await h.session.subscribe('sA');
+
+      await h.session.forceResubscribe('sA');
+      await settle();
+
+      expect(
+        h.activeBridge.conversationSubscribeBodies.last
+            .containsKey('retryInitialization'),
+        isFalse,
+      );
+    });
+
+    test('disposed session rejects forceResubscribe without issuing subscribe',
+        () async {
+      final h = _Harness();
+      await h.start();
+      h.session.dispose();
+
+      final callsBefore = h.activeBridge.conversationSubscribes.length;
+      await expectLater(
+        h.session.forceResubscribe('sA', retryInitialization: 'attempt-1'),
+        throwsStateError,
+      );
+      expect(h.activeBridge.conversationSubscribes.length, callsBefore);
+    });
+  });
+
+  group('restartSessionRuntime (task 11-24 R4)', () {
+    test('success sends the official argument shape', () async {
+      final h = _Harness();
+      await h.start();
+      addTearDown(h.session.dispose);
+
+      await h.session.restartSessionRuntime('sA');
+
+      final restart = h.activeBridge.channelCalls
+          .where((c) => c.$2 == 'restartSessionRuntime');
+      expect(restart, hasLength(1));
+      expect(restart.single.$1, 'zcode-agent');
+      final args = restart.single.$3.single as Map;
+      expect(args['sessionId'], 'sA');
+      expect(args['workspacePath'], '/repo/a');
+      expect(h.session.sessionRestartSupported, isTrue);
+    });
+
+    test('an unsupported answer latches the verdict and the next call is '
+        'zero wire', () async {
+      final h = _Harness();
+      await h.start();
+      addTearDown(h.session.dispose);
+      var notified = 0;
+      h.session.addListener(() => notified++);
+      h.activeBridge.channelAnswers['zcode-agent.restartSessionRuntime'] =
+          ChannelRpcError(
+        'restartSessionRuntime failed '
+        '(fault.sessionLifecycle.unsupported)',
+        {'code': 'fault.sessionLifecycle.unsupported'},
+      );
+
+      await expectLater(
+        h.session.restartSessionRuntime('sA'),
+        throwsA(isA<SessionRestartUnsupportedException>()),
+      );
+      expect(h.session.sessionRestartSupported, isFalse);
+      expect(notified, greaterThan(0));
+
+      final callsBefore = h.activeBridge.channelCalls.length;
+      await expectLater(
+        h.session.restartSessionRuntime('sA'),
+        throwsA(isA<SessionRestartUnsupportedException>()),
+      );
+      expect(h.activeBridge.channelCalls.length, callsBefore,
+          reason: 'the latch short-circuits before any wire call');
+    });
+
+    test('a Method-not-found wording also latches', () async {
+      final h = _Harness();
+      await h.start();
+      addTearDown(h.session.dispose);
+      h.activeBridge.channelAnswers['zcode-agent.restartSessionRuntime'] =
+          ChannelRpcError(
+        'Method not found: restartSessionRuntime',
+        {'message': 'Method not found: restartSessionRuntime'},
+      );
+
+      await expectLater(
+        h.session.restartSessionRuntime('sA'),
+        throwsA(isA<SessionRestartUnsupportedException>()),
+      );
+      expect(h.session.sessionRestartSupported, isFalse);
+    });
+
+    test('a general failure propagates unchanged and does not latch',
+        () async {
+      final h = _Harness();
+      await h.start();
+      addTearDown(h.session.dispose);
+      h.activeBridge.channelAnswers['zcode-agent.restartSessionRuntime'] =
+          ChannelRpcError('restart exploded', {'message': 'restart exploded'});
+
+      await expectLater(
+        h.session.restartSessionRuntime('sA'),
+        throwsA(
+          isA<ChannelRpcError>().having(
+            (e) => e.message,
+            'message',
+            contains('restart exploded'),
+          ),
+        ),
+      );
+      expect(h.session.sessionRestartSupported, isTrue,
+          reason: 'only the two official refusal shapes latch');
+
+      // A later success goes through — the verdict is still on.
+      h.activeBridge.channelAnswers.remove('zcode-agent.restartSessionRuntime');
+      await h.session.restartSessionRuntime('sA');
+      expect(h.session.sessionRestartSupported, isTrue);
+    });
+
+    test('a bare "not found" wording does not latch', () async {
+      final h = _Harness();
+      await h.start();
+      addTearDown(h.session.dispose);
+      h.activeBridge.channelAnswers['zcode-agent.restartSessionRuntime'] =
+          ChannelRpcError('not found', {'message': 'not found'});
+
+      await expectLater(
+        h.session.restartSessionRuntime('sA'),
+        throwsA(isA<ChannelRpcError>()),
+      );
+      expect(h.session.sessionRestartSupported, isTrue);
+    });
+
+    test('disposed session rejects restartSessionRuntime without wire',
+        () async {
+      final h = _Harness();
+      await h.start();
+      h.session.dispose();
+
+      final callsBefore = h.activeBridge.channelCalls.length;
+      await expectLater(
+        h.session.restartSessionRuntime('sA'),
+        throwsStateError,
+      );
+      expect(h.activeBridge.channelCalls.length, callsBefore);
     });
   });
 }

@@ -65,6 +65,19 @@ class ConversationTransport implements ConversationCommands {
   bool get workflowRunDeltas =>
       workspaceHookReviewUi && !_workflowRunDeltasDegraded;
 
+  /// Whether the desktop's hello broadcast the `historyFirst` capability
+  /// (`hello.capabilities.historyFirst === true`, official 4.0.0). Reset at
+  /// every new handshake start and set only from that broadcast — the
+  /// capability is hello-gated, never version-gated. Read by [subscribe]
+  /// (to decide whether a `retryInitialization` argument may ride the
+  /// subscribe frame) and by [workflowRunDeltas]' sibling declaration logic
+  /// in [handshake].
+  bool _serverHistoryFirst = false;
+
+  /// See [_serverHistoryFirst] — read-only: the declaration gate is the
+  /// hello broadcast alone.
+  bool get serverHistoryFirst => _serverHistoryFirst;
+
   /// [ConversationCommands.degraded] — the bridge session's degradation
   /// flag, the one session member the UI still reads (loading placeholder).
   @override
@@ -231,6 +244,10 @@ class ConversationTransport implements ConversationCommands {
     if (_handshaken) return Future.value();
     return _handshakeFuture ??=
         () async {
+          // A new negotiation starts from the desktop's fresh broadcast: the
+          // historyFirst declaration is hello-gated per handshake, never
+          // carried over from the dead bridge.
+          _serverHistoryFirst = false;
           final hello = await channels.call(
             channel,
             'helloConversationV4',
@@ -244,6 +261,12 @@ class ConversationTransport implements ConversationCommands {
           log('[v4] hello: $hello');
           if (hello is Map) {
             connectionId = hello['connectionId'] as String?;
+            // 4.0.0 broadcasts the historyFirst capability in the hello
+            // (official `createHello`); older desktops omit it at all.
+            final helloCaps = hello['capabilities'];
+            if (helloCaps is Map && helloCaps['historyFirst'] == true) {
+              _serverHistoryFirst = true;
+            }
           }
           final clientHello = <String, dynamic>{
             'kind': 'clientHello',
@@ -253,37 +276,47 @@ class ConversationTransport implements ConversationCommands {
             'appVersion': appVersion,
           };
           // 3.12.3+ strict schema: the capabilities map accepts
-          // workspaceHookReviewUi + workflowRunDeltas (two keys). Pre-3.12.3
-          // desktops get no capabilities key at all.
+          // workspaceHookReviewUi + workflowRunDeltas + historyFirst (the
+          // last only when the hello broadcast it). Pre-3.12.3 desktops get
+          // no capabilities key at all.
           Map<String, dynamic> capabilities() => {
             if (workspaceHookReviewUi) 'workspaceHookReviewUi': true,
             if (workflowRunDeltas) 'workflowRunDeltas': true,
+            if (_serverHistoryFirst) 'historyFirst': true,
           };
           var caps = capabilities();
           if (caps.isNotEmpty) clientHello['capabilities'] = caps;
-          try {
-            await channels.call(channel, 'initializeConversationV4', [
-              clientHello,
-            ], timeout: handshakeCallTimeout);
-          } on ChannelRpcError catch (e) {
-            // The desktop rejected the clientHello. When the
-            // workflowRunDeltas capability was aboard, attribute the
-            // rejection to it and retry ONCE without the key — the
-            // connection is worth more than the feature (never brick the
-            // link). Anything else propagates unchanged.
-            if (!workflowRunDeltas) rethrow;
-            _workflowRunDeltasDegraded = true;
-            log('[v4] hello rejected (${e.message}); retrying without '
-                'workflowRunDeltas');
-            caps = capabilities();
-            if (caps.isEmpty) {
-              clientHello.remove('capabilities');
-            } else {
-              clientHello['capabilities'] = caps;
+          // Connection-first single-key downgrade: a rejected capability is
+          // stripped and the hello retried — the link is worth more than the
+          // feature. historyFirst is tried first (the newest key), then
+          // workflowRunDeltas (the long-standing retry); each key at most
+          // once, and a rejection with nothing left to strip propagates
+          // unchanged.
+          while (true) {
+            try {
+              await channels.call(channel, 'initializeConversationV4', [
+                clientHello,
+              ], timeout: handshakeCallTimeout);
+              break;
+            } on ChannelRpcError catch (e) {
+              if (_serverHistoryFirst) {
+                _serverHistoryFirst = false;
+                log('[v4] hello rejected (${e.message}); retrying without '
+                    'historyFirst');
+              } else if (workflowRunDeltas) {
+                _workflowRunDeltasDegraded = true;
+                log('[v4] hello rejected (${e.message}); retrying without '
+                    'workflowRunDeltas');
+              } else {
+                rethrow;
+              }
+              caps = capabilities();
+              if (caps.isEmpty) {
+                clientHello.remove('capabilities');
+              } else {
+                clientHello['capabilities'] = caps;
+              }
             }
-            await channels.call(channel, 'initializeConversationV4', [
-              clientHello,
-            ], timeout: handshakeCallTimeout);
           }
           _handshaken = true;
         }().catchError((e) {
@@ -292,9 +325,16 @@ class ConversationTransport implements ConversationCommands {
         });
   }
 
-  Future<ConversationSubscription> subscribe(String sessionId) async {
+  Future<ConversationSubscription> subscribe(
+    String sessionId, {
+    String? retryInitialization,
+  }) async {
     await handshake();
-    final subscription = ConversationSubscription(this, sessionId);
+    final subscription = ConversationSubscription(
+      this,
+      sessionId,
+      retryInitialization: retryInitialization,
+    );
     try {
       await subscription.start();
     } catch (e) {

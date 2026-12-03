@@ -221,4 +221,216 @@ void main() {
       expect(entry.lastErrorAttribution, 'relay');
     });
   });
+
+  group('runtimeInitialization accessors (task 11-24 R3)', () {
+    ConversationState snapshotWith(Map<String, dynamic> extra) {
+      final state = ConversationState();
+      state.applyFrame({
+        'toSeq': 1,
+        'payload': {
+          'kind': 'snapshot',
+          'snapshot': {
+            'sessionId': 's1',
+            'logEpoch': 'e1',
+            'revision': 1,
+            'rows': {'window': const [], 'totalCount': 0},
+            ...extra,
+          },
+        },
+      }, onGap: () => fail('unexpected gap'));
+      return state;
+    }
+
+    test('absent member: status reads ready, everything else null', () {
+      final state = snapshotWith(const {});
+      expect(state.runtimeInitialization, isNull);
+      expect(state.runtimeInitStatus, 'ready');
+      expect(state.runtimeInitErrorMessage, isNull);
+      expect(state.runtimeInitAttemptId, isNull);
+    });
+
+    test('initializing: status and attemptId', () {
+      final state = snapshotWith(const {
+        'runtimeInitialization': {
+          'status': 'initializing',
+          'attemptId': 'attempt-1',
+        },
+      });
+      expect(state.runtimeInitStatus, 'initializing');
+      expect(state.runtimeInitAttemptId, 'attempt-1');
+      expect(state.runtimeInitErrorMessage, isNull);
+    });
+
+    test('ready: status ready, attemptId still readable', () {
+      final state = snapshotWith(const {
+        'runtimeInitialization': {
+          'status': 'ready',
+          'attemptId': 'attempt-2',
+        },
+      });
+      expect(state.runtimeInitStatus, 'ready');
+      expect(state.runtimeInitAttemptId, 'attempt-2');
+      expect(state.runtimeInitErrorMessage, isNull);
+    });
+
+    test('failed: message wins over reasonCode', () {
+      final state = snapshotWith(const {
+        'runtimeInitialization': {
+          'status': 'failed',
+          'attemptId': 'attempt-3',
+          'reasonCode': 'fault.subscribe.resumeFailed',
+          'message': 'CLI 进程启动失败',
+        },
+      });
+      expect(state.runtimeInitStatus, 'failed');
+      expect(state.runtimeInitAttemptId, 'attempt-3');
+      expect(state.runtimeInitErrorMessage, 'CLI 进程启动失败');
+    });
+
+    test('failed without message: reasonCode is the banner text', () {
+      final state = snapshotWith(const {
+        'runtimeInitialization': {
+          'status': 'failed',
+          'attemptId': 'attempt-4',
+          'reasonCode': 'fault.subscribe.resumeFailed',
+        },
+      });
+      expect(state.runtimeInitErrorMessage, 'fault.subscribe.resumeFailed');
+    });
+
+    test('a state.updated patch moves the status', () {
+      final state = snapshotWith(const {
+        'runtimeInitialization': {
+          'status': 'initializing',
+          'attemptId': 'attempt-1',
+        },
+      });
+      state.applyFrame({
+        'fromSeq': 1,
+        'toSeq': 2,
+        'payload': {
+          'kind': 'deltas',
+          'deltas': [
+            {
+              'op': 'state.updated',
+              'patch': {
+                'runtimeInitialization': {
+                  'status': 'failed',
+                  'attemptId': 'attempt-1',
+                  'reasonCode': 'fault.subscribe.resumeFailed',
+                  'message': 'resume failed',
+                },
+              },
+            },
+          ],
+        },
+      }, onGap: () => fail('unexpected gap'));
+      expect(state.runtimeInitStatus, 'failed');
+      expect(state.runtimeInitErrorMessage, 'resume failed');
+      expect(state.runtimeInitAttemptId, 'attempt-1');
+    });
+
+    test('an unrecognized status word reads ready (default)', () {
+      final state = snapshotWith(const {
+        'runtimeInitialization': {'status': 'warming', 'attemptId': 'a'},
+      });
+      expect(state.runtimeInitStatus, 'ready');
+    });
+  });
+
+  group('availability accessors (task 11-24 R3)', () {
+    final nineKeys = [
+      'fork',
+      'compact',
+      'switchModelConfig',
+      'setFollowupMode',
+      'queueEdit',
+      'sendQueuedNow',
+      'pauseGoal',
+      'resumeGoal',
+      'rewindFiles',
+    ];
+
+    ConversationState snapshotWith(Map<String, dynamic>? availability) {
+      final state = ConversationState();
+      state.applyFrame({
+        'toSeq': 1,
+        'payload': {
+          'kind': 'snapshot',
+          'snapshot': {
+            'sessionId': 's1',
+            'logEpoch': 'e1',
+            'revision': 1,
+            'rows': {'window': const [], 'totalCount': 0},
+            if (availability != null) 'availability': availability,
+          },
+        },
+      }, onGap: () => fail('unexpected gap'));
+      return state;
+    }
+
+    test('the official 9 keys parse allowed/denied with reasonCode', () {
+      final state = snapshotWith({
+        for (final key in nineKeys)
+          key: key == 'compact'
+              ? const {'allowed': false, 'reasonCode': 'idleCannotCompact'}
+              : const {'allowed': true},
+      });
+
+      expect(state.availability, isNotNull);
+      expect(state.availability!.keys.toSet(), nineKeys.toSet());
+      expect(state.isActionAllowed('compact'), isFalse);
+      for (final key in nineKeys.where((k) => k != 'compact')) {
+        expect(state.isActionAllowed(key), isTrue, reason: key);
+      }
+      expect(
+        (state.availability!['compact'] as Map)['reasonCode'],
+        'idleCannotCompact',
+      );
+    });
+
+    test('absent availability: everything is allowed', () {
+      final state = snapshotWith(null);
+      expect(state.availability, isNull);
+      for (final key in nineKeys) {
+        expect(state.isActionAllowed(key), isTrue, reason: key);
+      }
+    });
+
+    test('unknown key or non-map entry defaults to allowed', () {
+      final state = snapshotWith(const {
+        'fork': {'allowed': false, 'reasonCode': 'forkTargetNotStable'},
+        'compact': 'bad-shape',
+      });
+      expect(state.isActionAllowed('fork'), isFalse);
+      expect(state.isActionAllowed('compact'), isTrue,
+          reason: 'non-map entries carry no verdict — default allowed');
+      expect(state.isActionAllowed('rewindFiles'), isTrue,
+          reason: 'absent key defaults to allowed');
+    });
+
+    test('a state.updated patch replaces the member authoritatively', () {
+      final state = snapshotWith(const {
+        'sendQueuedNow': {'allowed': false, 'reasonCode': 'x'},
+      });
+      state.applyFrame({
+        'fromSeq': 1,
+        'toSeq': 2,
+        'payload': {
+          'kind': 'deltas',
+          'deltas': [
+            {
+              'op': 'state.updated',
+              'patch': {
+                'availability': {
+                  'sendQueuedNow': {'allowed': true},
+                },
+              },
+            },
+          ],
+        },
+      }, onGap: () => fail('unexpected gap'));
+      expect(state.isActionAllowed('sendQueuedNow'), isTrue);
+    });
+  });
 }

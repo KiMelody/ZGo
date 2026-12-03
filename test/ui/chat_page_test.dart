@@ -6688,11 +6688,20 @@ void main() {
   /// Re-runs `_loadEntitlement` through the page's own 更多 → 用量统计 entry
   /// (the only in-page refresh path; the sheet it opens is dismissed so the
   /// menu is reachable again). Drives the R3 dismissal-memory cases.
+  /// Opens the 更多 menu and taps [label], scrolling the popup first when
+  /// the menu is taller than the viewport (the official 4.0.0 order carries
+  /// 重启任务, which pushes the tail items below a 600px test view).
+  Future<void> tapMoreItem(WidgetTester tester, String label) async {
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text(label));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+  }
+
   Future<void> refreshQuota(WidgetTester tester) async {
-    await tester.tap(find.text('更多'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('用量统计'));
-    await tester.pumpAndSettle();
+    await tapMoreItem(tester, '用量统计');
     await tester.tapAt(const Offset(20, 20));
     await tester.pumpAndSettle();
   }
@@ -7197,10 +7206,7 @@ void main() {
     await pumpWithQuota(tester, gateway);
 
     // More menu → 用量统计 opens the upgraded usage sheet.
-    await tester.tap(find.text('更多'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('用量统计'));
-    await tester.pumpAndSettle();
+    await tapMoreItem(tester, '用量统计');
     // Remaining-quota block (R4): the aggregated reset-credit row is the
     // single reset entry (the per-pool lines were dropped in the restyle).
     // 2026-09-16 semantics: the row carries the earliest coupon expiry.
@@ -8128,10 +8134,7 @@ void main() {
 
     // The usage sheet re-runs `_loadEntitlement`; the session-level marker
     // must suppress a second command even though the trigger still holds.
-    await tester.tap(find.text('更多'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('用量统计'));
-    await tester.pumpAndSettle();
+    await tapMoreItem(tester, '用量统计');
     expect(gateway.entitlementCalls, 2);
     expect(transport.switches, hasLength(1));
   });
@@ -11257,6 +11260,684 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet, skipOffstage: false), findsNothing);
     semantics.dispose();
+  });
+
+  // -------- historyFirst runtime init banner + availability + restart (11-24
+  // Wave 2): R2/R3 status banner and per-action gating, R4 重启任务 menu.
+
+  group('runtimeInitialization banner (11-24 R2/R3)', () {
+    /// Finite pumps: the initializing banner carries a spinner that spins
+    /// forever, so `pumpAndSettle` can never return on that state.
+    Future<void> settle(WidgetTester tester) async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    Future<FakeChatGateway> pumpRuntimeInit(
+      WidgetTester tester,
+      Map<String, dynamic> extra, {
+      String locale = 'zh-CN',
+    }) async {
+      final gateway = FakeChatGateway()..snapshotExtra = extra;
+      await tester.pumpWidget(
+        wrap(ChatPage(host: gateway, sessionId: 's1', title: 't'),
+            locale: locale),
+      );
+      gateway.feedSnapshot([
+        {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+      ]);
+      await settle(tester);
+      return gateway;
+    }
+
+    testWidgets('initializing shows the recovery hint bar', (tester) async {
+      await pumpRuntimeInit(tester, {
+        'runtimeInitialization': {'status': 'initializing', 'attemptId': 'a1'},
+      });
+      final banner = find.byKey(const ValueKey('runtimeInitBanner'));
+      expect(banner, findsOneWidget);
+      expect(find.text(chatLabel('chat.runtimeInit.initializing')),
+          findsOneWidget);
+      expect(find.text(chatLabel('chat.runtimeInit.failed')), findsNothing);
+    });
+
+    testWidgets('a ready runtime renders no banner', (tester) async {
+      await pumpRuntimeInit(tester, {
+        'runtimeInitialization': {'status': 'ready', 'attemptId': 'a1'},
+      });
+      expect(find.byKey(const ValueKey('runtimeInitBanner')), findsNothing);
+    });
+
+    testWidgets('a snapshot without runtimeInitialization renders no banner',
+        (tester) async {
+      await pumpRuntimeInit(tester, {});
+      expect(find.byKey(const ValueKey('runtimeInitBanner')), findsNothing);
+    });
+
+    testWidgets('failed shows the reason and a retry button', (tester) async {
+      await pumpRuntimeInit(tester, {
+        'runtimeInitialization': {
+          'status': 'failed',
+          'attemptId': 'a1',
+          'reasonCode': 'fault.subscribe.resumeFailed',
+          'message': 'Runtime restore failed: desktop cold start timed out',
+        },
+      });
+      final banner = find.byKey(const ValueKey('runtimeInitBanner'));
+      expect(banner, findsOneWidget);
+      expect(find.text(chatLabel('chat.runtimeInit.failed')), findsOneWidget);
+      expect(
+        find.text('Runtime restore failed: desktop cold start timed out'),
+        findsOneWidget,
+      );
+      expect(find.text(chatLabel('chat.runtimeInit.retry')), findsOneWidget);
+    });
+
+    testWidgets('retry passes the failed attemptId back verbatim and adopts '
+        'the fresh handle', (tester) async {
+      final gateway = await pumpRuntimeInit(tester, {
+        'runtimeInitialization': {
+          'status': 'failed',
+          'attemptId': 'attempt-42',
+          'reasonCode': 'fault.subscribe.resumeFailed',
+        },
+      });
+      expect(find.text(chatLabel('chat.runtimeInit.failed')), findsOneWidget);
+
+      await tester.tap(find.text(chatLabel('chat.runtimeInit.retry')));
+      // The fresh handle's state has not received a snapshot yet, so the
+      // message area spins — finite pumps.
+      await settle(tester);
+
+      // R-02: the attemptId must travel back UNCHANGED.
+      expect(gateway.forceResubscribes.single, ('s1', 'attempt-42'));
+      expect(gateway.forceResubscribes, hasLength(1));
+      expect(find.text(chatLabel('chat.runtimeInit.failed')), findsNothing);
+    });
+
+    testWidgets('retry swallows a second tap while the recovery runs',
+        (tester) async {
+      final gateway = FakeChatGateway()
+        ..snapshotExtra = {
+          'runtimeInitialization': {
+            'status': 'failed',
+            'attemptId': 'attempt-42',
+            'reasonCode': 'fault.subscribe.resumeFailed',
+          },
+        };
+      final gate = Completer<void>();
+      gateway.conversation.forceResubscribeGate = gate.future;
+      await tester.pumpWidget(
+        wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+      );
+      gateway.feedSnapshot([
+        {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+      ]);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text(chatLabel('chat.runtimeInit.retry')));
+      await tester.pump();
+      await tester.tap(find.text(chatLabel('chat.runtimeInit.retry')));
+      await tester.pump();
+      gate.complete();
+      await settle(tester);
+      expect(gateway.forceResubscribes, hasLength(1));
+    });
+
+    testWidgets('failed banner localizes its frame copy (en)', (tester) async {
+      await pumpRuntimeInit(
+        tester,
+        {
+          'runtimeInitialization': {
+            'status': 'failed',
+            'attemptId': 'a1',
+            'reasonCode': 'fault.subscribe.resumeFailed',
+          },
+        },
+        locale: 'en-US',
+      );
+      expect(find.text('Initialization failed. Sending is unavailable.'),
+          findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+    });
+
+    testWidgets('initializing banner localizes (en)', (tester) async {
+      await pumpRuntimeInit(
+        tester,
+        {
+          'runtimeInitialization': {'status': 'initializing', 'attemptId': 'a1'},
+        },
+        locale: 'en-US',
+      );
+      expect(find.text('Initializing task...'), findsOneWidget);
+    });
+
+    testWidgets('a state.updated patch moves initializing → failed and the '
+        'banner follows', (tester) async {
+      final gateway = await pumpRuntimeInit(tester, {
+        'runtimeInitialization': {'status': 'initializing', 'attemptId': 'a1'},
+      });
+      expect(find.text(chatLabel('chat.runtimeInit.initializing')),
+          findsOneWidget);
+
+      gateway.state.applyFrame({
+        'toSeq': gateway.state.seq + 1,
+        'payload': {
+          'kind': 'deltas',
+          'deltas': [
+            {
+              'op': 'state.updated',
+              'patch': {
+                'runtimeInitialization': {
+                  'status': 'failed',
+                  'attemptId': 'a1',
+                  'reasonCode': 'fault.subscribe.resumeFailed',
+                },
+              },
+            },
+          ],
+        },
+      }, onGap: () => fail('unexpected gap'));
+      await settle(tester);
+
+      expect(find.text(chatLabel('chat.runtimeInit.initializing')),
+          findsNothing);
+      expect(find.text(chatLabel('chat.runtimeInit.failed')), findsOneWidget);
+    });
+  });
+
+  group('availability gating (11-24 R3)', () {
+    Future<FakeChatGateway> pumpWithAvailability(
+      WidgetTester tester,
+      Map<String, dynamic> availability, {
+      Map<String, dynamic> extra = const {},
+    }) async {
+      final gateway = FakeChatGateway()
+        ..snapshotExtra = {'availability': availability, ...extra};
+      await tester.pumpWidget(
+        wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+      );
+      gateway.feedSnapshot([
+        {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+        {
+          'rowId': 2,
+          'kind': 'assistantText',
+          'text': 'done',
+          'actions': {'canFork': true},
+        },
+        {
+          'rowId': 3,
+          'kind': 'turnHeader',
+          'state': 'completedSuccess',
+          'fileChanges': {'files': 1, 'additions': 2, 'deletions': 0},
+          'actions': {'canRewindFiles': true},
+        },
+      ]);
+      await tester.pumpAndSettle();
+      return gateway;
+    }
+
+    /// A composer chip is an InkWell with an icon; disabled means the
+    /// InkWell carries no tap handler.
+    void expectChipState(WidgetTester tester, IconData icon, bool enabled) {
+      final chip = tester.widget<InkWell>(
+        find.ancestor(
+          of: find.byIcon(icon),
+          matching: find.byType(InkWell),
+        ).first,
+      );
+      expect(chip.onTap, enabled ? isNotNull : isNull);
+    }
+
+    testWidgets('compact menu entry disables on availability.compact',
+        (tester) async {
+      await pumpWithAvailability(
+        tester,
+        {
+          'compact': {'allowed': false, 'reasonCode': 'runtime.busy'},
+        },
+      );
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      final item = tester.widget<PopupMenuItem<String>>(
+        find.ancestor(
+          of: find.text(chatLabel('chat.more.compact')),
+          matching: find.byType(PopupMenuItem<String>),
+        ),
+      );
+      expect(item.enabled, isFalse);
+    });
+
+    testWidgets('compact menu entry stays enabled by default', (tester) async {
+      await pumpWithAvailability(tester, const {});
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      final item = tester.widget<PopupMenuItem<String>>(
+        find.ancestor(
+          of: find.text(chatLabel('chat.more.compact')),
+          matching: find.byType(PopupMenuItem<String>),
+        ),
+      );
+      expect(item.enabled, isTrue);
+    });
+
+    testWidgets('switchModelConfig disables the composer model chip',
+        (tester) async {
+      await pumpWithAvailability(
+        tester,
+        {'switchModelConfig': {'allowed': false}},
+        extra: {
+          'config': {
+            'provider': 'builtin',
+            'model': 'glm-5.2',
+          },
+        },
+      );
+      expect(find.byIcon(ZSymbols.memory), findsOneWidget);
+      expectChipState(tester, ZSymbols.memory, false);
+    });
+
+    testWidgets('switchModelConfig allows the chip by default', (tester) async {
+      await pumpWithAvailability(
+        tester,
+        const {},
+        extra: {
+          'config': {
+            'provider': 'builtin',
+            'model': 'glm-5.2',
+          },
+        },
+      );
+      expect(find.byIcon(ZSymbols.memory), findsOneWidget);
+      expectChipState(tester, ZSymbols.memory, true);
+    });
+
+    testWidgets('fork hides the feedback-row fork button', (tester) async {
+      await pumpWithAvailability(
+        tester,
+        {'fork': {'allowed': false}},
+      );
+      expect(find.byIcon(ZSymbols.fork_right), findsNothing);
+    });
+
+    testWidgets('fork keeps the feedback-row fork button by default',
+        (tester) async {
+      await pumpWithAvailability(tester, const {});
+      expect(find.byIcon(ZSymbols.fork_right), findsOneWidget);
+    });
+
+    testWidgets('rewindFiles hides the file-change undo', (tester) async {
+      await pumpWithAvailability(
+        tester,
+        {'rewindFiles': {'allowed': false}},
+      );
+      expect(find.text(chatLabel('chat.files.undo')), findsNothing);
+    });
+
+    testWidgets('rewindFiles keeps the file-change undo by default',
+        (tester) async {
+      await pumpWithAvailability(tester, const {});
+      expect(find.text(chatLabel('chat.files.undo')), findsOneWidget);
+    });
+
+    testWidgets('rewindFiles hides the legacy long-press rewind entry when '
+        'row actions have not been seen', (tester) async {
+      final gateway = FakeChatGateway()
+        ..snapshotExtra = {
+          'availability': {
+            'rewindFiles': {'allowed': false},
+          },
+        };
+      await tester.pumpWidget(
+        wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+      );
+      gateway.feedSnapshot([
+        {'rowId': 1, 'kind': 'userInput', 'text': 'hi legacy'},
+      ]);
+      await tester.pumpAndSettle();
+
+      await tester.longPress(find.text('hi legacy'));
+      await tester.pumpAndSettle();
+      expect(find.text(chatLabel('chat.action.rewind')), findsNothing);
+    });
+
+    testWidgets('rewindFiles keeps the legacy long-press rewind entry by '
+        'default when row actions have not been seen', (tester) async {
+      final gateway = FakeChatGateway()..snapshotExtra = const {};
+      await tester.pumpWidget(
+        wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+      );
+      gateway.feedSnapshot([
+        {'rowId': 1, 'kind': 'userInput', 'text': 'hi legacy'},
+      ]);
+      await tester.pumpAndSettle();
+
+      await tester.longPress(find.text('hi legacy'));
+      await tester.pumpAndSettle();
+      expect(find.text(chatLabel('chat.action.rewind')), findsOneWidget);
+    });
+
+    testWidgets('queueEdit and sendQueuedNow disable the kept-queue actions',
+        (tester) async {
+      await pumpWithAvailability(
+        tester,
+        {
+          'queueEdit': {'allowed': false},
+          'sendQueuedNow': {'allowed': false},
+        },
+        extra: {
+          'queue': {
+            'autoDrain': false,
+            'items': [
+              {'queueItemId': 'q1', 'text': '排队消息 A'},
+            ],
+          },
+        },
+      );
+      final sendNow = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip(chatLabel('chat.queue.sendNow')),
+          matching: find.byType(IconButton),
+        ),
+      );
+      final edit = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip(chatLabel('chat.queue.edit')),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(sendNow.onPressed, isNull);
+      expect(edit.onPressed, isNull);
+    });
+
+    testWidgets('queueEdit and sendQueuedNow keep the actions by default',
+        (tester) async {
+      await pumpWithAvailability(
+        tester,
+        const {},
+        extra: {
+          'queue': {
+            'autoDrain': false,
+            'items': [
+              {'queueItemId': 'q1', 'text': '排队消息 A'},
+            ],
+          },
+        },
+      );
+      final sendNow = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip(chatLabel('chat.queue.sendNow')),
+          matching: find.byType(IconButton),
+        ),
+      );
+      final edit = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip(chatLabel('chat.queue.edit')),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(sendNow.onPressed, isNotNull);
+      expect(edit.onPressed, isNotNull);
+    });
+
+    testWidgets('a state.updated availability flip disables the model chip '
+        'on the next frame', (tester) async {
+      final gateway = await pumpWithAvailability(
+        tester,
+        const {},
+        extra: {
+          'config': {
+            'provider': 'builtin',
+            'model': 'glm-5.2',
+          },
+        },
+      );
+      expectChipState(tester, ZSymbols.memory, true);
+
+      gateway.state.applyFrame({
+        'toSeq': gateway.state.seq + 1,
+        'payload': {
+          'kind': 'deltas',
+          'deltas': [
+            {
+              'op': 'state.updated',
+              'patch': {
+                'availability': {
+                  'switchModelConfig': {'allowed': false},
+                },
+              },
+            },
+          ],
+        },
+      }, onGap: () => fail('unexpected gap'));
+      await tester.pumpAndSettle();
+      expectChipState(tester, ZSymbols.memory, false);
+    });
+
+    ChoiceChip chipFor(WidgetTester tester, String label) =>
+        tester.widget<ChoiceChip>(
+          find.ancestor(
+            of: find.text(label),
+            matching: find.byType(ChoiceChip),
+          ),
+        );
+
+    testWidgets('an open model sheet follows an availability flip',
+        (tester) async {
+      // The composer model chip is itself gated, so the sheet is opened
+      // under default availability and the flip lands while it is open —
+      // the path the page's AnimatedBuilder wrapper exists for.
+      final gateway = await pumpWithAvailability(
+        tester,
+        const {},
+        extra: {
+          'config': {
+            'provider': 'builtin',
+            'model': 'glm-5.2',
+          },
+        },
+      );
+      await tester.tap(find.byIcon(ZSymbols.memory));
+      await tester.pumpAndSettle();
+
+      // Follow-up mode chips and thought chips stay selectable by default.
+      expect(
+        chipFor(tester, chatLabel('chat.followup.queue')).onSelected,
+        isNotNull,
+      );
+      expect(chipFor(tester, '开启').onSelected, isNotNull);
+
+      gateway.state.applyFrame({
+        'toSeq': gateway.state.seq + 1,
+        'payload': {
+          'kind': 'deltas',
+          'deltas': [
+            {
+              'op': 'state.updated',
+              'patch': {
+                'availability': {
+                  'switchModelConfig': {'allowed': false},
+                  'setFollowupMode': {'allowed': false},
+                },
+              },
+            },
+          ],
+        },
+      }, onGap: () => fail('unexpected gap'));
+      await tester.pumpAndSettle();
+
+      // Follow-up mode chips: the desktop only passes its handlers while
+      // `availability.setFollowupMode.allowed` is true.
+      expect(
+        chipFor(tester, chatLabel('chat.followup.queue')).onSelected,
+        isNull,
+      );
+      expect(
+        chipFor(tester, chatLabel('chat.followup.guide')).onSelected,
+        isNull,
+      );
+      // Thought chips issue the same switchModelConfig command.
+      expect(chipFor(tester, '开启').onSelected, isNull);
+    });
+  });
+
+  group('restart task menu (11-24 R4)', () {
+    /// Finite pumps: after a successful restart the page holds a fresh
+    /// state with no snapshot yet (its placeholder spinner never settles),
+    /// and a connecting link shows the gateway banner's spinner. Popup
+    /// entrance/exit and the toast entrance fit inside this window.
+    Future<void> settleMenu(WidgetTester tester) async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    Future<FakeChatGateway> pumpRestart(
+      WidgetTester tester, {
+      String locale = 'zh-CN',
+      void Function(FakeChatGateway gateway)? program,
+    }) async {
+      final gateway = FakeChatGateway();
+      program?.call(gateway);
+      await tester.pumpWidget(
+        wrap(ChatPage(host: gateway, sessionId: 's1', title: 't'),
+            locale: locale),
+      );
+      gateway.feedSnapshot([
+        {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+      ]);
+      await tester.pumpAndSettle();
+      return gateway;
+    }
+
+    PopupMenuItem<String> restartEntry(WidgetTester tester, String label) =>
+        tester.widget<PopupMenuItem<String>>(
+          find.ancestor(
+            of: find.text(label),
+            matching: find.byType(PopupMenuItem<String>),
+          ),
+        );
+
+    testWidgets('an online session always shows the entry, enabled',
+        (tester) async {
+      await pumpRestart(tester);
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      expect(find.text(chatLabel('chat.more.restart')), findsOneWidget);
+      expect(
+        restartEntry(tester, chatLabel('chat.more.restart')).enabled,
+        isTrue,
+      );
+    });
+
+    testWidgets('an offline link disables the entry', (tester) async {
+      final gateway = await pumpRestart(tester);
+      gateway.status = DeviceStatus.disconnected;
+      await tester.pump();
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      expect(find.text(chatLabel('chat.more.restart')), findsOneWidget);
+      expect(
+        restartEntry(tester, chatLabel('chat.more.restart')).enabled,
+        isFalse,
+      );
+    });
+
+    testWidgets('the entry localizes (en)', (tester) async {
+      await pumpRestart(tester, locale: 'en-US');
+      await tester.tap(find.byTooltip('More'));
+      await tester.pumpAndSettle();
+      expect(find.text('Restart task'), findsOneWidget);
+      expect(restartEntry(tester, 'Restart task').enabled, isTrue);
+    });
+
+    testWidgets('a tap calls restartSessionRuntime then forceResubscribe and '
+        'adopts the fresh handle', (tester) async {
+      final gateway = await pumpRestart(tester);
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(chatLabel('chat.more.restart')));
+      await settleMenu(tester);
+
+      expect(gateway.restartedSessions, ['s1']);
+      // R-04: the desktop invalidated the runtime behind the subscription;
+      // the page must re-subscribe on its own.
+      expect(gateway.forceResubscribes.single, ('s1', null));
+    });
+
+    testWidgets('an unsupported desktop surfaces the update copy',
+        (tester) async {
+      final gateway = await pumpRestart(
+        tester,
+        program: (gateway) => gateway.conversation.restartSessionResults
+            .add(const SessionRestartUnsupportedException()),
+      );
+
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(chatLabel('chat.more.restart')));
+      await settleMenu(tester);
+
+      expect(
+        find.text(chatLabel('chat.more.restartUnsupported')),
+        findsOneWidget,
+      );
+      expect(find.text(chatLabel('chat.more.restartFailed')), findsNothing);
+      expect(gateway.forceResubscribes, isEmpty);
+    });
+
+    testWidgets('a generic failure surfaces the retry copy', (tester) async {
+      final gateway = await pumpRestart(
+        tester,
+        program: (gateway) => gateway.conversation.restartSessionResults
+            .add(Exception('runtime busy')),
+      );
+
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(chatLabel('chat.more.restart')));
+      await settleMenu(tester);
+
+      expect(find.text(chatLabel('chat.more.restartFailed')), findsOneWidget);
+      expect(
+        find.text(chatLabel('chat.more.restartUnsupported')),
+        findsNothing,
+      );
+      expect(gateway.forceResubscribes, isEmpty);
+    });
+
+    testWidgets('a running restart disables the entry and swaps the copy',
+        (tester) async {
+      final gate = Completer<void>();
+      final gateway = await pumpRestart(
+        tester,
+        program: (gateway) =>
+            gateway.conversation.restartSessionGate = gate.future,
+      );
+
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(chatLabel('chat.more.restart')));
+      await tester.pump();
+
+      // Reopen the menu while the restart is in flight: the entry shows
+      // 「正在重启任务…」 and refuses the tap.
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      expect(find.text(chatLabel('chat.more.restarting')), findsOneWidget);
+      expect(find.text(chatLabel('chat.more.restart')), findsNothing);
+      final item = tester.widget<PopupMenuItem<String>>(
+        find.ancestor(
+          of: find.text(chatLabel('chat.more.restarting')),
+          matching: find.byType(PopupMenuItem<String>),
+        ),
+      );
+      expect(item.enabled, isFalse);
+
+      // Unblock so the pending futures settle.
+      gate.complete();
+      await settleMenu(tester);
+      expect(gateway.forceResubscribes, hasLength(1));
+    });
   });
 }
 

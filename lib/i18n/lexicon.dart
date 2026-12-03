@@ -780,6 +780,17 @@ const _zh = {
   'chat.more.compact': '压缩上下文',
   'chat.more.usage': '用量统计',
   'chat.more.plans': '计划',
+  // 「重启任务」 (official 4.0.0 taskList.restart / restarting /
+  // restartFailed / restartUnsupported, IntlProvider zh/en tables).
+  'chat.more.restart': '重启任务',
+  'chat.more.restarting': '正在重启任务…',
+  'chat.more.restartFailed': '重启失败，请查看任务状态后重试',
+  'chat.more.restartUnsupported': '当前 Agent 版本不支持重启任务，请先更新。',
+  // Runtime initialization banners (official chat.placeholder.loading /
+  // chat.initialization.failed / chat.initialization.retry).
+  'chat.runtimeInit.initializing': '初始化任务中',
+  'chat.runtimeInit.failed': '初始化失败，暂时无法发送',
+  'chat.runtimeInit.retry': '重试',
   'chat.plans': '计划',
   'chat.plans.failed': '获取计划失败: \$0',
   'chat.quota.exhaustedTitle': '套餐额度已用尽',
@@ -2617,6 +2628,19 @@ const _en = {
   'chat.more.compact': 'Compact context',
   'chat.more.usage': 'Usage',
   'chat.more.plans': 'Plans',
+  // 「重启任务」 (official 4.0.0 taskList.restart / restarting /
+  // restartFailed / restartUnsupported, IntlProvider zh/en tables).
+  'chat.more.restart': 'Restart task',
+  'chat.more.restarting': 'Restarting task…',
+  'chat.more.restartFailed':
+      'Restart failed. Check the task status and try again.',
+  'chat.more.restartUnsupported':
+      'This Agent version does not support restarting tasks. Update it first.',
+  // Runtime initialization banners (official chat.placeholder.loading /
+  // chat.initialization.failed / chat.initialization.retry).
+  'chat.runtimeInit.initializing': 'Initializing task...',
+  'chat.runtimeInit.failed': 'Initialization failed. Sending is unavailable.',
+  'chat.runtimeInit.retry': 'Retry',
   'chat.plans': 'Plans',
   'chat.plans.failed': 'Failed to load plans: \$0',
   'chat.quota.exhaustedTitle': 'Plan quota exhausted',

@@ -816,6 +816,14 @@ class ChatTurnGroup extends StatefulWidget {
   /// one reference walk, never a per-group row scan.
   final Map<int, Map<String, dynamic>>? agentSubagentByRowId;
 
+  /// Session-level availability of `fork` / `rewindFiles` (task 11-24 R3):
+  /// resolved by the page from [ConversationState.isActionAllowed] and
+  /// carried as construct-time booleans — a build-time `state.isActionAllowed`
+  /// read would leave the memoized group subtree stale on an availability
+  /// flip that changes no row (chat-conventions §9 memo discipline).
+  final bool forkAllowed;
+  final bool rewindFilesAllowed;
+
   const ChatTurnGroup({
     super.key,
     required this.rows,
@@ -835,6 +843,8 @@ class ChatTurnGroup extends StatefulWidget {
     this.lastError,
     this.groupRenderKey,
     this.agentSubagentByRowId,
+    this.forkAllowed = true,
+    this.rewindFilesAllowed = true,
   });
 
   /// Whether [next] carries the same rendering inputs as [prev] — the
@@ -878,6 +888,8 @@ class ChatTurnGroup extends StatefulWidget {
         prev.sideChat == next.sideChat &&
         identical(prev.lastError, next.lastError) &&
         identical(prev.groupRenderKey, next.groupRenderKey) &&
+        prev.forkAllowed == next.forkAllowed &&
+        prev.rewindFilesAllowed == next.rewindFilesAllowed &&
         // Shared table instance (see [agentSubagentByRowId]): identical ⇔ the
         // tree-referenced rows are unchanged, since the table is rebuilt
         // exactly when its row-reference snapshot fails.
@@ -1099,6 +1111,8 @@ class _ChatTurnGroupState extends State<ChatTurnGroup> {
           actions: widget.actions,
           readOnly: widget.readOnly,
           sideChat: widget.sideChat,
+          forkAllowed: widget.forkAllowed,
+          rewindFilesAllowed: widget.rewindFilesAllowed,
         ),
       );
     }
@@ -1168,6 +1182,8 @@ class _ChatTurnGroupState extends State<ChatTurnGroup> {
             actions: widget.actions,
             readOnly: widget.readOnly,
             sideChat: widget.sideChat,
+            forkAllowed: widget.forkAllowed,
+            rewindFilesAllowed: widget.rewindFilesAllowed,
           ),
         );
       } else if (p.kind == 'rowGroup') {
@@ -1208,6 +1224,8 @@ class _ChatTurnGroupState extends State<ChatTurnGroup> {
             actions: widget.actions,
             readOnly: widget.readOnly,
             sideChat: widget.sideChat,
+            forkAllowed: widget.forkAllowed,
+            rewindFilesAllowed: widget.rewindFilesAllowed,
           ),
         );
       }
@@ -1253,6 +1271,7 @@ class _ChatTurnGroupState extends State<ChatTurnGroup> {
           // canRewindFiles on it); the bar stays dumb.
           rewindAllowed:
               rowActionAllowed(widget.state, header, 'canRewindFiles'),
+          rewindFilesAllowed: widget.rewindFilesAllowed,
         ),
       );
     }
@@ -1352,6 +1371,18 @@ class ChatRow extends StatelessWidget {
   /// Everything else (copy/like/hooks/rewind/file changes) stays.
   final bool sideChat;
 
+  /// Session-level `availability.fork.allowed` (task 11-24 R3), resolved by
+  /// [ChatTurnGroup] at construct time. False hides the fork entries exactly
+  /// like an unavailable row-level `canFork` (official 4.0.0 reads
+  /// `availability.fork.allowed` on the row's fork action).
+  final bool forkAllowed;
+
+  /// Session-level `availability.rewindFiles.allowed` (task 11-24 R3),
+  /// resolved by [ChatTurnGroup] at construct time. False hides the
+  /// file-change card's 撤销 exactly like an unavailable row-level
+  /// `canRewindFiles`.
+  final bool rewindFilesAllowed;
+
   const ChatRow({
     super.key,
     required this.row,
@@ -1370,6 +1401,8 @@ class ChatRow extends StatelessWidget {
     this.actions,
     this.readOnly = false,
     this.sideChat = false,
+    this.forkAllowed = true,
+    this.rewindFilesAllowed = true,
   });
 
   Map<String, dynamic> get _target => {
@@ -1441,6 +1474,7 @@ class ChatRow extends StatelessWidget {
               ),
             if (!sideChat &&
                 actions?.fork != null &&
+                forkAllowed &&
                 rowActionAllowed(state, row, 'canFork') != false)
               ListTile(
                 leading: const Icon(ZSymbols.fork_right, size: 20),
@@ -1466,7 +1500,7 @@ class ChatRow extends StatelessWidget {
             // is the file-changes card's undo. Hide it once the row-actions
             // surface is established; a desktop that never showed it keeps
             // the pre-existing rendering.
-            if (!state.sawRowActions)
+            if (!state.sawRowActions && rewindFilesAllowed)
               ListTile(
                 leading: const Icon(ZSymbols.history, size: 20),
                 title: Text(tr(context, 'chat.action.rewind')),
@@ -1590,6 +1624,7 @@ class ChatRow extends StatelessWidget {
         turnFeedbackLocked: turnFeedbackLocked,
         actions: actions,
         sideChat: sideChat,
+        forkAllowed: forkAllowed,
       ),
       'reasoning' => _ReasoningTile(
         text: row['text'] as String? ?? '',
@@ -2438,6 +2473,10 @@ class _AssistantBubble extends StatelessWidget {
   /// is a restricted command there; copy/like/hooks stay (unlike [readOnly]).
   final bool sideChat;
 
+  /// Session-level `availability.fork.allowed` (task 11-24 R3), resolved by
+  /// [ChatRow] at construct time — see [ChatRow.forkAllowed].
+  final bool forkAllowed;
+
   const _AssistantBubble({
     required this.row,
     required this.conversation,
@@ -2449,6 +2488,7 @@ class _AssistantBubble extends StatelessWidget {
     this.turnFeedbackLocked = false,
     this.actions,
     this.sideChat = false,
+    this.forkAllowed = true,
   });
 
   void _setFeedback(BuildContext context, String? value) {
@@ -2563,6 +2603,7 @@ class _AssistantBubble extends StatelessWidget {
                   ),
                   if (!sideChat &&
                       actions?.fork != null &&
+                      forkAllowed &&
                       rowActionAllowed(state, row, 'canFork') != false)
                     _FeedbackButton(
                       icon: ZSymbols.fork_right,
@@ -3924,6 +3965,11 @@ class _FileChangesBar extends StatelessWidget {
   /// only once the conversation has shown the surface.
   final bool? rewindAllowed;
 
+  /// Session-level `availability.rewindFiles.allowed` (task 11-24 R3),
+  /// resolved by [ChatTurnGroup] at construct time for the same memo
+  /// reason as [rewindAllowed]. False hides 撤销 alongside the row gate.
+  final bool rewindFilesAllowed;
+
   const _FileChangesBar({
     required this.changes,
     required this.conversation,
@@ -3932,6 +3978,7 @@ class _FileChangesBar extends StatelessWidget {
     required this.onAction,
     this.readOnly = false,
     this.rewindAllowed,
+    this.rewindFilesAllowed = true,
   });
 
   @override
@@ -3968,7 +4015,7 @@ class _FileChangesBar extends StatelessWidget {
               ),
             ),
           ),
-          if (!readOnly && rewindAllowed != false)
+          if (!readOnly && rewindAllowed != false && rewindFilesAllowed)
             TextButton(
               onPressed: () => _rewindWithPreview(context),
               child: Text(

@@ -34,6 +34,23 @@ bool isInitializeWorkspaceMethodMissing(Object error) =>
     error.message.contains('Method not found:') &&
     error.message.contains(initializeWorkspaceMethod);
 
+/// The `zcode-agent.restartSessionRuntime` method name (official 4.0.0 task
+/// restart; single candidate — no older alias exists to probe).
+const String restartSessionRuntimeMethod = 'restartSessionRuntime';
+
+/// Tightened unsupported verdict for [restartSessionRuntimeMethod].
+///
+/// Two official shapes: the desktop's explicit
+/// `fault.sessionLifecycle.unsupported` reason code, or the older
+/// `Method not found: restartSessionRuntime` wording (method-name pinned so
+/// a bare `not found` — `MethodProbe.missingMethod`'s broad vocabulary —
+/// cannot disable the feature for the session).
+bool isSessionRestartUnsupportedError(Object error) =>
+    error is ChannelRpcError &&
+    (error.message.contains('fault.sessionLifecycle.unsupported') ||
+        (error.message.contains('Method not found:') &&
+            error.message.contains(restartSessionRuntimeMethod)));
+
 /// Typed answer of `zcode-session.initializeWorkspace`:
 /// `{available, workspaceKey?, reason?, reasonCode?, protocolName?,
 /// protocolVersion?, transportKind?}` (live 2026-11-17, desktop 3.18.2;

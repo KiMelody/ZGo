@@ -1751,6 +1751,427 @@ void main() {
     });
   });
 
+  group('clientHello historyFirst (task 11-24 R2)', () {
+    Map<Object?, Object?> helloBody(
+      List<(String, String, List<Object?>)> calls,
+    ) =>
+        calls
+            .firstWhere((c) => c.$2 == 'initializeConversationV4')
+            .$3
+            .single as Map<Object?, Object?>;
+
+    test('hello broadcast true: clientHello declares historyFirst, getter '
+        'reads true', () async {
+      final calls = <(String, String, List<Object?>)>[];
+      final transport = ConversationTransport(
+        session: _FakeBridgeSession(
+          _respondingChannelClient((channel, method, args) {
+            calls.add((channel, method, args));
+            if (method == 'helloConversationV4') {
+              return {
+                'connectionId': 'c1',
+                'capabilities': {'historyFirst': true},
+              };
+            }
+            return const {};
+          }),
+        ),
+        scope: {'workspacePath': '/repo'},
+        workspaceHookReviewUi: true,
+      );
+
+      await transport.handshake();
+
+      expect(transport.serverHistoryFirst, isTrue);
+      expect(
+        (helloBody(calls)['capabilities'] as Map)['historyFirst'],
+        isTrue,
+      );
+    });
+
+    test('no broadcast (older desktop): the key is never declared', () async {
+      final calls = <(String, String, List<Object?>)>[];
+      final transport = ConversationTransport(
+        session: _FakeBridgeSession(
+          _respondingChannelClient((channel, method, args) {
+            calls.add((channel, method, args));
+            if (method == 'helloConversationV4') {
+              return {'connectionId': 'c1'};
+            }
+            return const {};
+          }),
+        ),
+        scope: {'workspacePath': '/repo'},
+        workspaceHookReviewUi: true,
+      );
+
+      await transport.handshake();
+
+      expect(transport.serverHistoryFirst, isFalse);
+      expect(
+        (helloBody(calls)['capabilities'] as Map).containsKey('historyFirst'),
+        isFalse,
+      );
+    });
+
+    test('a non-boolean broadcast value does not arm the declaration',
+        () async {
+      final calls = <(String, String, List<Object?>)>[];
+      final transport = ConversationTransport(
+        session: _FakeBridgeSession(
+          _respondingChannelClient((channel, method, args) {
+            calls.add((channel, method, args));
+            if (method == 'helloConversationV4') {
+              return {
+                'connectionId': 'c1',
+                'capabilities': {'historyFirst': 'yes'},
+              };
+            }
+            return const {};
+          }),
+        ),
+        scope: {'workspacePath': '/repo'},
+        workspaceHookReviewUi: true,
+      );
+
+      await transport.handshake();
+
+      expect(transport.serverHistoryFirst, isFalse);
+      expect(
+        (helloBody(calls)['capabilities'] as Map).containsKey('historyFirst'),
+        isFalse,
+      );
+    });
+
+    test('rejected hello strips historyFirst and retries once', () async {
+      final hellos = <Map>[];
+      final logs = <String>[];
+      var attempts = 0;
+      final transport = ConversationTransport(
+        session: _FakeBridgeSession(
+          _respondingChannelClient((channel, method, args) {
+            if (method == 'helloConversationV4') {
+              return {
+                'connectionId': 'c1',
+                'capabilities': {'historyFirst': true},
+              };
+            }
+            if (method == 'initializeConversationV4') {
+              attempts++;
+              final body = args.single as Map;
+              hellos.add(body);
+              final caps = body['capabilities'];
+              if (caps is Map && caps['historyFirst'] == true) {
+                throw ChannelRpcError('invalid clientHello', null);
+              }
+              return const {};
+            }
+            return const {};
+          }),
+        ),
+        scope: {'workspacePath': '/repo'},
+        workspaceHookReviewUi: true,
+        onLog: logs.add,
+      );
+
+      await transport.handshake();
+
+      expect(attempts, 2, reason: 'one single-key downgrade retry');
+      expect((hellos[0]['capabilities'] as Map)['historyFirst'], isTrue);
+      expect(
+        (hellos[1]['capabilities'] as Map).containsKey('historyFirst'),
+        isFalse,
+      );
+      expect(logs.join('\n'), contains('retrying without historyFirst'));
+      // The latch: this handshake's historyFirst is gone for good.
+      expect(transport.serverHistoryFirst, isFalse);
+    });
+
+    test('a second rejection (both keys stripped) propagates', () async {
+      final hellos = <Map>[];
+      var attempts = 0;
+      final transport = ConversationTransport(
+        session: _FakeBridgeSession(
+          _respondingChannelClient((channel, method, args) {
+            if (method == 'helloConversationV4') {
+              return {
+                'connectionId': 'c1',
+                'capabilities': {'historyFirst': true},
+              };
+            }
+            if (method == 'initializeConversationV4') {
+              attempts++;
+              hellos.add(args.single as Map);
+              throw ChannelRpcError('nope', null);
+            }
+            return const {};
+          }),
+        ),
+        scope: {'workspacePath': '/repo'},
+        workspaceHookReviewUi: true,
+      );
+
+      await expectLater(
+        transport.handshake(),
+        throwsA(isA<ChannelRpcError>()),
+      );
+      // historyFirst downgrade, then workflowRunDeltas downgrade, then the
+      // bare hello propagates — the original retry count is preserved.
+      expect(attempts, 3);
+      expect(hellos, hasLength(3));
+      expect(
+        (hellos[2]['capabilities'] as Map).containsKey('historyFirst'),
+        isFalse,
+      );
+      expect(
+        (hellos[2]['capabilities'] as Map).containsKey('workflowRunDeltas'),
+        isFalse,
+      );
+    });
+
+    test('bridge recovery re-arms the declaration from the fresh hello',
+        () async {
+      var broadcast = true;
+      final hellos = <Map>[];
+      final session = _FakeBridgeSession(
+        _respondingChannelClient((channel, method, args) {
+          if (method == 'helloConversationV4') {
+            return {
+              'connectionId': 'c1',
+              if (broadcast) 'capabilities': {'historyFirst': true},
+            };
+          }
+          if (method == 'initializeConversationV4') {
+            hellos.add(args.single as Map);
+            return const {};
+          }
+          return const {};
+        }),
+      );
+      final transport = ConversationTransport(
+        session: session,
+        scope: {'workspacePath': '/repo'},
+        workspaceHookReviewUi: true,
+      );
+
+      await transport.handshake();
+      expect(transport.serverHistoryFirst, isTrue);
+
+      // The rebuilt bridge's desktop no longer broadcasts it: the next
+      // handshake starts from false.
+      broadcast = false;
+      session.recovered.value++;
+      await transport.handshake();
+      expect(transport.serverHistoryFirst, isFalse);
+      expect(
+        (hellos.last['capabilities'] as Map).containsKey('historyFirst'),
+        isFalse,
+      );
+    });
+  });
+
+  group('conversationSubscribe historyFirst body (task 11-24 R2)', () {
+    Future<Map<Object?, Object?>> subscribeWith({
+      bool broadcast = true,
+      String? retryInitialization,
+    }) async {
+      final calls = <(String, String, List<Object?>)>[];
+      final transport = ConversationTransport(
+        session: _FakeBridgeSession(
+          _respondingChannelClient((channel, method, args) {
+            calls.add((channel, method, args));
+            if (method == 'helloConversationV4') {
+              return {
+                'connectionId': 'c1',
+                if (broadcast) 'capabilities': {'historyFirst': true},
+              };
+            }
+            if (method == 'subscribeConversationV4') {
+              return {
+                'ack': {'subscriptionId': 'sub-1'},
+              };
+            }
+            return const {};
+          }),
+        ),
+        scope: {'workspacePath': '/repo'},
+      );
+      final sub = await transport.subscribe(
+        's1',
+        retryInitialization: retryInitialization,
+      );
+      await sub.dispose();
+      return calls
+          .firstWhere((c) => c.$2 == 'subscribeConversationV4')
+          .$3
+          .single as Map<Object?, Object?>;
+    }
+
+    test('retryInitialization rides the body verbatim when historyFirst was '
+        'broadcast', () async {
+      final body = await subscribeWith(retryInitialization: 'attempt-1');
+
+      expect(body['retryInitialization'], 'attempt-1');
+      // The subscribe body never carries historyFirst — the host injects it.
+      expect(body.containsKey('historyFirst'), isFalse);
+    });
+
+    test('no retryInitialization: the key is absent', () async {
+      final body = await subscribeWith();
+      expect(body.containsKey('retryInitialization'), isFalse);
+    });
+
+    test('historyFirst not broadcast: retryInitialization is dropped',
+        () async {
+      final body = await subscribeWith(
+        broadcast: false,
+        retryInitialization: 'attempt-1',
+      );
+      expect(body.containsKey('retryInitialization'), isFalse);
+    });
+
+    test('empty retryInitialization: the key is absent', () async {
+      final body = await subscribeWith(retryInitialization: '');
+      expect(body.containsKey('retryInitialization'), isFalse);
+    });
+
+    test('bridge recovery after ack does not resend stale retryInitialization',
+        () async {
+      final subscribeBodies = <Map<Object?, Object?>>[];
+      final session = _FakeBridgeSession(
+        _respondingChannelClient((channel, method, args) {
+          if (method == 'helloConversationV4') {
+            return {
+              'connectionId': 'c1',
+              'capabilities': {'historyFirst': true},
+            };
+          }
+          if (method == 'subscribeConversationV4') {
+            subscribeBodies.add(args.single as Map<Object?, Object?>);
+            return {
+              'ack': {'subscriptionId': 'sub-${subscribeBodies.length}'},
+            };
+          }
+          return const {};
+        }),
+      );
+      final transport = ConversationTransport(
+        session: session,
+        scope: {'workspacePath': '/repo'},
+      );
+      final sub = await transport.subscribe(
+        's1',
+        retryInitialization: 'attempt-1',
+      );
+      expect(subscribeBodies, hasLength(1));
+      expect(subscribeBodies.first['retryInitialization'], 'attempt-1');
+
+      // Reconnect on the same subscription: the retry was already consumed on
+      // the first ack, so recovery resubscribes without the stale attemptId.
+      session.recovered.value++;
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(subscribeBodies, hasLength(2));
+      expect(
+        subscribeBodies.last.containsKey('retryInitialization'),
+        isFalse,
+      );
+      await sub.dispose();
+    });
+  });
+
+  group('subscribe ack openTiming (task 11-24 R2)', () {
+    test('an openTiming map is written to the diagnostics log', () async {
+      final logs = <String>[];
+      final transport = ConversationTransport(
+        session: _FakeBridgeSession(
+          _respondingChannelClient((channel, method, args) {
+            if (method == 'helloConversationV4') {
+              return {'connectionId': 'c1'};
+            }
+            if (method == 'subscribeConversationV4') {
+              return {
+                'ack': {
+                  'subscriptionId': 'sub-1',
+                  'openTiming': {
+                    'version': 1,
+                    'sessionRuntimeState': 'cold',
+                    'historyReadyMs': 2317,
+                    'snapshotRowCount': 42,
+                  },
+                },
+              };
+            }
+            return const {};
+          }),
+        ),
+        scope: {'workspacePath': '/repo'},
+        onLog: logs.add,
+      );
+
+      final sub = await transport.subscribe('s1');
+      await sub.dispose();
+
+      final timing = logs.where((l) => l.contains('openTiming'));
+      expect(timing, hasLength(1));
+      expect(timing.single, contains('historyReadyMs'));
+      expect(timing.single, contains('2317'));
+    });
+
+    test('an ack without openTiming logs no timing line', () async {
+      final logs = <String>[];
+      final transport = ConversationTransport(
+        session: _FakeBridgeSession(
+          _respondingChannelClient((channel, method, args) {
+            if (method == 'helloConversationV4') {
+              return {'connectionId': 'c1'};
+            }
+            if (method == 'subscribeConversationV4') {
+              return {
+                'ack': {'subscriptionId': 'sub-1'},
+              };
+            }
+            return const {};
+          }),
+        ),
+        scope: {'workspacePath': '/repo'},
+        onLog: logs.add,
+      );
+
+      final sub = await transport.subscribe('s1');
+      await sub.dispose();
+
+      expect(logs.where((l) => l.contains('openTiming')), isEmpty);
+    });
+
+    test('a non-map openTiming is ignored', () async {
+      final logs = <String>[];
+      final transport = ConversationTransport(
+        session: _FakeBridgeSession(
+          _respondingChannelClient((channel, method, args) {
+            if (method == 'helloConversationV4') {
+              return {'connectionId': 'c1'};
+            }
+            if (method == 'subscribeConversationV4') {
+              return {
+                'ack': {'subscriptionId': 'sub-1', 'openTiming': 'fast'},
+              };
+            }
+            return const {};
+          }),
+        ),
+        scope: {'workspacePath': '/repo'},
+        onLog: logs.add,
+      );
+
+      final sub = await transport.subscribe('s1');
+      await sub.dispose();
+
+      expect(logs.where((l) => l.contains('openTiming')), isEmpty);
+    });
+  });
+
   group('conversationSubscribe workflowRunDeltas body', () {
     Future<Map<Object?, Object?>> subscribeBody({
       required bool gate,
