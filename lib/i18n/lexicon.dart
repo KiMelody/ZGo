@@ -461,6 +461,13 @@ const _zh = {
   'chat.workflowCard.errorCount': '\$0 个错误',
   'chat.workflowCard.runMissing': '未找到运行记录',
   'chat.workflowCard.runNotInSession': '该运行不在当前会话中',
+  'chat.workflowCard.settingsChange.kind': '已调整设置',
+  'chat.workflowCard.settingsChange.kindLabel': '已调整设置：',
+  'chat.workflowCard.settingsChange.separator': '、',
+  'chat.workflowCard.settingsChange.model': '子代理改用 \$0',
+  'chat.workflowCard.settingsChange.modelSession': '子代理改回会话模型',
+  'chat.workflowCard.settingsChange.limit': '最多 \$0 个同时运行',
+  'chat.workflowCard.settingsChange.limitDefault': '上限恢复为默认',
   'chat.workflowCard.morePhases': '还有 \$0 个阶段',
   'chat.workflowCard.listTitle': '工作流运行',
   'chat.workflowCard.listCount': '\$0 个运行',
@@ -538,6 +545,71 @@ const _zh = {
   'chat.workflowDetail.artifactItems': '\$0 项',
   'chat.workflowDetail.artifactBytes': '\$0 字节',
   'chat.workflowDetail.artifactVersion': 'v\$0',
+  'chat.workflowRun.cancel': '停止运行',
+  'chat.workflowRun.openSuccessor': '查看后继运行',
+  'chat.workflowRun.cancelConfirmTitle': '停止这个运行？',
+  'chat.workflowRun.cancelConfirmBody': '停止后可以随时恢复，已完成的步骤会保留。',
+  'chat.workflowRun.resume': '恢复运行',
+  'chat.workflowRun.settings': '配置工作流',
+  'chat.workflowRun.settingsTitle': '配置工作流',
+  'chat.workflowRun.maxConcurrency': '最大并发数',
+  'chat.workflowRun.concurrencyMin': '并发数最小为 1',
+  'chat.workflowRun.concurrencyUp': '提高最大并发数',
+  'chat.workflowRun.concurrencyDown': '降低最大并发数',
+  'chat.workflowRun.subagentModel': '子代理模型',
+  'chat.workflowRun.modelLoading': '正在读取模型目录…',
+  'chat.workflowRun.modelManual': '当前 agent 没有可选的模型目录，可手动输入模型值。',
+  'chat.workflowRun.modelSession': '会话模型',
+  'chat.workflowRun.rejection.cancel.cancel_not_supported':
+      '这个运行无法从这里停止。',
+  'chat.workflowRun.rejection.cancel.generic': '未能停止运行（\$0）。',
+  'chat.workflowRun.rejection.cancel.not_found':
+      '这个运行并不在当前 agent 里执行，没有任何东西被停止。',
+  'chat.workflowRun.rejection.cancel.not_running':
+      '这个运行已经结束，没有任何东西被停止。',
+  'chat.workflowRun.rejection.cancel.unsupported':
+      '当前 agent 不支持停止工作流运行。',
+  'chat.workflowRun.rejection.resume.already_running': '这个运行已经在执行中。',
+  'chat.workflowRun.rejection.resume.compile_failed':
+      '保存的脚本在当前版本的工作流 facade 下已无法编译。请让 agent 调整这个工作流，而不是恢复运行。',
+  'chat.workflowRun.rejection.resume.generic': '未能恢复运行（\$0）。',
+  'chat.workflowRun.rejection.resume.not_found': '本会话的日志里没有这个运行。',
+  'chat.workflowRun.rejection.resume.not_resumable': '只有已停止的运行可以恢复。',
+  'chat.workflowRun.rejection.resume.script_mismatch':
+      '保存的脚本与记录的哈希不再一致。',
+  'chat.workflowRun.rejection.resume.script_missing':
+      '这个运行没有保存可重跑的脚本。',
+  'chat.workflowRun.rejection.resume.superseded':
+      '这个运行已被调整后的运行替代，请打开后继。',
+  'chat.workflowRun.rejection.resume.unsupported':
+      '当前 agent 不支持恢复工作流运行。',
+  'chat.workflowRun.rejection.settings.compile_failed':
+      '保存的脚本已无法在当前版本的工作流接口上编译。请让代理调整这个工作流。',
+  'chat.workflowRun.rejection.settings.generic': '设置没能调整（\$0）。',
+  'chat.workflowRun.rejection.settings.missing_boundaries':
+      '这个运行的记录太旧，无法把已完成的工作带过去。',
+  'chat.workflowRun.rejection.settings.model_unavailable':
+      '这个模型现在在当前 agent 上不可用。',
+  'chat.workflowRun.rejection.settings.not_configurable':
+      '这个运行已不能再调整设置。',
+  'chat.workflowRun.rejection.settings.not_found': '这个运行不在本对话的记录里。',
+  'chat.workflowRun.rejection.settings.script_missing':
+      '这个运行没有保存可重跑的脚本，无法在这里调整设置。',
+  'chat.workflowRun.rejection.settings.start_failed': '新运行没能启动（\$0）。',
+  'chat.workflowRun.rejection.settings.unchanged': '这就是这个运行当前的设置。',
+  'chat.workflowRun.rejection.settings.unsupported':
+      '当前 agent 不支持从这里调整工作流设置。',
+  'chat.workflowRun.consequence.concurrencyLive':
+      '立即应用到当前运行，不会新起一次运行。',
+  'chat.workflowRun.consequence.errored':
+      '将以新设置另起一次运行重试，已完成的步骤会保留。',
+  'chat.workflowRun.consequence.pending':
+      '将以新设置另起一次运行，当前运行尚未开始任何步骤。',
+  'chat.workflowRun.consequence.running':
+      '将停止当前运行，以新设置另起一次运行，已完成的步骤会保留。',
+  'chat.workflowRun.consequence.stopped':
+      '将以新设置另起一次运行接着跑，已完成的步骤会保留。',
+  'chat.workflowRun.actionFailed': '操作失败：\$0',
   'chat.tool.input': '输入',
   'chat.tool.output': '输出',
   'chat.tool.error': '错误',
@@ -2290,6 +2362,14 @@ const _en = {
   'chat.workflowCard.errorCount': '\$0 errors',
   'chat.workflowCard.runMissing': 'Run record not found',
   'chat.workflowCard.runNotInSession': 'This run is not in the current session',
+  'chat.workflowCard.settingsChange.kind': 'Settings changed',
+  'chat.workflowCard.settingsChange.kindLabel': 'Settings changed: ',
+  'chat.workflowCard.settingsChange.separator': ', ',
+  'chat.workflowCard.settingsChange.model': 'subagents on \$0',
+  'chat.workflowCard.settingsChange.modelSession':
+      'subagents back on the session model',
+  'chat.workflowCard.settingsChange.limit': 'at most \$0 at once',
+  'chat.workflowCard.settingsChange.limitDefault': 'limit back to the default',
   'chat.workflowCard.morePhases': '\$0 more phases',
   'chat.workflowCard.listTitle': 'Workflow runs',
   'chat.workflowCard.listCount': '\$0 runs',
@@ -2370,6 +2450,88 @@ const _en = {
   'chat.workflowDetail.artifactItems': '\$0 items',
   'chat.workflowDetail.artifactBytes': '\$0 bytes',
   'chat.workflowDetail.artifactVersion': 'v\$0',
+  'chat.workflowRun.cancel': 'Stop run',
+  'chat.workflowRun.openSuccessor': 'Open successor run',
+  'chat.workflowRun.cancelConfirmTitle': 'Stop this run?',
+  'chat.workflowRun.cancelConfirmBody':
+      'You can resume later; finished steps are kept.',
+  'chat.workflowRun.resume': 'Resume run',
+  'chat.workflowRun.settings': 'Configure workflow',
+  'chat.workflowRun.settingsTitle': 'Configure workflow',
+  'chat.workflowRun.maxConcurrency': 'Max concurrency',
+  'chat.workflowRun.concurrencyMin': 'Max concurrency must be at least 1',
+  'chat.workflowRun.concurrencyUp': 'Raise max concurrency',
+  'chat.workflowRun.concurrencyDown': 'Lower max concurrency',
+  'chat.workflowRun.subagentModel': 'Subagent model',
+  'chat.workflowRun.modelLoading': 'Loading the model catalog…',
+  'chat.workflowRun.modelManual':
+      'This agent has no model catalog; type a model value instead.',
+  'chat.workflowRun.modelSession': 'Session model',
+  'chat.workflowRun.rejection.cancel.cancel_not_supported':
+      'This run cannot be stopped from here.',
+  'chat.workflowRun.rejection.cancel.generic':
+      'The run could not be stopped (\$0).',
+  'chat.workflowRun.rejection.cancel.not_found':
+      'This run is not running in this agent, so nothing was stopped.',
+  'chat.workflowRun.rejection.cancel.not_running':
+      'This run has already ended, so nothing was stopped.',
+  'chat.workflowRun.rejection.cancel.unsupported':
+      'This agent cannot stop workflow runs.',
+  'chat.workflowRun.rejection.resume.already_running':
+      'This run is already in flight.',
+  'chat.workflowRun.rejection.resume.compile_failed':
+      'The stored script no longer compiles with this version of the '
+      'workflow facade. Ask the agent to amend the workflow instead of '
+      'resuming it.',
+  'chat.workflowRun.rejection.resume.generic':
+      'The run could not be resumed (\$0).',
+  'chat.workflowRun.rejection.resume.not_found':
+      "This run is not in this session's journal.",
+  'chat.workflowRun.rejection.resume.not_resumable':
+      'Only a stopped run can be resumed.',
+  'chat.workflowRun.rejection.resume.script_mismatch':
+      'The stored script no longer matches its recorded hash.',
+  'chat.workflowRun.rejection.resume.script_missing':
+      'This run has no stored script to re-run.',
+  'chat.workflowRun.rejection.resume.superseded':
+      'An amended run has replaced this one; open the successor instead.',
+  'chat.workflowRun.rejection.resume.unsupported':
+      'This agent cannot resume workflow runs.',
+  'chat.workflowRun.rejection.settings.compile_failed':
+      'The stored script no longer compiles with this version of the '
+      'workflow facade. Ask the agent to amend the workflow.',
+  'chat.workflowRun.rejection.settings.generic':
+      'The settings could not be changed (\$0).',
+  'chat.workflowRun.rejection.settings.missing_boundaries':
+      "This run's records are too old to carry its finished work over.",
+  'chat.workflowRun.rejection.settings.model_unavailable':
+      'That model is not available on this agent now.',
+  'chat.workflowRun.rejection.settings.not_configurable':
+      'This run can no longer be configured.',
+  'chat.workflowRun.rejection.settings.not_found':
+      "This run is not in this conversation's records.",
+  'chat.workflowRun.rejection.settings.script_missing':
+      'This run has no stored script, so its settings cannot be changed '
+      'here.',
+  'chat.workflowRun.rejection.settings.start_failed':
+      'The new run could not be started (\$0).',
+  'chat.workflowRun.rejection.settings.unchanged':
+      "These are the run's current settings.",
+  'chat.workflowRun.rejection.settings.unsupported':
+      'This agent cannot change workflow settings from here.',
+  'chat.workflowRun.consequence.concurrencyLive':
+      'Applies to this run right away; no new run is started.',
+  'chat.workflowRun.consequence.errored':
+      'Retries as a new run with these settings; finished steps are kept.',
+  'chat.workflowRun.consequence.pending':
+      'Starts a new run with these settings; this one has not begun any '
+      'step yet.',
+  'chat.workflowRun.consequence.running':
+      'Stops this run and starts a new one with these settings; finished '
+      'steps are kept.',
+  'chat.workflowRun.consequence.stopped':
+      'Continues as a new run with these settings; finished steps are kept.',
+  'chat.workflowRun.actionFailed': 'Action failed: \$0',
   'chat.tool.input': 'Input',
   'chat.tool.output': 'Output',
   'chat.tool.error': 'Error',

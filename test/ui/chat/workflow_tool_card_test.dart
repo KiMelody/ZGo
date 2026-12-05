@@ -971,6 +971,105 @@ void main() {
       expect(find.text('勘察现有界面'), findsOneWidget);
       expect(opened, 0);
     });
+
+    testWidgets('launchDigest and headerBand drive the digest card forms', (
+      tester,
+    ) async {
+      // §6-25: the join follows `workflowLaunch.runId` (a control-turn
+      // turnHeader carries neither a top-level toolCallId nor a display).
+      final run = workflowRunFixture(status: 'running');
+      final launchRow = {
+        'rowId': 1,
+        'kind': 'turnHeader',
+        'state': 'completedSuccess',
+        'activeMs': 0,
+        'workflowLaunch': {'runId': '${run['runId']}', 'name': '后继运行'},
+      };
+      final state = _stateWith(rows: [launchRow], runs: [run]);
+      expect(workflowRunForRow(state, launchRow), isNotNull);
+      expect(workflowRunForRow(state, launchRow)!.runId, '${run['runId']}');
+      // Missing or empty launch → no mirror join.
+      expect(
+        workflowRunForRow(_stateWith(runs: [run]), {
+          'rowId': 1,
+          'kind': 'turnHeader',
+        }),
+        isNull,
+      );
+      expect(
+        workflowRunForRow(state, {
+          'rowId': 1,
+          'kind': 'turnHeader',
+          'workflowLaunch': {'runId': '  '},
+        }),
+        isNull,
+      );
+
+      // §6-26: the missing-run copy splits on the digest flag.
+      await tester.pumpWidget(
+        wrap(
+          WorkflowToolCard(row: launchRow, state: _stateWith(), launchDigest: true),
+        ),
+      );
+      expect(find.text(zh('chat.workflowCard.runMissing')), findsOneWidget);
+      expect(find.text('后继运行'), findsOneWidget);
+      expect(
+        find.text(zh('chat.workflowCard.unavailable')),
+        findsNothing,
+      );
+      expect(find.byIcon(ZSymbols.chevron_right), findsNothing);
+
+      await tester.pumpWidget(
+        wrap(WorkflowToolCard(row: launchRow, state: _stateWith())),
+      );
+      expect(
+        find.text(zh('chat.workflowCard.unavailable')),
+        findsOneWidget,
+      );
+      expect(find.text(zh('chat.workflowCard.runMissing')), findsNothing);
+
+      // The band sits inside the card, above the head — one clipped
+      // Material with the band as its first segment.
+      final bandKey = GlobalKey();
+      await tester.pumpWidget(
+        wrap(
+          WorkflowToolCard(
+            row: launchRow,
+            state: _stateWith(),
+            launchDigest: true,
+            headerBand: SizedBox(key: bandKey, height: 36),
+          ),
+        ),
+      );
+      final bandRect = tester.getRect(find.byKey(bandKey));
+      final titleRect = tester.getRect(
+        find.text(zh('chat.workflowCard.runMissing')),
+      );
+      expect(bandRect.top, lessThan(titleRect.top));
+      expect(bandRect.left, lessThanOrEqualTo(titleRect.left));
+      // The band and the head resolve to the very same nearest Material —
+      // compared by identity: a descendant check alone also passes with the
+      // band floating outside the card whenever an outer page Material holds
+      // both (check round 1).
+      final bandMaterial = tester.widget<Material>(
+        find
+            .ancestor(of: find.byKey(bandKey), matching: find.byType(Material))
+            .first,
+      );
+      final headMaterial = tester.widget<Material>(
+        find
+            .ancestor(
+              of: find.text(zh('chat.workflowCard.runMissing')),
+              matching: find.byType(Material),
+            )
+            .first,
+      );
+      expect(
+        identical(bandMaterial, headMaterial),
+        isTrue,
+        reason: 'the band shares the card Material (one clipped block)',
+      );
+    });
   });
 }
 

@@ -25,6 +25,14 @@ class ModelOptionField extends StatefulWidget {
   /// availability payload's `allowedModels` (plain model names).
   final List<String>? directValues;
 
+  /// Direct option list with display metadata, for callers that already hold
+  /// composite values plus their model/provider split (the workflow settings
+  /// sheet). Non-empty wins over [directValues] and skips the [loadOptions]
+  /// prefetch; the collapsed field shows each option's `label` (falling back
+  /// to `name`), and unmatched values still display as-is.
+  final List<({String value, String name, String? subtitle, String? label})>?
+      directOptions;
+
   /// Desktop off-peak behavior: no "unspecified" row — the field defaults
   /// to the first option instead.
   final bool defaultToFirst;
@@ -38,6 +46,7 @@ class ModelOptionField extends StatefulWidget {
     required this.value,
     required this.onChanged,
     this.directValues,
+    this.directOptions,
     this.defaultToFirst = false,
   });
 
@@ -59,7 +68,9 @@ class _ModelOptionFieldState extends State<ModelOptionField> {
   }
 
   Future<void> _load() {
-    if (widget.directValues != null || widget.loadOptions == null) {
+    if ((widget.directOptions?.isNotEmpty ?? false) ||
+        widget.directValues != null ||
+        widget.loadOptions == null) {
       return Future.value();
     }
     setState(() {
@@ -77,9 +88,17 @@ class _ModelOptionFieldState extends State<ModelOptionField> {
 
   ConfigOption? get _option => _prep?.option(widget.optionId);
 
-  /// Display-shape options: direct values win (no provider subtitle),
-  /// else the config option's values.
+  /// Display-shape options: non-empty direct options win (carrying their own
+  /// subtitle), then the plain direct values (no provider subtitle), else the
+  /// config option's values.
   List<({String value, String name, String? subtitle})> get _options {
+    final directOptions = widget.directOptions;
+    if (directOptions != null && directOptions.isNotEmpty) {
+      return [
+        for (final o in directOptions)
+          (value: o.value, name: o.name, subtitle: o.subtitle),
+      ];
+    }
     final direct = widget.directValues;
     if (direct != null) {
       return [for (final v in direct) (value: v, name: v, subtitle: null)];
@@ -108,6 +127,15 @@ class _ModelOptionFieldState extends State<ModelOptionField> {
   String? get _displayName {
     final value = _effectiveValue;
     if (value == null || value.isEmpty) return null;
+    final directOptions = widget.directOptions;
+    if (directOptions != null && directOptions.isNotEmpty) {
+      for (final o in directOptions) {
+        if (o.value == value) {
+          return o.label ?? o.name;
+        }
+      }
+      return value; // unknown/offline: show the stored id as-is
+    }
     for (final v in _options) {
       if (v.value == value) return v.name;
     }

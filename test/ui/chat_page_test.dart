@@ -5666,6 +5666,148 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('R2: management sheet backfills runs missing from the mirror', (
+    tester,
+  ) async {
+    final gateway = FakeChatGateway()
+      ..snapshotExtra = {
+        'backgroundWorks': [
+          {
+            'workId': 'bash_1',
+            'kind': 'bash',
+            'title': 'flutter test',
+            'status': 'running',
+            'cancellable': true,
+          },
+        ],
+        // The mirror only knows the in-window run; the desktop list adds a
+        // history run from before this subscription.
+        'workflowRuns': {
+          'revision': 1,
+          'runs': [
+            {'runId': 'wf_window', 'status': 'completed'},
+          ],
+        },
+      };
+    gateway.workflowRunsResults.add([
+      {'runId': 'wf_window', 'status': 'completed'},
+      {'runId': 'wf_history', 'status': 'errored'},
+      {'runId': 'wf_live_elsewhere', 'status': 'running'},
+    ]);
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {
+        'rowId': 1,
+        'kind': 'toolCall',
+        'toolName': 'CreateWorkflow',
+        'toolCallId': 'call_history',
+        'status': 'success',
+        'inputText': '{"name":"历史运行"}',
+      },
+    ]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await openSubagentSheet(tester);
+
+    // One read per open; the programmed answer is consumed by it.
+    expect(
+      gateway.calls.where((c) => c.$1 == 'conversationWorkflowRunsV4').length,
+      1,
+    );
+
+    final sheet = find.byType(BottomSheet);
+    // Mirror run + backfilled terminal run render; the running backfill and
+    // the duplicate do not add rows.
+    expect(
+      find.descendant(
+        of: sheet,
+        matching: find.text(chatLabel('chat.workflowDetail.titleFallback')),
+      ),
+      findsNWidgets(2),
+    );
+    expect(
+      find.text('${chatLabel('chat.bgSheet.sectionWorkflow')} · 2'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('R2: mirror priority holds when the same run reaches the '
+      'mirror after the fallback read', (tester) async {
+    final gateway = FakeChatGateway()
+      ..snapshotExtra = {
+        'backgroundWorks': [
+          {
+            'workId': 'bash_1',
+            'kind': 'bash',
+            'title': 'flutter test',
+            'status': 'running',
+            'cancellable': true,
+          },
+        ],
+        // The mirror only knows the in-window run; the desktop list adds a
+        // history run and repeats the in-window one.
+        'workflowRuns': {
+          'revision': 1,
+          'runs': [
+            {'runId': 'wf_window', 'status': 'completed'},
+          ],
+        },
+      };
+    gateway.workflowRunsResults.add([
+      {'runId': 'wf_window', 'status': 'completed'},
+      {'runId': 'wf_history', 'status': 'errored'},
+    ]);
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': '跑工作流'},
+    ]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await openSubagentSheet(tester);
+    final sheet = find.byType(BottomSheet);
+    // Ended-run status glyphs only (14px, danger/success tone): the header
+    // close button and the bash row's ✕ share ZSymbols.close but use muted.
+    final danger = ZInk.dangerTone(tester.element(sheet));
+    final success = ZInk.successTone(tester.element(sheet));
+    Finder rowGlyph(IconData icon, Color color) => find.descendant(
+      of: sheet,
+      matching: find.byWidgetPredicate(
+        (w) => w is Icon && w.icon == icon && w.size == 14 && w.color == color,
+      ),
+    );
+    // The fallback read landed: wf_history's errored copy renders.
+    expect(rowGlyph(ZSymbols.check, success), findsOneWidget);
+    expect(rowGlyph(ZSymbols.close, danger), findsOneWidget);
+
+    // The same runIds now enter the mirror with another status; the mirror
+    // entries must win over the cached fallback copies.
+    gateway.state.workflowRuns = WorkflowRuns(
+      runs: [
+        {'runId': 'wf_window', 'status': 'completed'},
+        {'runId': 'wf_history', 'status': 'completed'},
+      ],
+    );
+    gateway.state.notifyListeners();
+    await tester.pump();
+
+    expect(
+      rowGlyph(ZSymbols.close, danger),
+      findsNothing,
+      reason: 'the fallback errored copy must not outrank the mirror',
+    );
+    expect(
+      rowGlyph(ZSymbols.check, success),
+      findsNWidgets(2),
+      reason: 'wf_window and wf_history both render completed',
+    );
+  });
+
   testWidgets('management sheet renders 终端/工作流/子智能体 partitions',
       (tester) async {
     final gateway = FakeChatGateway()

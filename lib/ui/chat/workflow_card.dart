@@ -146,6 +146,34 @@ bool isWorkflowToolRow(Map<String, dynamic> row) {
   return _workflowToolNames.contains(_normalizedToolName(row['toolName']));
 }
 
+/// The row's `workflowLaunch` metadata when it carries a non-empty `runId`,
+/// else null (task 12-04 §3.1). Turn-header rows of a workflow control turn
+/// hang the run / toolCallId / amend / name there; tool rows never do.
+Map<String, dynamic>? workflowLaunchOf(Map<String, dynamic> row) {
+  final launch = row['workflowLaunch'];
+  if (launch is! Map) return null;
+  final typed = launch.cast<String, dynamic>();
+  final runId = '${typed['runId'] ?? ''}'.trim();
+  return runId.isEmpty ? null : typed;
+}
+
+/// The internal prompt row a workflow control turn carries (`userInput`,
+/// `origin` = `workflowLaunch`): desktop-to-model copy that the official
+/// timeline never renders (task 12-04 §3.1, official `aOt`).
+bool isWorkflowLaunchPromptRow(Map<String, dynamic> row) =>
+    row['kind'] == 'userInput' && row['origin'] == 'workflowLaunch';
+
+/// Whether building this group reads the live run mirror: the group holds a
+/// workflow tool row or a row carrying `workflowLaunch` (task 12-04 §3.1).
+/// Shared by the group memo and the page-level group cache so both
+/// invalidation keys agree.
+bool groupReadsWorkflowRuns(List<Map<String, dynamic>> rows) {
+  for (final row in rows) {
+    if (isWorkflowToolRow(row) || workflowLaunchOf(row) != null) return true;
+  }
+  return false;
+}
+
 /// The `display.runId` for the kinds that carry one (`get_workflow_run` /
 /// `resume_workflow_run`); null otherwise.
 String? _displayRunId(Map<String, dynamic> display) {
@@ -160,8 +188,11 @@ String? _displayRunId(Map<String, dynamic> display) {
   return raw is String && raw.trim().isNotEmpty ? raw.trim() : null;
 }
 
-/// Resolve the live mirror run behind a workflow tool row: the run joined by
-/// `toolCallId` first, then `display.runId` (resume/get snapshots).
+/// Resolve the live mirror run behind a workflow tool row or a control-turn
+/// header: the run joined by `toolCallId` first, then `display.runId`
+/// (resume/get snapshots), then `workflowLaunch.runId` (the control turn's
+/// turnHeader, which carries neither a top-level toolCallId nor a display —
+/// task 12-04 §3.1).
 WorkflowRun? workflowRunForRow(
   ConversationState state,
   Map<String, dynamic> row,
@@ -173,8 +204,13 @@ WorkflowRun? workflowRunForRow(
   }
   final display = _workflowDisplayOf(row);
   final runId = display == null ? null : _displayRunId(display);
-  if (runId == null || runId.isEmpty) return null;
-  return state.workflowRuns.byRunId(runId);
+  if (runId != null && runId.isNotEmpty) {
+    final run = state.workflowRuns.byRunId(runId);
+    if (run != null) return run;
+  }
+  final launch = workflowLaunchOf(row);
+  if (launch == null) return null;
+  return state.workflowRuns.byRunId('${launch['runId']}'.trim());
 }
 
 /// Whether the row renders as a [WorkflowToolCard]. [isWorkflowToolRow] alone
@@ -606,7 +642,9 @@ List<WorkflowActorView> _mergeActors(
 /// - truncated: either source.
 ///
 /// [isDisplayOnly] marks the snapshot-only page badge; [generatedAt] is the
-/// snapshot's relative-age anchor.
+/// snapshot's relative-age anchor. [artifactsOverride] lets the run page
+/// supply its R2-merged artifact list (mirror + fallback read) in place of
+/// the mirror's own list.
 class WorkflowViewData {
   final WorkflowRun? run;
   final WorkflowRunDisplay? display;
@@ -630,8 +668,11 @@ class WorkflowViewData {
   final String? result;
   final String? error;
 
-  WorkflowViewData({this.run, this.display})
-    : runId = _firstNonEmpty([run?.runId, display?.runId]) ?? '',
+  WorkflowViewData({
+    this.run,
+    this.display,
+    List<WorkflowArtifact>? artifactsOverride,
+  }) : runId = _firstNonEmpty([run?.runId, display?.runId]) ?? '',
       status = _firstNonEmpty([run?.status, display?.status]) ?? '',
       stopReason = _firstNonEmpty([run?.stopReason, display?.stopReason]),
       resumable = run?.resumable ?? false,
@@ -642,7 +683,8 @@ class WorkflowViewData {
       actors = _mergeActors(run, display),
       nodes = run?.nodesView ?? const <WorkflowNode>[],
       pendingQuestions = run?.pendingQuestions ?? const <WorkflowQuestion>[],
-      artifacts = run?.artifacts ?? const <WorkflowArtifact>[],
+      artifacts =
+          artifactsOverride ?? run?.artifacts ?? const <WorkflowArtifact>[],
       reports = run?.reports ?? const <WorkflowReport>[],
       logTail = display?.logTail ?? const <WorkflowDisplayLog>[],
       health = display?.health,
@@ -671,11 +713,25 @@ class WorkflowToolCard extends StatefulWidget {
   final ConversationState state;
   final OpenWorkflowRun? openWorkflowRun;
 
+  /// Render this card as the control turn's launch digest (task 12-04
+  /// §3.5). Without a `display` and without a mirror run the missing-run
+  /// copy is `runMissing` (「未找到运行记录」) instead of the desktop
+  /// capability hint `unavailable` — a digest only exists because the
+  /// desktop launched the run.
+  final bool launchDigest;
+
+  /// Colour band mounted above the card head, sharing one clipped
+  /// [Material] (the settings-change band of a launch digest). The head
+  /// keeps an 8 gap below it; the band's top corners follow the card.
+  final Widget? headerBand;
+
   const WorkflowToolCard({
     super.key,
     required this.row,
     required this.state,
     this.openWorkflowRun,
+    this.launchDigest = false,
+    this.headerBand,
   });
 
   @override
@@ -701,6 +757,15 @@ class _WorkflowToolCardState extends State<WorkflowToolCard> {
     // Display-less rows: the mirror joined by toolCallId is the only source.
     final run = workflowRunForRow(widget.state, widget.row);
     if (run != null) return _runCard(context, run: run, display: null);
+    if (widget.launchDigest) {
+      final launch = workflowLaunchOf(widget.row);
+      return _messageCard(
+        context,
+        title: tr(context, 'chat.workflowCard.runMissing'),
+        titleColor: ZInk.warningTone(context),
+        subtitle: _stringOrNull(launch?['name']),
+      );
+    }
     return _messageCard(
       context,
       title: tr(context, 'chat.workflowCard.unavailable'),
@@ -952,6 +1017,7 @@ class _WorkflowToolCardState extends State<WorkflowToolCard> {
   // ------------------------------------------------------------- fragments
 
   Widget _card(BuildContext context, List<Widget> children) {
+    final band = widget.headerBand;
     return Padding(
       // Same turn-part rhythm as the bare tool tile.
       padding: const EdgeInsets.only(bottom: ZTile.seam),
@@ -963,7 +1029,13 @@ class _WorkflowToolCardState extends State<WorkflowToolCard> {
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: children,
+          children: [
+            if (band != null) band,
+            // The head keeps an 8 gap under the band (design §3.5); only the
+            // banded card pays it.
+            if (band != null) const SizedBox(height: 8),
+            ...children,
+          ],
         ),
       ),
     );

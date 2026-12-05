@@ -159,6 +159,42 @@ void main() {
     expect(result?.action, AddContextAction.attach);
   });
 
+  testWidgets('add-context panel: 工作流 row inserts the /workflow mention',
+      (tester) async {
+    final gateway = FakeWorkspaceContext(RecordingCalls());
+    AddContextResult? result;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: Builder(
+            builder: (buttonCtx) => FilledButton(
+              onPressed: () async {
+                result = await showAddContextSheet(
+                  buttonCtx,
+                  workspaceContext: gateway,
+                  isDraft: true,
+                  workflowCommand: 'workflow',
+                );
+              },
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 150));
+    }
+
+    await tester.tap(find.text('工作流'));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 150));
+    }
+    expect(result?.insert, '/workflow');
+    expect(result?.action, isNull);
+  });
+
   testWidgets('add-context panel hides 目标 outside drafts', (tester) async {
     final gateway = FakeWorkspaceContext(RecordingCalls());
     await tester.pumpWidget(MaterialApp(
@@ -185,5 +221,37 @@ void main() {
     expect(find.text('目标'), findsNothing);
     expect(find.text('工作流'), findsNothing);
     expect(find.text('附件'), findsOneWidget);
+  });
+
+  testWidgets('add-context panel hides 工作流 when the slash table has no '
+      'workflow command', (tester) async {
+    final gateway = FakeWorkspaceContext(RecordingCalls());
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: Builder(
+            builder: (buttonCtx) => FilledButton(
+              onPressed: () => showAddContextSheet(
+                buttonCtx,
+                workspaceContext: gateway,
+                isDraft: true,
+                // `_workflowCommandName()` answers null when the slash
+                // command table carries no `workflow` entry.
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 150));
+    }
+
+    expect(find.text('工作流'), findsNothing);
+    // The rest of the 添加 section is untouched.
+    expect(find.text('附件'), findsOneWidget);
+    expect(find.text('目标'), findsOneWidget);
   });
 }

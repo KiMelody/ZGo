@@ -318,4 +318,96 @@ void main() {
     // The appended row rode the tail turn, as the fixture intended.
     expect(groupFor(tester, 5).rows.last['rowId'], 7);
   });
+
+  testWidgets('a launch-digest group is page-cache sensitive to workflowRuns',
+      (tester) async {
+    // §6-24 (task 12-04): the group holds only the control turn's
+    // turnHeader (NO workflow tool row), so the previous page-level gate
+    // (`candidate.rows.any(isWorkflowToolRow)`) stayed false and the cached
+    // ChatTurnGroup instance was handed back forever — Flutter then skips
+    // the whole subtree and the digest title freezes. This exercises the
+    // real ChatPage cache, not just the inner group memo.
+    const runId = 'dwfrun-page-digest';
+    final gateway = FakeChatGateway();
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'first question'},
+      {
+        'rowId': 2,
+        'kind': 'turnHeader',
+        'state': 'completedSuccess',
+        'activeMs': 1000,
+      },
+      {'rowId': 3, 'kind': 'assistantText', 'text': 'first answer'},
+      {
+        'rowId': 4,
+        'kind': 'turnHeader',
+        'origin': 'workflowLaunch',
+        'state': 'completedSuccess',
+        'startedAt': 1793700000000,
+        'workflowLaunch': {'runId': runId},
+      },
+    ]);
+    // Seed the mirror with the running run: the wire's snapshot workflowRuns.
+    final state = gateway.state;
+    state.applyFrame({
+      'fromSeq': state.seq,
+      'toSeq': state.seq + 1,
+      'payload': {
+        'kind': 'deltas',
+        'deltas': [
+          {
+            'op': 'workflowRun.updated',
+            'revision': 1,
+            'runId': runId,
+            'run': {
+              'runId': runId,
+              'status': 'running',
+              'usage': <String, dynamic>{},
+              'lastEventSequence': 0,
+            },
+          },
+        ],
+      },
+    }, onGap: () => fail('unexpected gap'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('工作流运行中'), findsOneWidget);
+    final digestGroup = groupFor(tester, 4);
+    debugTurnGroupBuilds = 0;
+
+    // A terminal status arrives: a NEW WorkflowRuns instance. The page cache
+    // must clear (the control-turn group reads the mirror) and the card
+    // title must follow.
+    state.applyFrame({
+      'fromSeq': state.seq,
+      'toSeq': state.seq + 1,
+      'payload': {
+        'kind': 'deltas',
+        'deltas': [
+          {
+            'op': 'workflowRun.updated',
+            'revision': 2,
+            'runId': runId,
+            'run': {
+              'runId': runId,
+              'status': 'completed',
+              'usage': <String, dynamic>{},
+              'lastEventSequence': 0,
+            },
+          },
+        ],
+      },
+    }, onGap: () => fail('unexpected gap'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('工作流运行中'), findsNothing);
+    expect(find.text('工作流已完成'), findsOneWidget);
+    expect(identical(groupFor(tester, 4), digestGroup), isFalse,
+        reason: 'the page cache must hand out a rebuilt instance');
+    expect(debugTurnGroupBuilds, greaterThanOrEqualTo(1),
+        reason: 'a stale page-cache hit would never rebuild the digest');
+  });
 }

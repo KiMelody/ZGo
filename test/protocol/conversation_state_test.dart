@@ -433,4 +433,104 @@ void main() {
       expect(state.isActionAllowed('sendQueuedNow'), isTrue);
     });
   });
+
+  // S0 (task 12-04 §3): the two rows of a workflow control turn survive the
+  // transport untouched — the state keeps the wire maps verbatim (no field
+  // whitelist on either row path). Actual desktop frames are cross-checked
+  // on-device (implement.md S5); this pins the copy semantics.
+  group('workflow control turn rows keep their wire fields', () {
+    final launch = <String, dynamic>{
+      'runId': 'dwfrun-successor-1',
+      'toolCallId': 'call-launch-1',
+      'name': '十二城市英文短文',
+      'amend': {
+        'predecessorRunId': 'dwfrun-original',
+        'subagentModel': {'from': '', 'to': 'provider/model-a'},
+        'maxConcurrency': {'from': 2, 'to': 4},
+        'ceiling': 8,
+      },
+    };
+    final headerRow = <String, dynamic>{
+      'rowId': 42,
+      'kind': 'turnHeader',
+      'origin': 'workflowLaunch',
+      'executionKind': 'controlOnly',
+      'state': 'running',
+      'startedAt': 1793700000000,
+      'workflowLaunch': launch,
+    };
+    final promptRow = <String, dynamic>{
+      'rowId': 43,
+      'kind': 'userInput',
+      'origin': 'workflowLaunch',
+      'text': 'Changed the settings of workflow run dwfrun-original …',
+      'workflowLaunch': launch,
+    };
+
+    void expectRows(ConversationState state) {
+      expect(state.rows, hasLength(2));
+      final header = state.rows[0];
+      final kept = header['workflowLaunch'] as Map;
+      expect(kept['runId'], 'dwfrun-successor-1');
+      expect(kept['toolCallId'], 'call-launch-1');
+      expect(kept['name'], '十二城市英文短文');
+      expect(kept['amend'], isA<Map>());
+      expect((kept['amend'] as Map)['predecessorRunId'], 'dwfrun-original');
+      expect((kept['amend'] as Map)['subagentModel'],
+          {'from': '', 'to': 'provider/model-a'});
+      expect((kept['amend'] as Map)['maxConcurrency'], {'from': 2, 'to': 4});
+      expect(kept['amend'].toString(), contains('ceiling'));
+      expect(header['executionKind'], 'controlOnly');
+      expect(state.rows[1]['kind'], 'userInput');
+      expect(state.rows[1]['origin'], 'workflowLaunch');
+    }
+
+    test('snapshot window carries the full control-turn rows', () {
+      final state = ConversationState();
+      state.applyFrame({
+        'toSeq': 1,
+        'payload': {
+          'kind': 'snapshot',
+          'snapshot': {
+            'sessionId': 's1',
+            'logEpoch': 'e1',
+            'revision': 1,
+            'rows': {
+              'window': [headerRow, promptRow],
+              'totalCount': 2,
+            },
+          },
+        },
+      }, onGap: () => fail('unexpected gap'));
+      expectRows(state);
+    });
+
+    test('row.appended keeps the full control-turn rows', () {
+      final state = ConversationState();
+      state.applyFrame({
+        'toSeq': 1,
+        'payload': {
+          'kind': 'snapshot',
+          'snapshot': {
+            'sessionId': 's1',
+            'logEpoch': 'e1',
+            'revision': 1,
+            'rows': {'window': const [], 'totalCount': 0},
+          },
+        },
+      }, onGap: () => fail('unexpected gap'));
+      state.applyFrame({
+        'fromSeq': 1,
+        'toSeq': 2,
+        'payload': {
+          'kind': 'deltas',
+          'deltas': [
+            {'op': 'row.appended', 'row': headerRow},
+            {'op': 'row.appended', 'row': promptRow},
+          ],
+        },
+      }, onGap: () => fail('unexpected gap'));
+      expectRows(state);
+    });
+  });
 }

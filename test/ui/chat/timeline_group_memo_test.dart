@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:zgo/i18n/lexicon.dart';
 import 'package:zgo/protocol/conversation_state.dart';
 import 'package:zgo/ui/chat/markdown_view.dart';
 import 'package:zgo/ui/chat/subagent_feed.dart';
@@ -22,6 +23,9 @@ import '../../helpers/chat_role_fakes.dart';
 /// rendered colour actually changing.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  String zh(String key, [List<String> args = const []]) =>
+      trByKeyP('zh-CN', key, args);
 
   setUp(() => debugTurnGroupBuilds = 0);
 
@@ -338,6 +342,60 @@ void main() {
     await pumpRows(const ValueKey('turn-11'), workflowRows);
     expect(debugTurnGroupBuilds, 1,
         reason: 'the workflow-row group must rebuild on a new mirror instance');
+  });
+
+  testWidgets('a launch-digest group rebuilds on a workflowRuns change',
+      (tester) async {
+    // §6-23 (task 12-04): the control-turn digest reads the run mirror even
+    // though the group holds NO workflow tool row — `groupReadsWorkflowRuns`
+    // must keep its memo keyed on workflowRuns or the card title freezes.
+    final runId = 'dwfrun-digest-1';
+    final header = {
+      'rowId': 61,
+      'kind': 'turnHeader',
+      'origin': 'workflowLaunch',
+      'state': 'completedSuccess',
+      'startedAt': 1793700000000,
+      'workflowLaunch': {'runId': runId},
+    };
+    await pumpGroup(tester, [header]);
+    // The mirror holds the running run before the group first builds.
+    feedWorkflowRun(runId);
+    await pumpGroup(tester, [header]);
+    expect(debugTurnGroupBuilds, greaterThanOrEqualTo(1));
+
+    // The digest renders the running title while the mirror says running.
+    expect(find.text(zh('chat.workflowCard.running')), findsOneWidget);
+    debugTurnGroupBuilds = 0;
+
+    // The wire advances the run to a terminal status: a new WorkflowRuns
+    // instance arrives and the memo must miss — a cache hit would leave the
+    // running title on screen.
+    conversation.state.applyFrame({
+      'fromSeq': conversation.state.seq,
+      'toSeq': conversation.state.seq + 1,
+      'payload': {
+        'kind': 'deltas',
+        'deltas': [
+          {
+            'op': 'workflowRun.updated',
+            'revision': conversation.state.workflowRuns.revision + 1,
+            'runId': runId,
+            'run': {
+              'runId': runId,
+              'status': 'completed',
+              'usage': <String, dynamic>{},
+              'lastEventSequence': 0,
+            },
+          },
+        ],
+      },
+    }, onGap: () => fail('unexpected gap'));
+    await pumpGroup(tester, [header]);
+    expect(debugTurnGroupBuilds, 1,
+        reason: 'a launch-digest group must rebuild on a new mirror instance');
+    expect(find.text(zh('chat.workflowCard.running')), findsNothing);
+    expect(find.text(zh('chat.workflowCard.completed')), findsOneWidget);
   });
 
   testWidgets('theme flip re-renders cached content through child deps',

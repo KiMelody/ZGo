@@ -533,14 +533,30 @@ List<List<Map<String, dynamic>>> groupChatRows(List<Map<String, dynamic>> rows) 
 
   void addRow(Map<String, dynamic> row) {
     final kind = row['kind'];
+    // The workflow control turn's internal model prompt (task 12-04 §3.2):
+    // desktop-to-model copy, never rendered — not in any group.
+    if (isWorkflowLaunchPromptRow(row)) return;
     if (kind == 'timelineMarker') {
       current = null;
       groups.add([row]);
       return;
     }
     final isUser = kind == 'userInput';
+    // A workflow-launch turnHeader always owns its own group: with the
+    // internal prompt dropped above it would otherwise neighbour the next
+    // turn's header, and `_buildGroup` keeps only the LAST header of a
+    // group — the digest would vanish.
+    final launchHeader = kind == 'turnHeader' && workflowLaunchOf(row) != null;
+    final previousIsLaunchHeader =
+        current != null &&
+        current!.first['kind'] == 'turnHeader' &&
+        workflowLaunchOf(current!.first) != null;
     final startsGroup =
-        isUser || current == null || current!.first['kind'] == 'userInput';
+        isUser ||
+        launchHeader ||
+        previousIsLaunchHeader ||
+        current == null ||
+        current!.first['kind'] == 'userInput';
     if (startsGroup) {
       current = [row];
       groups.add(current!);
@@ -595,11 +611,17 @@ List<List<Map<String, dynamic>>> groupChatRows(List<Map<String, dynamic>> rows) 
 /// surface the model themselves (the detail page's AppBar subtitle /
 /// [chatModelLabel]'s marker fallback), so the marker at the top of the
 /// transcript reads as the model display instead of the transcript.
+///
+/// Also drops the workflow control turn's internal prompt row
+/// ([isWorkflowLaunchPromptRow], task 12-04 R3): the inline Agent expansion
+/// mounts child rows through `ChatRow` without `groupChatRows`, so the
+/// grouping rule that drops it in the main chat never runs there.
 List<Map<String, dynamic>> childSessionRows(
   Iterable<Map<String, dynamic>> rows,
 ) {
   return repairInvertedToolOrder(
     rows.where((row) {
+      if (isWorkflowLaunchPromptRow(row)) return false;
       if (row['kind'] != 'timelineMarker') return true;
       final marker = row['marker'];
       return marker is! Map || marker['type'] != 'modelChange';
@@ -650,6 +672,24 @@ String modelLabelOf(String model, String provider) {
   if (official) return model;
   if (model.startsWith('$p/')) return model;
   return '$p/$model';
+}
+
+/// Display label of a stored model *value*: the `provider/model` composite
+/// the wire carries, optionally with a `$level` thought-level suffix (a
+/// settings change's `subagentModel.to` reads
+/// `account:zai-individual-coding-plan/GLM-5.4$max`; device 2026-12-05).
+/// Official `A2(...).name` (asar 4.0.0): the level is dropped (it lives in a
+/// separate field the settings-change copy never renders) and the model half
+/// labelled with the value's own provider — never the session's, which
+/// would prefix an already-complete value a second time.
+String modelValueLabelOf(String value) {
+  final v = value.trim();
+  final slash = v.indexOf('/');
+  final provider = slash > 0 ? v.substring(0, slash) : '';
+  final model = slash > 0 ? v.substring(slash + 1) : v;
+  final level = model.indexOf(r'$');
+  final bare = level > 0 ? model.substring(0, level) : model;
+  return bare.isEmpty ? v : modelLabelOf(bare, provider);
 }
 
 /// Model label for the subagent detail page's AppBar subtitle (design D4):
@@ -926,9 +966,11 @@ class _ChatTurnGroupState extends State<ChatTurnGroup> {
 
   /// Non-row [ConversationState] inputs the subtree reads: [_UserBubble]'s
   /// rewind-disabled flag (`isRunning`), the long-press/diff affordances
-  /// (`sawRowActions`), and — only for groups that render a workflow tool
-  /// row — the live mirror family (`workflowRuns`; the card dispatches on
-  /// it and its build reads it). Compared per build so a state-only frame
+  /// (`sawRowActions`), and — only for groups that read the workflow mirror
+  /// ([groupReadsWorkflowRuns]: a workflow tool row, or a row carrying
+  /// `workflowLaunch`, whose launch digest renders the run card) — the live
+  /// mirror family (`workflowRuns`; the card dispatches on it and its build
+  /// reads it). Compared per build so a state-only frame
   /// (control/config patch) cannot leave a stale subtree on screen.
   bool? _memoIsRunning;
   bool? _memoSawRowActions;
@@ -1051,7 +1093,7 @@ class _ChatTurnGroupState extends State<ChatTurnGroup> {
     _memoIsRunning = isRunning;
     _memoSawRowActions = sawRowActions;
     _memoWorkflowRuns = workflowRuns;
-    _memoHasWorkflowRows = widget.rows.any(isWorkflowToolRow);
+    _memoHasWorkflowRows = groupReadsWorkflowRuns(widget.rows);
     debugTurnGroupBuilds++;
     return _memoBody = _buildGroup(context);
   }
@@ -1117,37 +1159,56 @@ class _ChatTurnGroupState extends State<ChatTurnGroup> {
       );
     }
     if (header != null) {
-      children.add(
-        _TurnHeader(
-          row: header,
-          hasChanges: header['fileChanges'] is Map,
-          expanded: _showChanges,
-          onToggle: () => setState(() {
-            _memoBody = null; // the change-capsule expansion changed
-            _showChanges = !_showChanges;
-          }),
-          terminalConfirmed: _terminalConfirmed,
-        ),
-      );
-      // The task row's one-line error preview (task 11-08 变体 A): directly
-      // under the errored turn's pill, danger plain text, no frame. Gated by
-      // the SAME confirm window as the pill — a bridge-replay terminal frame
-      // flashing a stale error preview into a running conversation is the
-      // exact flash the window exists to prevent, and an error line without
-      // its pill would read as a different turn's error.
-      //
-      // It renders at the header layer, NOT as a stream row: injecting a row
-      // would perturb the SliverList's row count / height estimates that the
-      // prepend anchor chain measures against (chat-conventions §9).
-      final lastError = widget.lastError;
-      final errorPreview = errorMessageOf(lastError);
-      final phase = header['state'];
-      if (errorPreview != null &&
-          (phase == 'failed' || phase == 'error') &&
-          _terminalConfirmed) {
+      // A workflow control turn (task 12-04 §3.3): the official timeline
+      // shows neither the worked-duration header nor its terminal pill
+      // (controlOnly turns have no work state) — only the settings change
+      // and the launch digest card. The digest mounts at the header layer
+      // for the same SliverList row-count reason as _TurnErrorLine above.
+      final launch = workflowLaunchOf(header);
+      if (launch != null) {
         children.add(
-          _TurnErrorLine(message: errorPreview, error: lastError!),
+          _WorkflowLaunchDigest(
+            row: header,
+            launch: launch,
+            state: widget.state,
+            readOnly: widget.readOnly,
+            actions: widget.actions,
+          ),
         );
+      } else {
+        children.add(
+          _TurnHeader(
+            row: header,
+            hasChanges: header['fileChanges'] is Map,
+            expanded: _showChanges,
+            onToggle: () => setState(() {
+              _memoBody = null; // the change-capsule expansion changed
+              _showChanges = !_showChanges;
+            }),
+            terminalConfirmed: _terminalConfirmed,
+          ),
+        );
+        // The task row's one-line error preview (task 11-08 变体 A): directly
+        // under the errored turn's pill, danger plain text, no frame. Gated
+        // by the SAME confirm window as the pill — a bridge-replay terminal
+        // frame flashing a stale error preview into a running conversation
+        // is the exact flash the window exists to prevent, and an error line
+        // without its pill would read as a different turn's error.
+        //
+        // It renders at the header layer, NOT as a stream row: injecting a
+        // row would perturb the SliverList's row count / height estimates
+        // that the prepend anchor chain measures against (chat-conventions
+        // §9).
+        final lastError = widget.lastError;
+        final errorPreview = errorMessageOf(lastError);
+        final phase = header['state'];
+        if (errorPreview != null &&
+            (phase == 'failed' || phase == 'error') &&
+            _terminalConfirmed) {
+          children.add(
+            _TurnErrorLine(message: errorPreview, error: lastError!),
+          );
+        }
       }
     }
 
@@ -3941,6 +4002,203 @@ class _TurnErrorLine extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The digest of a workflow control turn (task 12-04 §3.4): the run summary
+/// card (shared with the tool-row card), optionally headed by a settings
+/// change band; a concurrency-only change renders the band alone.
+///
+/// Mounted at the header layer by [_buildGroup] instead of as a stream row —
+/// injecting a row would perturb the SliverList's row count / height
+/// estimates the prepend anchor chain measures (chat-conventions §9).
+class _WorkflowLaunchDigest extends StatelessWidget {
+  /// The control turn's turnHeader row (carries `workflowLaunch`).
+  final Map<String, dynamic> row;
+  final Map<String, dynamic> launch;
+  final ConversationState state;
+  final bool readOnly;
+  final ChatPageActions? actions;
+
+  const _WorkflowLaunchDigest({
+    required this.row,
+    required this.launch,
+    required this.state,
+    required this.readOnly,
+    required this.actions,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final amend = launch['amend'];
+    final hasPredecessor =
+        amend is Map && '${amend['predecessorRunId'] ?? ''}'.trim().isNotEmpty;
+    final band = amend is Map
+        ? _WorkflowSettingsChangeBar(
+            amend: amend.cast<String, dynamic>(),
+            at: row['startedAt'],
+            attached: hasPredecessor,
+          )
+        : null;
+    // amend without a predecessor means only the concurrency changed: the
+    // run keeps its own card earlier in the timeline, so this turn renders
+    // the settings change alone (official `rowOnly`).
+    final hasCard = amend is! Map || hasPredecessor;
+    return Padding(
+      padding: EdgeInsets.only(
+        top: 10,
+        bottom: hasCard ? 0 : 4,
+      ),
+      child: hasCard
+          ? WorkflowToolCard(
+              row: row,
+              state: state,
+              launchDigest: true,
+              headerBand: hasPredecessor ? band : null,
+              // Read-only surfaces keep the card and the band (pure display)
+              // but never the run drill-in (chat-conventions §13).
+              openWorkflowRun: readOnly ? null : actions?.openWorkflowRun,
+            )
+          : band,
+    );
+  }
+}
+
+/// Builds the settings-change items of a workflow control turn's `amend`
+/// (task 12-04 §3.6; official `PNn`): model first, concurrency second. At
+/// most one of each — the wire carries the fields that changed only.
+///
+/// Takes [BuildContext] (resolves copy through tr/trP); not a pure function.
+List<String> _settingsChangeItems(
+  BuildContext context,
+  Map<String, dynamic> amend,
+) {
+  final items = <String>[];
+  final model = amend['subagentModel'];
+  if (model is Map) {
+    final to = '${model['to'] ?? ''}'.trim();
+    items.add(
+      to.isEmpty
+          ? tr(context, 'chat.workflowCard.settingsChange.modelSession')
+          : trP(context, 'chat.workflowCard.settingsChange.model', [
+              modelValueLabelOf(to),
+            ]),
+    );
+  }
+  final limit = amend['maxConcurrency'];
+  if (limit is Map) {
+    final to = '${limit['to'] ?? ''}'.trim();
+    final ceiling = '${amend['ceiling'] ?? ''}'.trim();
+    items.add(
+      to.isEmpty || to == ceiling
+          ? tr(context, 'chat.workflowCard.settingsChange.limitDefault')
+          : trP(context, 'chat.workflowCard.settingsChange.limit', [to]),
+    );
+  }
+  return items;
+}
+
+/// The settings-change band of a workflow control turn (user-final shape
+/// 2026-12-05, mock 5-d/5-e): brand-tinted knowledge strip in two forms —
+/// the card head when attached to the launch digest, the standalone strip on
+/// a concurrency-only change. Same content either way.
+class _WorkflowSettingsChangeBar extends StatelessWidget {
+  final Map<String, dynamic> amend;
+
+  /// The turnHeader's `startedAt` (ms); a non-numeric value drops the clock.
+  final Object? at;
+
+  /// True when mounted as the launch card's head (no corner radius of its
+  /// own — the card's clipped Material supplies the top corners).
+  final bool attached;
+
+  const _WorkflowSettingsChangeBar({
+    required this.amend,
+    required this.at,
+    required this.attached,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final items = _settingsChangeItems(context, amend);
+    final kind = items.isEmpty
+        ? tr(context, 'chat.workflowCard.settingsChange.kind')
+        : tr(context, 'chat.workflowCard.settingsChange.kindLabel');
+    final separator = tr(
+      context,
+      'chat.workflowCard.settingsChange.separator',
+    );
+    final atMs = at is num ? (at as num).toInt() : null;
+
+    final content = Row(
+      children: [
+        Icon(
+          ZSymbols.tune,
+          size: ZTile.iconSize,
+          color: ZInk.accentText(context),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          // Wrap keeps each item whole: a break lands between items, never
+          // inside one (a long single item still wraps within itself).
+          child: Wrap(
+            spacing: 0,
+            runSpacing: 0,
+            children: [
+              Text(
+                kind,
+                style: ZType.sub.copyWith(
+                  fontWeight: FontWeight.w500,
+                  color: ZInk.accentText(context),
+                ),
+              ),
+              for (var i = 0; i < items.length; i++)
+                Text(
+                  '${items[i]}${i == items.length - 1 ? '' : separator}',
+                  style: ZType.sub.copyWith(color: ZInk.soft(context)),
+                ),
+            ],
+          ),
+        ),
+        if (atMs != null) ...[
+          const SizedBox(width: 12),
+          Text(
+            _AssistantBubble._formatClock(atMs),
+            style: ZType.caption.copyWith(
+              color: ZInk.faint(context),
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ],
+    );
+
+    if (attached) {
+      // Card head: horizontal ZTile.headPadding / vertical 8, square corners
+      // (the card's own clip rounds the top); the head row below keeps an 8
+      // gap so the two never read as one glued cell.
+      return Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: ZTile.headPadding,
+          vertical: 8,
+        ),
+        color: ZInk.accent(context).withValues(alpha: 0.10),
+        child: content,
+      );
+    }
+    // Standalone strip: tile radius, head-height floor, content centred.
+    return Container(
+      constraints: const BoxConstraints(minHeight: ZTile.headHeight),
+      padding: const EdgeInsets.symmetric(
+        horizontal: ZTile.headPadding,
+        vertical: 6,
+      ),
+      decoration: BoxDecoration(
+        color: ZInk.accent(context).withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(ZRadius.tile),
+      ),
+      child: Center(child: content),
     );
   }
 }

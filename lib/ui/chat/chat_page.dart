@@ -417,6 +417,9 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
             title: title,
             workStartedAt: workStartedAt,
             workEndedAt: workEndedAt,
+            conversation: widget.host,
+            sessionId: _sessionId,
+            loadAvailableModels: _loadWorkflowModels,
           ),
         ),
       );
@@ -424,6 +427,24 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     quote: _openSelectionQuote,
     quoteEntryAllowed: () => widget.host.selectionQuoteEntryEnabled,
   );
+
+  /// Subagent-model candidates for the workflow settings sheet (R1):
+  /// enabled providers from the model catalog, flattened to
+  /// `provider/model` values. Loaded lazily by the settings sheet (an
+  /// async callback keeps the synchronous page-push seam intact); an empty
+  /// or failing catalog falls back to manual input in the sheet.
+  Future<List<String>> _loadWorkflowModels() async {
+    final catalog = await widget.host.modelProviderCatalog();
+    return [
+      for (final provider in catalog)
+        for (final model in (provider['models'] as List? ?? const []))
+          if (model is Map)
+            '${provider['id'] ?? provider['name'] ?? ''}/'
+                '${model['id'] ?? model['modelId'] ?? ''}'
+          else if (model != null)
+            '${provider['id'] ?? provider['name'] ?? ''}/$model',
+    ];
+  }
 
   /// Marks the message list subtree for the history anchor-compensation
   /// measurements (see [_measureAnchor] / [_compensateAnchor]).
@@ -3859,9 +3880,11 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   /// Drops the reusable [ChatTurnGroup] instances when data they read from
   /// outside the rows changes: the session (a different conversation), the
   /// running flag (user bubbles' rewind disabled state) and — only when a
-  /// cached group renders a workflow tool row — the live workflow mirror
-  /// family the card dispatch reads. Clearing only drops widget instances;
-  /// the inner group memo decides whether the body itself must rebuild.
+  /// cached group reads the workflow mirror ([groupReadsWorkflowRuns]: a
+  /// workflow tool row, or a workflow-launch control header whose digest
+  /// renders the run card) — the live mirror family the card dispatch
+  /// reads. Clearing only drops widget instances; the inner group memo
+  /// decides whether the body itself must rebuild.
   void _syncGroupWidgetCache(ConversationState state) {
     if (_groupWidgetCacheSession != _sessionId ||
         state.isRunning != _groupWidgetCacheRunning ||
@@ -3887,7 +3910,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     }
     _groupWidgetCache[rowId] = candidate;
     if (!_groupWidgetCacheWorkflowSensitive &&
-        candidate.rows.any(isWorkflowToolRow)) {
+        groupReadsWorkflowRuns(candidate.rows)) {
       _groupWidgetCacheWorkflowSensitive = true;
     }
     return candidate;
@@ -5902,22 +5925,80 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
         w,
   ];
 
+  /// R2 fallback run summaries (design 11-24 §3.2): the session mirror only
+  /// covers its subscription window, so opening the sheet reads the desktop
+  /// list once and merges it by `runId`. The mirror entry wins (live status
+  /// and delta fields); the RPC only contributes runs the mirror lacks.
+  final List<Map<String, dynamic>> _fallbackRuns = [];
+
+  /// Guard of the one-shot R2 read (sheet opens once → read once; a second
+  /// read on rebind is unnecessary because the mirror self-updates).
+  bool _fallbackRunsLoaded = false;
+
+  void _loadFallbackRuns() {
+    if (_fallbackRunsLoaded) return;
+    final sessionId = _sessionId;
+    if (sessionId.isEmpty) return;
+    _fallbackRunsLoaded = true;
+    final conversation = widget.conversation;
+    unawaited(
+      conversation.fetchWorkflowRuns(sessionId, limit: 64).then<void>(
+        (runs) {
+          if (!mounted || runs.isEmpty) return;
+          final mirrored = <String>{
+            for (final raw in widget.state.workflowRuns.runs)
+              '${raw['runId'] ?? ''}',
+          };
+          final missing = [
+            for (final raw in runs)
+              if (!mirrored.contains('${raw['runId'] ?? ''}')) raw,
+          ];
+          if (missing.isEmpty) return;
+          setState(() => _fallbackRuns
+            ..clear()
+            ..addAll(missing));
+        },
+        onError: (Object _, StackTrace __) {},
+      ),
+    );
+  }
+
+  /// Mirror runs plus the RPC backfill, joined by `runId` (mirror maps keep
+  /// priority through the key map) in mirror wire order followed by the
+  /// backfill's arrival order.
+  List<WorkflowRun> _mergedRuns() {
+    final out = <String, WorkflowRun>{};
+    for (final run in widget.state.workflowRuns.views) {
+      out[run.runId] = run;
+    }
+    for (final raw in _fallbackRuns) {
+      final run = WorkflowRun(raw);
+      out.putIfAbsent(run.runId, () => run);
+    }
+    return out.values.toList();
+  }
+
   /// Terminal workflow runs for the sheet's ended sub-section (design 11-03
   /// §5). A run already mirrored by a running work is excluded — the live
   /// row owns it (joined by `workId → runId`, else `toolCallId`). Wire order
   /// is preserved: a run snapshot carries no createdAt, so there is nothing
   /// to sort by and its arrival order is the only honest ordering.
   List<WorkflowRun> _endedWorkflowRuns(List<Map<String, dynamic>> running) {
-    final runs = widget.state.workflowRuns;
+    final runs = _mergedRuns();
+    final byRunId = {for (final run in runs) run.runId: run};
+    final byToolCallId = {
+      for (final run in runs)
+        if (run.toolCallId != null) run.toolCallId!: run,
+    };
     final liveRunIds = <String>{};
     for (final w in running) {
       final workId = '${w['workId'] ?? w['id'] ?? ''}';
       if (workId.isEmpty) continue;
-      final run = runs.byRunId(workId) ?? runs.byToolCallId(workId);
+      final run = byRunId[workId] ?? byToolCallId[workId];
       if (run != null) liveRunIds.add(run.runId);
     }
     return [
-      for (final run in runs.views)
+      for (final run in runs)
         if (const {'completed', 'errored', 'stopped'}.contains(run.status) &&
             !liveRunIds.contains(run.runId))
           run,
@@ -6139,6 +6220,9 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
         widget.conversation,
       ]),
       builder: (context, _) {
+        // R2 fallback: one desktop read per sheet open backfills the runs
+        // the subscription-window mirror does not carry.
+        _loadFallbackRuns();
         final running = subagentsRunningView(widget.state, widget.feed);
         _syncSubscriptions(running);
         final counts = _runningWorkCounts(widget.state, running);
