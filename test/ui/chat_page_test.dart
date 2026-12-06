@@ -17,6 +17,7 @@ import 'package:zgo/state/entitlement_poller.dart';
 import 'package:zgo/state/quota_reset.dart';
 import 'package:zgo/state/side_chat_registry.dart';
 import 'package:zgo/ui/chat/chat_page.dart';
+import 'package:zgo/ui/chat/status_pill_row.dart';
 import 'package:zgo/ui/chat/subagent_detail_page.dart';
 import 'package:zgo/ui/chat/timeline.dart';
 import 'package:zgo/ui/chat/workflow_run_page.dart';
@@ -1696,6 +1697,103 @@ void main() {
     return gw;
   }
 
+  /// Unanchored permission card (the live `permission` payload shape): [id]
+  /// keys the interaction, [toolName] titles it and [summary] is the rule
+  /// line. Two ids stack two cards in the bottom strip — without an
+  /// `anchorRowId` the D9 plan leaves them out of the stream.
+  Map<String, dynamic> permissionInteraction({
+    required String id,
+    required String toolName,
+    String? summary,
+  }) => {
+    'interactionId': id,
+    'payload': {
+      'kind': 'permission',
+      'toolName': toolName,
+      if (summary != null) 'summary': summary,
+      'options': [
+        {'optionId': '$id-allow', 'kind': 'allowOnce'},
+        {'optionId': '$id-deny', 'kind': 'deny'},
+      ],
+    },
+  };
+
+  /// Wire shape of the desktop's concurrent-write permission card (the
+  /// 2026-12-06 device dump): four option rows plus the full-access row.
+  Map<String, dynamic> fullPermissionInteraction({
+    required String id,
+    required String toolName,
+    required String summary,
+  }) => {
+    'interactionId': id,
+    'payload': {
+      'kind': 'permission',
+      'toolName': toolName,
+      'summary': summary,
+      'modeSwitch': 'choose',
+      'options': [
+        {'optionId': '$id-allow', 'kind': 'allowOnce'},
+        {
+          'optionId': '$id-allow-session',
+          'kind': 'allowAlways',
+          'label': 'Always allow in this session',
+        },
+        {
+          'optionId': '$id-allow-project',
+          'kind': 'allowAlways',
+          'label': 'Always allow in this project',
+        },
+        {'optionId': '$id-deny', 'kind': 'deny'},
+      ],
+      'fullAccessOption': {
+        'optionId': 'fullAccess',
+        'label': 'Full access',
+      },
+    },
+  };
+
+  Future<FakeChatGateway> pumpPermissionCards(
+    WidgetTester tester,
+    List<Map<String, dynamic>> interactions, {
+    FakeChatGateway? gateway,
+  }) async {
+    final gw = gateway ?? FakeChatGateway();
+    gw.snapshotExtra = {'pendingInteractions': interactions};
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gw, sessionId: 's1', title: 't')),
+    );
+    gw.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+    return gw;
+  }
+
+  /// The status strip's own scroll view, located through the pills row it
+  /// wraps: the page mounts other SingleChildScrollViews, and only one
+  /// strip slot is visible per keyboard state (the two slots are mutually
+  /// exclusive).
+  Finder statusStripScroll() => find.ancestor(
+    of: find.byType(ChatStatusPills),
+    matching: find.byType(SingleChildScrollView),
+  );
+
+  /// Vertical scroll position of the status strip. The pills row inside
+  /// wraps its own HORIZONTAL scroll view, so the predicate pins the
+  /// strip's vertical one instead of trusting finder order.
+  ScrollPosition statusStripPosition(WidgetTester tester) => tester
+      .state<ScrollableState>(
+        find.descendant(
+          of: statusStripScroll(),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          ),
+        ),
+      )
+      .position;
+
   Finder chipOf(String label) =>
       find.ancestor(of: find.text(label), matching: find.byType(FilterChip));
 
@@ -1903,6 +2001,408 @@ void main() {
         still.position.pixels,
         lessThan(still.position.maxScrollExtent - 40),
       );
+    },
+  );
+
+  // ------------- no-keyboard status-strip cap (2026-12-06 overflow)
+
+  testWidgets(
+    'no-keyboard strip with two permission cards caps at the list region, '
+    'scrolls, composer stays on screen (2026-12-06 overflow)',
+    (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.viewInsets = FakeViewPadding.zero;
+      addTearDown(tester.view.reset);
+      await pumpPermissionCards(tester, [
+        fullPermissionInteraction(
+          id: 'p1',
+          toolName: 'Write',
+          summary: 'lib/features/a.dart',
+        ),
+        fullPermissionInteraction(
+          id: 'p2',
+          toolName: 'Edit',
+          summary: 'lib/features/b.dart',
+        ),
+      ]);
+
+      expect(tester.takeException(), isNull);
+      const viewportBottom = 844.0;
+      final composer = find.byType(TextField).first;
+      expect(
+        tester.getBottomLeft(composer).dy,
+        lessThanOrEqualTo(viewportBottom),
+      );
+      final send = find.byIcon(ZSymbols.arrow_upward);
+      expect(send, findsOneWidget);
+      final toolRow = find.ancestor(of: send, matching: find.byType(Row)).first;
+      expect(
+        tester.getBottomLeft(toolRow).dy,
+        lessThanOrEqualTo(viewportBottom),
+      );
+
+      final strip = statusStripScroll();
+      expect(strip, findsOneWidget);
+      final position = statusStripPosition(tester);
+      // Size probe: the two cards must exceed the capped region, otherwise
+      // the scroll assertions below would be vacuous.
+      expect(position.maxScrollExtent, greaterThan(0));
+      // The reserve keeps the list's floor (the probe is deliberately
+      // loose: the exact cap depends on the intrinsic heights).
+      expect(tester.getSize(messageList()).height, greaterThan(0));
+      final stripRect = tester.getRect(strip);
+      final lastSnooze = find.text(chatLabel('chat.interact.snooze')).last;
+      expect(
+        tester.getRect(lastSnooze).bottom,
+        greaterThan(stripRect.bottom),
+      );
+
+      await tester.drag(strip, const Offset(0, -600));
+      await tester.pumpAndSettle();
+      expect(position.pixels, closeTo(position.maxScrollExtent, 0.5));
+      final scrolled = tester.getRect(lastSnooze);
+      expect(scrolled.top, greaterThanOrEqualTo(stripRect.top - 0.5));
+      expect(scrolled.bottom, lessThanOrEqualTo(stripRect.bottom + 0.5));
+    },
+  );
+
+  testWidgets(
+    'no-keyboard strip with one permission card keeps its intrinsic '
+    'height and cannot scroll',
+    (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.viewInsets = FakeViewPadding.zero;
+      addTearDown(tester.view.reset);
+      await pumpPermissionCards(tester, [
+        permissionInteraction(
+          id: 'p1',
+          toolName: 'Write',
+          summary: 'lib/a.dart',
+        ),
+      ]);
+
+      expect(tester.takeException(), isNull);
+      final strip = statusStripScroll();
+      expect(strip, findsOneWidget);
+      expect(statusStripPosition(tester).maxScrollExtent, 0);
+      // Shrink-wrapped: the scroll view's height is the content Column's.
+      final content = find.descendant(
+        of: strip,
+        matching: find.byType(Column),
+      ).first;
+      expect(
+        tester.getSize(strip).height,
+        closeTo(tester.getSize(content).height, 0.5),
+      );
+      // A fitting strip takes exactly its own height from the list: no
+      // blank band between the list's bottom edge and the strip's top.
+      expect(
+        tester.getRect(messageList()).bottom,
+        closeTo(tester.getRect(strip).top, 0.5),
+      );
+    },
+  );
+
+  testWidgets(
+    'no-keyboard strip with two permission cards on a 390x480 viewport '
+    'keeps the composer fully visible',
+    (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(390, 480);
+      tester.view.viewInsets = FakeViewPadding.zero;
+      addTearDown(tester.view.reset);
+      await pumpPermissionCards(tester, [
+        fullPermissionInteraction(
+          id: 'p1',
+          toolName: 'Write',
+          summary: 'lib/features/a.dart',
+        ),
+        fullPermissionInteraction(
+          id: 'p2',
+          toolName: 'Edit',
+          summary: 'lib/features/b.dart',
+        ),
+      ]);
+
+      expect(tester.takeException(), isNull);
+      final composer = tester.getRect(find.byType(TextField).first);
+      expect(composer.top, greaterThanOrEqualTo(0));
+      expect(composer.bottom, lessThanOrEqualTo(480));
+      final send = find.byIcon(ZSymbols.arrow_upward);
+      expect(send, findsOneWidget);
+      final toolRow = find.ancestor(of: send, matching: find.byType(Row)).first;
+      expect(tester.getBottomLeft(toolRow).dy, lessThanOrEqualTo(480));
+      // The reserve still leaves the list a positive floor.
+      expect(tester.getSize(messageList()).height, greaterThan(0));
+    },
+  );
+
+  testWidgets(
+    'a region shorter than twice the reserve gives the list half of it '
+    '(2026-12-06 overflow)',
+    (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(390, 280);
+      tester.view.viewInsets = FakeViewPadding.zero;
+      addTearDown(tester.view.reset);
+      await pumpPermissionCards(tester, [
+        fullPermissionInteraction(
+          id: 'p1',
+          toolName: 'Write',
+          summary: 'lib/features/a.dart',
+        ),
+        fullPermissionInteraction(
+          id: 'p2',
+          toolName: 'Edit',
+          summary: 'lib/features/b.dart',
+        ),
+      ]);
+
+      expect(tester.takeException(), isNull);
+      final listH = tester.getSize(messageList()).height;
+      final stripH = tester.getSize(statusStripScroll()).height;
+      final regionH = listH + stripH;
+      // Probes: the region really is shorter than twice the 96dp reserve
+      // and the cards really overflow the cap, so the halving assertion
+      // below is not vacuous.
+      expect(regionH, lessThan(192));
+      expect(statusStripPosition(tester).maxScrollExtent, greaterThan(0));
+      expect(listH, closeTo(regionH / 2, 0.5));
+    },
+  );
+
+  testWidgets(
+    'a taller composer lowers the strip cap and the list keeps its '
+    'reserve (2026-12-06 overflow)',
+    (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.viewInsets = FakeViewPadding.zero;
+      addTearDown(tester.view.reset);
+      await pumpPermissionCards(tester, [
+        fullPermissionInteraction(
+          id: 'p1',
+          toolName: 'Write',
+          summary: 'lib/features/a.dart',
+        ),
+        fullPermissionInteraction(
+          id: 'p2',
+          toolName: 'Edit',
+          summary: 'lib/features/b.dart',
+        ),
+      ]);
+      final listBefore = tester.getSize(messageList()).height;
+      final stripBefore = tester.getSize(statusStripScroll()).height;
+      // Probes: the cards are capped and the list sits on its reserve.
+      expect(statusStripPosition(tester).maxScrollExtent, greaterThan(0));
+      expect(listBefore, closeTo(96, 0.5));
+
+      await tester.enterText(
+        find.byType(TextField).first,
+        'a\nb\nc\nd\ne\nf',
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(tester.takeException(), isNull);
+      final field = tester.getRect(find.byType(TextField).first);
+      // Probe: the composer really grew.
+      expect(field.height, greaterThan(60));
+      final listAfter = tester.getSize(messageList()).height;
+      final stripAfter = tester.getSize(statusStripScroll()).height;
+      expect(stripAfter, lessThan(stripBefore - 20));
+      expect(listAfter, closeTo(listBefore, 0.5));
+      expect(field.bottom, lessThanOrEqualTo(844));
+    },
+  );
+
+  testWidgets(
+    'gateway banner sits below the strip with the keyboard closed '
+    '(ruled 2026-12-06)',
+    (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.viewInsets = FakeViewPadding.zero;
+      addTearDown(tester.view.reset);
+      final gateway = FakeChatGateway();
+      gateway.status = DeviceStatus.connecting;
+      gateway.snapshotExtra = {
+        'pendingInteractions': [
+          permissionInteraction(
+            id: 'p1',
+            toolName: 'Write',
+            summary: 'lib/a.dart',
+          ),
+        ],
+      };
+      // The banner's spinner never settles, so this test pumps finite
+      // frames instead of waiting for quiescence.
+      await tester.pumpWidget(
+        wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+      );
+      gateway.feedSnapshot([
+        {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+      ]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final banner = find.text(chatLabel('chat.reconnecting'));
+      expect(banner, findsOneWidget);
+      final strip = statusStripScroll();
+      expect(strip, findsOneWidget);
+      // The strip moved into the list region, so the banner (which stayed
+      // in the page Column) now reads below it.
+      expect(
+        tester.getTopLeft(banner).dy,
+        greaterThanOrEqualTo(tester.getRect(strip).bottom - 0.5),
+      );
+    },
+  );
+
+  testWidgets(
+    'gateway banner stays between the list and the slash bar with the '
+    'keyboard open (unchanged by the 2026-12-06 overflow fix)',
+    (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 344);
+      addTearDown(tester.view.reset);
+      final gateway = FakeChatGateway();
+      gateway.status = DeviceStatus.connecting;
+      gateway.snapshotExtra = {
+        'pendingInteractions': [
+          permissionInteraction(
+            id: 'p1',
+            toolName: 'Write',
+            summary: 'lib/a.dart',
+          ),
+        ],
+      };
+      await tester.pumpWidget(
+        wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+      );
+      gateway.feedSnapshot([
+        {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+      ]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Probe: the inset reached the layout (composer above the IME).
+      expect(
+        tester.getBottomLeft(find.byType(TextField).first).dy,
+        lessThan(844.0 - 344.0),
+      );
+      await tester.enterText(find.byType(TextField).first, '/');
+      await tester.pump();
+      final slashList = find.ancestor(
+        of: find.text('/compact'),
+        matching: find.byType(ListView),
+      );
+      expect(slashList, findsOneWidget);
+      final banner = find.text(chatLabel('chat.reconnecting'));
+      expect(banner, findsOneWidget);
+      expect(
+        tester.getTopLeft(banner).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(messageList()).dy - 0.5),
+      );
+      expect(
+        tester.getBottomLeft(banner).dy,
+        lessThanOrEqualTo(tester.getTopLeft(slashList).dy + 0.5),
+      );
+    },
+  );
+
+  testWidgets(
+    'IME inset dance (344, 250, 120, 0) keeps the message list element and '
+    'widget instance',
+    (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.viewInsets = FakeViewPadding.zero;
+      addTearDown(tester.view.reset);
+      final gateway = FakeChatGateway();
+      await tester.pumpWidget(
+        wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+      );
+      gateway.feedSnapshot([
+        {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+      ]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byType(ListView), findsOneWidget);
+      final list = find.byType(ListView);
+      final listElement = tester.element(list);
+      final listWidget = tester.widget(list);
+      var openHeight = 0.0;
+      for (final inset in const [344.0, 250.0, 120.0, 0.0]) {
+        tester.view.viewInsets = FakeViewPadding(bottom: inset);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(
+          tester.element(list),
+          same(listElement),
+          reason: 'inset $inset remounted the message list',
+        );
+        expect(
+          tester.widget(list),
+          same(listWidget),
+          reason: 'inset $inset rebuilt the message list subtree',
+        );
+        if (inset == 344.0) openHeight = tester.getSize(list).height;
+      }
+      // Probe: the dance really shrank the viewport and the collapse
+      // restored it (not a sequence of no-op frames).
+      expect(tester.getSize(list).height, greaterThan(openHeight + 100));
+    },
+  );
+
+  testWidgets(
+    'two permission cards under the keyboard: strip scrolls in the Stack, '
+    'composer stays above the IME',
+    (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 550);
+      addTearDown(tester.view.reset);
+      await pumpPermissionCards(tester, [
+        permissionInteraction(
+          id: 'p1',
+          toolName: 'Write',
+          summary: 'lib/a.dart',
+        ),
+        permissionInteraction(
+          id: 'p2',
+          toolName: 'Edit',
+          summary: 'lib/b.dart',
+        ),
+      ]);
+
+      expect(tester.takeException(), isNull);
+      // Probe: the inset reached the layout — the list viewport is shorter
+      // than the keyboard-top band.
+      expect(tester.getSize(messageList()).height, lessThan(844.0 - 550.0));
+      const keyboardTop = 844.0 - 550.0;
+      final composer = find.byType(TextField).first;
+      expect(
+        tester.getBottomLeft(composer).dy,
+        lessThanOrEqualTo(keyboardTop + 0.5),
+      );
+      final send = find.byIcon(ZSymbols.arrow_upward);
+      expect(send, findsOneWidget);
+      expect(
+        tester.getBottomLeft(send).dy,
+        lessThanOrEqualTo(keyboardTop + 0.5),
+      );
+      // The floating strip is the only one mounted and scrolls inside the
+      // Stack instead of pushing the composer.
+      final strip = statusStripScroll();
+      expect(strip, findsOneWidget);
+      expect(statusStripPosition(tester).maxScrollExtent, greaterThan(0));
     },
   );
 

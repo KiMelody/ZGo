@@ -1945,9 +1945,12 @@ class ConversationState extends ChangeNotifier {
     );
   }
 
-  /// `subagents` typed: {revision, childSessionIds, running, endedTotal}.
+  /// `subagents` typed: {revision, childSessionIds, running, endedTotal,
+  /// ended}.
   /// `running` entries carry childSessionId/agentId/toolCallId/subagentType/
-  /// title/status/startedAt (live-probed 2026-09-13).
+  /// title/status/startedAt (live-probed 2026-09-13); `ended` is the
+  /// finished-subagent array this activity task starts consuming, whose
+  /// entries carry childSessionId/status/endedAt and more.
   Map<String, dynamic>? get subagentsInfo =>
       (snapshot?['subagents'] as Map?)?.cast<String, dynamic>();
 

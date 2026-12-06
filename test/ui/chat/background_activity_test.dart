@@ -21,14 +21,32 @@ Widget _wrap(Widget child, {String locale = 'zh-CN'}) => MaterialApp(
 Map<String, dynamic> _bashWork({
   String workId = 'bash_1',
   String title = 'flutter test',
+  String status = 'running',
 }) =>
     {
       'workId': workId,
       'kind': 'bash',
       'title': title,
-      'status': 'running',
+      'status': status,
       'cancellable': true,
       'startedAt': 1789279676224,
+    };
+
+Map<String, dynamic> _baseline({
+  Object? at = 1000,
+  List<Object?> workIds = const [],
+  List<Object?> subagentIds = const [],
+  List<Object?> workflowRunIds = const [],
+}) => {
+      'at': at,
+      'workIds': workIds,
+      'subagentIds': subagentIds,
+      'workflowRunIds': workflowRunIds,
+    };
+
+Map<String, dynamic> _run(String runId, String status) => {
+      'runId': runId,
+      'status': status,
     };
 
 Future<void> _pumpPage(
@@ -344,6 +362,273 @@ void main() {
       ]);
       await tester.pump();
       expect(find.text('已完成 2 项'), findsOneWidget);
+      await _teardown(tester);
+    });
+  });
+
+  group('ended activity rows (activity-ended-rows)', () {
+    testWidgets('§9-26 a failed terminal task outside the baseline keeps the '
+        'pill, and the sheet lists it under an ended subsection',
+        (tester) async {
+      final gateway = FakeChatGateway()
+        ..snapshotExtra = {
+          'activitySummaryDismissed': _baseline(),
+          'backgroundWorks': [
+            _bashWork(
+              workId: 'bash_1',
+              title: 'flutter analyze',
+              status: 'failed',
+            ),
+          ],
+        };
+      await _pumpPage(tester, gateway);
+
+      // AC1: no running work — the failed item alone keeps the pill up.
+      expect(find.text('失败 1 项'), findsOneWidget);
+      expect(find.byIcon(ZSymbols.smart_toy), findsOneWidget);
+
+      // AC7: the sheet's terminal partition carries the ended subsection.
+      await _tapActivityPill(tester, '打开后台任务：失败');
+      expect(find.text('终端 · 1'), findsOneWidget);
+      expect(find.text('已结束'), findsOneWidget);
+      expect(find.text('flutter analyze'), findsOneWidget);
+      expect(find.text('失败'), findsOneWidget);
+
+      // Closing after the sheet recorded the item seen clears the pill.
+      await _closeTopSheet(tester);
+      expect(find.text('失败 1 项'), findsNothing);
+      expect(find.byIcon(ZSymbols.smart_toy), findsNothing);
+      await _teardown(tester);
+    });
+
+    testWidgets('§9-27 a failed task inside workIds does not enter the ended '
+        'subsection', (tester) async {
+      final gateway = FakeChatGateway()
+        ..snapshotExtra = {
+          'activitySummaryDismissed': _baseline(workIds: ['bash_seen']),
+          'backgroundWorks': [
+            _bashWork(workId: 'bash_1', title: 'npm run build'),
+            _bashWork(
+              workId: 'bash_seen',
+              title: 'flutter analyze',
+              status: 'failed',
+            ),
+          ],
+        };
+      await _pumpPage(tester, gateway);
+
+      // AC2: the dismissed failure contributes nothing, so the pill keeps the
+      // running shape instead of the failed one.
+      expect(find.text('活跃中'), findsOneWidget);
+      expect(find.text('失败 1 项'), findsNothing);
+
+      // AC8: the baseline item is not listed in the ended subsection.
+      await _tapActivityPill(tester, '打开运行中的后台任务');
+      expect(find.text('终端 · 1'), findsOneWidget);
+      expect(find.text('已结束'), findsNothing);
+      expect(find.text('flutter analyze'), findsNothing);
+      await _teardown(tester);
+    });
+
+    testWidgets('§9-28 an errored run outside the baseline prompts; one inside '
+        'workflowRunIds does not', (tester) async {
+      final gateway = FakeChatGateway()
+        ..snapshotExtra = {
+          'activitySummaryDismissed':
+              _baseline(workflowRunIds: ['dwfrun-seen']),
+          'workflowRuns': {
+            'revision': 1,
+            'runs': [
+              _run('dwfrun-1', 'errored'),
+              _run('dwfrun-seen', 'errored'),
+            ],
+          },
+        };
+      await _pumpPage(tester, gateway);
+
+      // AC1/AC2: one unseen failure only — the dismissed run adds nothing.
+      expect(find.text('失败 1 项'), findsOneWidget);
+      await _teardown(tester);
+    });
+
+    testWidgets('§9-29 a stopped run outside the baseline shows active + '
+        'stopped; a new baseline at clears it', (tester) async {
+      final gateway = FakeChatGateway()
+        ..snapshotExtra = {
+          'activitySummaryDismissed': _baseline(),
+          'workflowRuns': {
+            'revision': 1,
+            'runs': [_run('dwfrun-1', 'stopped')],
+          },
+        };
+      await _pumpPage(tester, gateway);
+
+      expect(find.text('活跃'), findsOneWidget);
+      expect(find.text('已停止'), findsOneWidget);
+
+      // The desktop writes a new baseline with a real user message: it lists
+      // every terminal run, so the stopped run no longer prompts.
+      gateway.snapshotExtra = {
+        'activitySummaryDismissed':
+            _baseline(at: 2000, workflowRunIds: ['dwfrun-1']),
+        'workflowRuns': {
+          'revision': 1,
+          'runs': [_run('dwfrun-1', 'stopped')],
+        },
+      };
+      gateway.feedSnapshot([
+        {'rowId': 2, 'kind': 'userInput', 'text': '新消息'},
+      ]);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('活跃'), findsNothing);
+      expect(find.text('已停止'), findsNothing);
+      expect(find.byIcon(ZSymbols.smart_toy), findsNothing);
+      await _teardown(tester);
+    });
+
+    testWidgets('§9-30 a failed ended subagent outside subagentIds prompts',
+        (tester) async {
+      final gateway = FakeChatGateway()
+        ..snapshotExtra = {
+          'activitySummaryDismissed': _baseline(),
+          'subagents': {
+            'childSessionIds': ['c1'],
+            'ended': [
+              {'childSessionId': 'c1', 'status': 'failed', 'endedAt': 500},
+            ],
+          },
+        };
+      await _pumpPage(tester, gateway);
+
+      // AC1: subagents.ended is the only source of this kind.
+      expect(find.text('失败 1 项'), findsOneWidget);
+      await _teardown(tester);
+    });
+
+    testWidgets('§9-31 an ended subagent inside subagentIds shows no pill',
+        (tester) async {
+      final gateway = FakeChatGateway()
+        ..snapshotExtra = {
+          'activitySummaryDismissed':
+              _baseline(subagentIds: ['c1'], at: 1000),
+          'subagents': {
+            'childSessionIds': ['c1'],
+            'ended': [
+              {'childSessionId': 'c1', 'status': 'failed', 'endedAt': 900},
+            ],
+          },
+        };
+      await _pumpPage(tester, gateway);
+
+      // AC2: dismissed before the baseline at.
+      expect(find.byIcon(ZSymbols.smart_toy), findsNothing);
+      expect(find.text('失败 1 项'), findsNothing);
+      await _teardown(tester);
+    });
+
+    testWidgets('§9-32 a running task above the ended rows: words, distinct '
+        'icons and no navigation from ended rows', (tester) async {
+      final gateway = FakeChatGateway()
+        ..snapshotExtra = {
+          'activitySummaryDismissed': _baseline(),
+          'backgroundWorks': [
+            _bashWork(workId: 'bash_run', title: 'npm run build'),
+            _bashWork(
+              workId: 'bash_fail',
+              title: 'flutter analyze',
+              status: 'failed',
+            ),
+            _bashWork(
+              workId: 'bash_stop',
+              title: 'sleep 900 && echo done',
+              status: 'cancelled',
+            ),
+          ],
+        };
+      await _pumpPage(tester, gateway);
+      await _tapActivityPill(tester, '打开运行中的后台任务');
+
+      // AC8: running row first, ended subsection below it.
+      expect(find.text('终端 · 3'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('npm run build')).dy,
+        lessThan(tester.getTopLeft(find.text('已结束')).dy),
+      );
+      expect(
+        tester.getTopLeft(find.text('已结束')).dy,
+        lessThan(tester.getTopLeft(find.text('flutter analyze')).dy),
+      );
+      expect(
+        tester.getTopLeft(find.text('flutter analyze')).dy,
+        lessThan(tester.getTopLeft(find.text('sleep 900 && echo done')).dy),
+      );
+
+      // Exactly one status word each.
+      expect(find.text('失败'), findsOneWidget);
+      expect(find.text('已停止'), findsOneWidget);
+
+      // Distinct status glyphs: stop only on the stopped row; the failed row
+      // owns a close glyph of its own (the running row's cancel button also
+      // paints one, so scope the lookup to the failed row).
+      expect(find.byIcon(ZSymbols.stop), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('bg-ended-bash_fail')),
+          matching: find.byIcon(ZSymbols.close),
+        ),
+        findsOneWidget,
+      );
+
+      // AC8: tapping an ended row opens nothing.
+      await tester.tap(find.text('flutter analyze'));
+      await tester.pump();
+      expect(find.text('运行中的后台任务'), findsOneWidget);
+      expect(find.text('已结束'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await _teardown(tester);
+    });
+
+    testWidgets('§9-33 without a baseline a failed task never prompts',
+        (tester) async {
+      final gateway = FakeChatGateway()
+        ..snapshotExtra = {
+          'backgroundWorks': [
+            _bashWork(
+              workId: 'bash_1',
+              title: 'flutter analyze',
+              status: 'failed',
+            ),
+          ],
+        };
+      await _pumpPage(tester, gateway);
+
+      // AC3: no activitySummaryDismissed — old desktops must not be flooded.
+      expect(find.byIcon(ZSymbols.smart_toy), findsNothing);
+      expect(find.text('失败 1 项'), findsNothing);
+      await _teardown(tester);
+    });
+
+    testWidgets('§9-34 without a baseline the sheet has no ended subsection',
+        (tester) async {
+      final gateway = FakeChatGateway()
+        ..snapshotExtra = {
+          'backgroundWorks': [
+            _bashWork(workId: 'bash_run', title: 'npm run build'),
+            _bashWork(
+              workId: 'bash_fail',
+              title: 'flutter analyze',
+              status: 'failed',
+            ),
+          ],
+        };
+      await _pumpPage(tester, gateway);
+      await _tapActivityPill(tester, '打开运行中的后台任务');
+
+      // AC3: one running row, no ended subsection.
+      expect(find.text('终端 · 1'), findsOneWidget);
+      expect(find.text('已结束'), findsNothing);
+      expect(find.text('flutter analyze'), findsNothing);
       await _teardown(tester);
     });
   });

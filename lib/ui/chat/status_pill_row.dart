@@ -520,6 +520,11 @@ class ChatStatusPills extends StatefulWidget {
   /// only / both). The page owns the local read watermark.
   final int unreadCompletedCount;
 
+  /// Unseen failed and stopped ended activities (activity-ended-rows R1/R2):
+  /// the page computes them across terminal tasks, workflow runs and
+  /// subagents, and adds them to the pill's visibility total.
+  final ({int failed, int stopped}) unreadEnded;
+
   /// Opens the background-task sheet; null keeps the activity pill inert.
   final VoidCallback? onOpenBackgroundWorks;
 
@@ -541,6 +546,7 @@ class ChatStatusPills extends StatefulWidget {
     required this.activity,
     required this.runningWorkCounts,
     this.unreadCompletedCount = 0,
+    this.unreadEnded = (failed: 0, stopped: 0),
     this.onOpenBackgroundWorks,
     this.sideChat = false,
     this.onPauseGoal,
@@ -608,10 +614,14 @@ class _ChatStatusPillsState extends State<ChatStatusPills> {
   List<StatusPillSpec> _pills(BuildContext context, bool gitEnabled) {
     final counts = widget.runningWorkCounts();
     final total = counts.bash + counts.workflow + counts.subagent;
-    // The pill's visibility window covers running work AND the unseen
-    // completed activities (R4): either keeps it up, the page-owned gate
-    // decides when it dies after both drop to zero.
-    widget.activity.reconcile(total + widget.unreadCompletedCount);
+    final ended = widget.unreadEnded;
+    // The pill's visibility window covers running work, the unseen
+    // completed activities (R4) AND the unseen ended failures/stops
+    // (activity-ended-rows R1): any of them keeps it up, the page-owned gate
+    // decides when it dies after every source drops to zero.
+    widget.activity.reconcile(
+      total + widget.unreadCompletedCount + ended.failed + ended.stopped,
+    );
     final pills = <StatusPillSpec>[];
     final goal = _goalPill(context);
     if (goal != null) pills.add(goal);
@@ -712,17 +722,20 @@ class _ChatStatusPillsState extends State<ChatStatusPills> {
     );
   }
 
-  /// Activity pill (R4): three copy shapes — running only keeps the
-  /// official `活跃中` + running badge; completed only shows `已完成 N 项`;
-  /// both read `运行中 M · 已完成 N`. The semantics label and tooltip
-  /// follow the same split so TalkBack and long-press never disagree with
-  /// the visible copy.
+  /// Activity pill (R4, activity-ended-rows §5.2): five copy shapes. With
+  /// something running the running copy wins (a mixed line when completed
+  /// activities are unseen too); otherwise an unseen failure outranks
+  /// unseen completions (official order), a lone stop reads `活跃` +
+  /// `已停止`, and the completed count is the fallback. Visible copy,
+  /// semantics label and tooltip share the branch so TalkBack and
+  /// long-press never disagree.
   StatusPillSpec _activityPill(
     BuildContext context,
     ({int bash, int workflow, int subagent}) counts,
     int total,
   ) {
     final unread = widget.unreadCompletedCount;
+    final ended = widget.unreadEnded;
     if (total > 0 && unread > 0) {
       return StatusPillSpec(
         id: 'activity',
@@ -739,6 +752,20 @@ class _ChatStatusPillsState extends State<ChatStatusPills> {
         onTap: widget.onOpenBackgroundWorks,
       );
     }
+    if (total == 0 && ended.failed > 0) {
+      return StatusPillSpec(
+        id: 'activity',
+        icon: ZSymbols.smart_toy,
+        label: trP(context, 'chat.capsule.activity.failed', [
+          '${ended.failed}',
+        ]),
+        semanticsLabel: trP(context, 'chat.bgSheet.ariaFailed', [
+          '${ended.failed}',
+        ]),
+        tooltip: tr(context, 'chat.bgSheet.tooltipFailed'),
+        onTap: widget.onOpenBackgroundWorks,
+      );
+    }
     if (unread > 0) {
       return StatusPillSpec(
         id: 'activity',
@@ -747,6 +774,17 @@ class _ChatStatusPillsState extends State<ChatStatusPills> {
         semanticsLabel:
             trP(context, 'chat.bgSheet.ariaCompleted', ['$unread']),
         tooltip: tr(context, 'chat.bgSheet.tooltipCompleted'),
+        onTap: widget.onOpenBackgroundWorks,
+      );
+    }
+    if (total == 0 && ended.stopped > 0) {
+      return StatusPillSpec(
+        id: 'activity',
+        icon: ZSymbols.smart_toy,
+        label: tr(context, 'chat.capsule.activityLabel'),
+        secondary: TextSpan(text: tr(context, 'chat.capsule.activity.stopped')),
+        semanticsLabel: tr(context, 'chat.bgSheet.ariaStopped'),
+        tooltip: tr(context, 'chat.bgSheet.tooltipStopped'),
         onTap: widget.onOpenBackgroundWorks,
       );
     }

@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:zgo/i18n/lexicon.dart';
 import 'package:zgo/protocol/conversation_state.dart';
+import 'package:zgo/ui/chat/timeline.dart';
 import 'package:zgo/ui/chat/workflow_run_page.dart';
 import 'package:zgo/ui/model_option_field.dart';
 import 'package:zgo/ui/theme.dart';
@@ -30,6 +31,13 @@ Widget wrap(Widget child, {String locale = 'zh-CN'}) => MaterialApp(
 
 ConversationState stateWith({List<Map<String, dynamic>> runs = const []}) =>
     ConversationState()..workflowRuns = WorkflowRuns(runs: runs);
+
+/// The model selector's option values, in list order.
+List<String> modelOptionValues(WidgetTester tester) => tester
+    .widget<ModelOptionField>(find.byType(ModelOptionField))
+    .directOptions!
+    .map((o) => o.value)
+    .toList();
 
 /// Tall surface so every section of the page is laid out (ListView only
 /// mounts its visible children).
@@ -1535,6 +1543,341 @@ void main() {
         .single;
     // Explicit session-model choice: useSessionModel, no concrete model.
     expect(amend.$2, ['s1', runIdOf(run), null, null, true]);
+  });
+
+  // ------------------------------------------- task 12-05: leveled models
+
+  /// A run whose wire model carries a `$level` suffix, with the settings
+  /// sheet open and its catalog loaded.
+  Future<Map<String, dynamic>> pumpLeveledSettings(
+    WidgetTester tester, {
+    required String model,
+    required List<String> catalog,
+    RecordingCalls? recording,
+  }) async {
+    useTallSurface(tester);
+    final run = workflowRunFixture()..['subagentModel'] = model;
+    final calls = recording ?? RecordingCalls();
+    final conversation = FakeConversation(calls);
+    await tester.pumpWidget(
+      wrap(
+        WorkflowRunPage(
+          state: stateWith(runs: [run]),
+          runId: runIdOf(run),
+          conversation: conversation,
+          sessionId: 's1',
+          loadAvailableModels: () async => catalog,
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip(zh('chat.workflowRun.settings')));
+    await tester.pumpAndSettle();
+    return run;
+  }
+
+  /// The settings sheet's Save button.
+  ButtonStyleButton saveButton(WidgetTester tester) =>
+      tester.widget<ButtonStyleButton>(
+        find.ancestor(
+          of: find.text(zh('common.save')),
+          matching: find.bySubtype<ButtonStyleButton>(),
+        ),
+      );
+
+  const leveledModel = 'account:zai-individual-coding-plan/GLM-5.4\$max';
+
+  testWidgets('AC1: a leveled current model collapses to one unleveled row '
+      'and label', (tester) async {
+    await pumpLeveledSettings(
+      tester,
+      model: leveledModel,
+      catalog: const [
+        'account:zai-individual-coding-plan/GLM-5.4',
+        'provider/model-a',
+      ],
+    );
+
+    // Collapsed field: the model name, no level.
+    expect(
+      find.text('GLM-5.4'),
+      findsOneWidget,
+      reason: 'the collapsed field shows the model without the level',
+    );
+    expect(find.textContaining(r'$max'), findsNothing);
+
+    await tester.tap(find.byType(ModelOptionField));
+    await tester.pumpAndSettle();
+    // One row for the model, and the catalog duplicate is not repeated.
+    expect(
+      find.descendant(
+        of: find.byType(ListView),
+        matching: find.text('GLM-5.4'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(r'$max'),
+      findsNothing,
+      reason: 'neither the page nor the list shows the level',
+    );
+    expect(
+      modelOptionValues(tester),
+      [
+        'account:zai-individual-coding-plan/GLM-5.4',
+        'provider/model-a',
+      ],
+    );
+  });
+
+  testWidgets('AC2: a leveled current model missing from the catalog still '
+      'leads the list without its level', (tester) async {
+    await pumpLeveledSettings(
+      tester,
+      model: leveledModel,
+      catalog: const ['provider/model-a'],
+    );
+    expect(find.text('GLM-5.4'), findsOneWidget);
+
+    await tester.tap(find.byType(ModelOptionField));
+    await tester.pumpAndSettle();
+    expect(modelOptionValues(tester), [
+      'account:zai-individual-coding-plan/GLM-5.4',
+      'provider/model-a',
+    ]);
+    // The current model is the first model row, above the catalog one.
+    expect(
+      tester
+          .getTopLeft(
+            find.descendant(
+              of: find.byType(ListView),
+              matching: find.text('GLM-5.4'),
+            ),
+          )
+          .dy,
+      lessThan(
+        tester
+            .getTopLeft(
+              find.descendant(
+                of: find.byType(ListView),
+                matching: find.text('model-a'),
+              ),
+            )
+            .dy,
+      ),
+    );
+  });
+
+  testWidgets('AC3: picking another model and back to the leveled one leaves '
+      'no change', (tester) async {
+    final recording = RecordingCalls();
+    await pumpLeveledSettings(
+      tester,
+      model: leveledModel,
+      catalog: const [
+        'account:zai-individual-coding-plan/GLM-5.4',
+        'provider/model-a',
+      ],
+      recording: recording,
+    );
+
+    await pickModel(tester, 'provider/model-a');
+    expect(
+      find.text(zh('chat.workflowRun.consequence.running')),
+      findsOneWidget,
+    );
+    await pickModel(tester, 'account:zai-individual-coding-plan/GLM-5.4');
+    for (final key in const [
+      'chat.workflowRun.consequence.concurrencyLive',
+      'chat.workflowRun.consequence.pending',
+      'chat.workflowRun.consequence.running',
+      'chat.workflowRun.consequence.stopped',
+      'chat.workflowRun.consequence.errored',
+    ]) {
+      expect(
+        find.text(zh(key)),
+        findsNothing,
+        reason: 'back on the same model means no change: $key',
+      );
+    }
+    expect(saveButton(tester).onPressed, isNull);
+    // End to end: a tap on the disabled Save ships nothing.
+    await tester.tap(find.text(zh('common.save')), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(
+      recording.calls.where((c) => c.$1 == 'amendWorkflowRunSettings'),
+      isEmpty,
+    );
+  });
+
+  testWidgets('AC4: a concurrency change only on a reverted leveled model '
+      'sends maxConcurrency alone', (tester) async {
+    final recording = RecordingCalls();
+    final run = await pumpLeveledSettings(
+      tester,
+      model: leveledModel,
+      catalog: const [
+        'account:zai-individual-coding-plan/GLM-5.4',
+        'provider/model-a',
+      ],
+      recording: recording,
+    );
+
+    await pickModel(tester, 'provider/model-a');
+    await pickModel(tester, 'account:zai-individual-coding-plan/GLM-5.4');
+    await tester.enterText(find.byType(TextField).first, '5');
+    await tester.pump();
+    expect(
+      find.text(zh('chat.workflowRun.consequence.concurrencyLive')),
+      findsOneWidget,
+    );
+    await tester.tap(find.text(zh('common.save')));
+    await tester.pumpAndSettle();
+
+    final amendments = recording.calls
+        .where((c) => c.$1 == 'amendWorkflowRunSettings');
+    expect(amendments.single.$2, ['s1', runIdOf(run), null, 5, false]);
+  });
+
+  testWidgets('AC5: a leveled third-party model keeps its provider subtitle '
+      'and drops the level from the label', (tester) async {
+    const thirdParty = 'magpie/auto/deepseek-v4.1-flash\$ultra';
+    await pumpLeveledSettings(
+      tester,
+      model: thirdParty,
+      catalog: const ['provider/model-a'],
+    );
+
+    // The label rule is timeline's: provider kept, level dropped (the
+    // literal pins what that helper gives for this value).
+    expect(modelValueLabelOf(thirdParty), 'magpie/auto/deepseek-v4.1-flash');
+    expect(
+      find.text(modelValueLabelOf(thirdParty)),
+      findsOneWidget,
+      reason: 'the collapsed field reads like modelValueLabelOf',
+    );
+    expect(find.textContaining(r'$ultra'), findsNothing);
+
+    await tester.tap(find.byType(ModelOptionField));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(ListView),
+        matching: find.text('auto/deepseek-v4.1-flash'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(ListView),
+        matching: find.text('magpie'),
+      ),
+      findsOneWidget,
+    );
+    expect(modelOptionValues(tester), [
+      'magpie/auto/deepseek-v4.1-flash',
+      'provider/model-a',
+    ]);
+  });
+
+  testWidgets('R3: the manual branch ignores a level-only edit on the leveled '
+      'model', (tester) async {
+    final recording = RecordingCalls();
+    final run = await pumpLeveledSettings(
+      tester,
+      model: 'provider/model-x\$max',
+      catalog: const [],
+      recording: recording,
+    );
+
+    // Prefill drops the level; the manual field owns the whole value.
+    final modelField = find.byType(TextField).last;
+    expect(
+      tester.widget<TextField>(modelField).controller!.text,
+      'provider/model-x',
+    );
+
+    // The same model under another level is not a model change: Save stays
+    // disabled and no consequence line explains the ignored level.
+    await tester.enterText(modelField, 'provider/model-x\$high');
+    await tester.pump();
+    expect(saveButton(tester).onPressed, isNull);
+    for (final key in const [
+      'chat.workflowRun.consequence.concurrencyLive',
+      'chat.workflowRun.consequence.pending',
+      'chat.workflowRun.consequence.running',
+      'chat.workflowRun.consequence.stopped',
+      'chat.workflowRun.consequence.errored',
+    ]) {
+      expect(
+        find.text(zh(key)),
+        findsNothing,
+        reason: 'a level-only edit is no change: $key',
+      );
+    }
+
+    // Another model still saves, once, without the concurrency field.
+    await tester.enterText(modelField, 'manual/other');
+    await tester.pump();
+    await tester.tap(find.text(zh('common.save')));
+    await tester.pumpAndSettle();
+    final amendments = recording.calls
+        .where((c) => c.$1 == 'amendWorkflowRunSettings');
+    expect(
+      amendments.single.$2,
+      ['s1', runIdOf(run), 'manual/other', null, false],
+    );
+  });
+
+  testWidgets('R1: a dollar sign leading the model half is not a level and '
+      'survives', (tester) async {
+    const dollarModel = 'provider/\$max';
+    await pumpLeveledSettings(
+      tester,
+      model: dollarModel,
+      catalog: const ['provider/model-a'],
+    );
+    expect(
+      tester.widget<ModelOptionField>(find.byType(ModelOptionField)).value,
+      dollarModel,
+      reason: 'a \$ at index 0 is part of the model, not a suffix',
+    );
+    expect(modelOptionValues(tester), [dollarModel, 'provider/model-a']);
+  });
+
+  testWidgets('AC6: a leveled run still changes to a catalog model and to the '
+      'session model', (tester) async {
+    final recording = RecordingCalls();
+    final run = await pumpLeveledSettings(
+      tester,
+      model: leveledModel,
+      catalog: const [
+        'account:zai-individual-coding-plan/GLM-5.4',
+        'provider/model-a',
+      ],
+      recording: recording,
+    );
+
+    await pickModel(tester, 'provider/model-a');
+    await tester.tap(find.text(zh('common.save')));
+    await tester.pumpAndSettle();
+    final first = recording.calls
+        .where((c) => c.$1 == 'amendWorkflowRunSettings')
+        .single;
+    expect(first.$2, ['s1', runIdOf(run), 'provider/model-a', null, false]);
+
+    // A second opening of the sheet picks the session model.
+    await tester.tap(find.byTooltip(zh('chat.workflowRun.settings')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ModelOptionField));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(zh('chat.workflowRun.modelSession')).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(zh('common.save')));
+    await tester.pumpAndSettle();
+    final amendments = recording.calls
+        .where((c) => c.$1 == 'amendWorkflowRunSettings');
+    expect(amendments, hasLength(2));
+    expect(amendments.last.$2, ['s1', runIdOf(run), null, null, true]);
   });
 
   // ---------------------------------------------------------------

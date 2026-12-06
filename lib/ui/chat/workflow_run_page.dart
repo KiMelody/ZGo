@@ -664,13 +664,14 @@ class _WorkflowRunPageState extends State<WorkflowRunPage> {
   /// concurrency (minimum 1) and an optional subagent model. The model list
   /// loads lazily from [WorkflowRunPage.loadAvailableModels]; an empty or
   /// failing answer (or no loader) degrades to manual text input prefilled
-  /// with the run's stored model. Initial values follow the
-  /// official `V8t`: the run's stored model (trimmed, empty = session model)
-  /// and the first positive intent among `concurrency.limit`,
-  /// `concurrencyCeiling`, `concurrency.ceiling` — never `cap`, which is the
-  /// throttled effective limit and would silently lower the bound when only
-  /// the model changes. The sheet diffs against those initials (`U8t`): only
-  /// changed fields reach the port, and an unchanged draft sends nothing.
+  /// with the run's stored model without its `$level` suffix. Initial values
+  /// follow the official `V8t`: the run's stored model (trimmed, the level
+  /// dropped for comparison, empty = session model) and the first positive
+  /// intent among `concurrency.limit`, `concurrencyCeiling`,
+  /// `concurrency.ceiling` — never `cap`, which is the throttled effective
+  /// limit and would silently lower the bound when only the model changes.
+  /// The sheet diffs against those initials (`U8t`): only changed fields
+  /// reach the port, and an unchanged draft sends nothing.
   Future<void> _openSettings() async {
     final run = _effectiveRun();
     if (run == null || _busy) return;
@@ -1696,16 +1697,18 @@ class _WorkflowSettingsResult {
 /// with a minimum of 1, and a subagent model picked from the lazily loaded
 /// catalog. The model field is a [ModelOptionField] whose list sheet lists the
 /// run's current model first when it has one, even if the catalog lacks it,
-/// followed by the cleaned catalog minus entries equal to it. When the cleaned
-/// catalog is empty, the load fails, or no loader is provided, the model field
-/// degrades to manual text input prefilled with the run's current model. The
-/// catalog is cleaned before use (trimmed, blank entries dropped, duplicates
-/// removed in arrival order) because the selected option must stay unique in
-/// the list sheet, while the desktop catalog may repeat entries and carry
-/// blank ones. Saving diffs the draft against the initials (`U8t`): only
-/// changed fields reach the port, the Save button stays disabled while nothing
-/// changed, and the official `G8t` consequence line explains what the change
-/// will do.
+/// followed by the cleaned catalog deduped by its value without the `$level`
+/// suffix (the run's model may carry a level the catalog never does, and one
+/// model must stay one row), with the prefill and the selected row likewise
+/// unleveled. When the cleaned catalog is empty, the load fails, or no loader
+/// is provided, the model field degrades to manual text input prefilled with
+/// the run's current model without its level. The catalog is cleaned before
+/// use (trimmed, blank entries dropped, duplicates removed in arrival order)
+/// because the selected option must stay unique in the list sheet, while the
+/// desktop catalog may repeat entries and carry blank ones. Saving diffs the
+/// draft against the initials (`U8t`): only changed fields reach the port, the
+/// Save button stays disabled while nothing changed, and the official `G8t`
+/// consequence line explains what the change will do.
 class _WorkflowSettingsSheet extends StatefulWidget {
   final int? initialLimit;
   final String? initialModel;
@@ -1730,7 +1733,7 @@ class _WorkflowSettingsSheetState extends State<_WorkflowSettingsSheet> {
     text: widget.initialLimit == null ? '' : '${widget.initialLimit}',
   );
   late final TextEditingController _modelController = TextEditingController(
-    text: (widget.initialModel ?? '').trim(),
+    text: _withoutLevel(widget.initialModel ?? ''),
   );
 
   List<String> _models = const [];
@@ -1793,9 +1796,9 @@ class _WorkflowSettingsSheetState extends State<_WorkflowSettingsSheet> {
     final limit = _limit;
     final initialLimit = widget.initialLimit;
     final model = _modelController.text.trim();
-    final initialModel = (widget.initialModel ?? '').trim();
+    final initialModel = _withoutLevel(widget.initialModel ?? '');
     final limitChanged = limit != null && limit != initialLimit;
-    final modelChanged = model != initialModel;
+    final modelChanged = _withoutLevel(model) != initialModel;
     if (!limitChanged && !modelChanged) return null;
     return _WorkflowSettingsResult(
       maxConcurrency: limitChanged ? limit : null,
@@ -1842,25 +1845,40 @@ class _WorkflowSettingsSheetState extends State<_WorkflowSettingsSheet> {
     return (value.substring(0, idx), value.substring(idx + 1));
   }
 
+  /// The value trimmed and minus its `$level` thought suffix. The wire's
+  /// run model may carry a level (seen on a real device, 2026-12-05:
+  /// `account:zai-individual-coding-plan/GLM-5.4$max`) while the catalog
+  /// values never do, so comparisons, option values and the collapsed label
+  /// all drop it — official `A2(...).name` splits the level into its own
+  /// field. [ModelOptionField] matches the stored value against option
+  /// values by exact string equality, so the controller text must equal the
+  /// option value. The split rule matches [modelValueLabelOf].
+  String _withoutLevel(String value) {
+    final (provider, model) = _splitModelValue(value.trim());
+    final level = model.indexOf(r'$');
+    if (level <= 0) return provider.isEmpty ? model : '$provider/$model';
+    final bare = model.substring(0, level);
+    return provider.isEmpty ? bare : '$provider/$bare';
+  }
+
   /// Main list row: the model name alone (the provider rides the subtitle).
-  String _modelNameOf(String value) => _splitModelValue(value).$2;
+  String _modelNameOf(String value) =>
+      _splitModelValue(_withoutLevel(value)).$2;
 
   /// Provider subtitle for third-party providers only; official providers
   /// (empty, `glm`, `builtin*`, plan account ids) make [modelLabelOf] echo
   /// the bare model, so its result tells them apart.
   String? _modelProviderOf(String value) {
-    final (provider, model) = _splitModelValue(value);
+    final (provider, model) = _splitModelValue(_withoutLevel(value));
     if (provider.isEmpty || modelLabelOf(model, provider) == model) {
       return null;
     }
     return provider;
   }
 
-  /// Collapsed-field label: [modelLabelOf]'s official/third-party rule.
-  String _modelLabelOfValue(String value) {
-    final (provider, model) = _splitModelValue(value);
-    return modelLabelOf(model, provider);
-  }
+  /// Collapsed-field label: [modelValueLabelOf]'s official/third-party rule,
+  /// which also drops the level suffix.
+  String _modelLabelOfValue(String value) => modelValueLabelOf(value);
 
   void _apply() {
     final limit = _limit;
@@ -1885,15 +1903,19 @@ class _WorkflowSettingsSheetState extends State<_WorkflowSettingsSheet> {
   @override
   Widget build(BuildContext context) {
     // The selector lists the run's current model first (it may be absent
-    // from the catalog) followed by the catalog. An empty catalog (or a
-    // failed load / missing loader) forces the manual branch regardless of
-    // whether the run already carries a model.
-    final current = (widget.initialModel ?? '').trim();
-    final values = <String>[
-      if (current.isNotEmpty) current,
-      for (final m in _models)
-        if (m != current) m,
-    ];
+    // from the catalog) followed by the catalog, each keyed by its value
+    // without the level suffix: the wire's run model can carry one while the
+    // catalog never does, and one model must stay one row (official
+    // `A2(...).name` drops the level). An empty catalog (or a failed load /
+    // missing loader) forces the manual branch regardless of whether the
+    // run already carries a model.
+    final current = _withoutLevel(widget.initialModel ?? '');
+    final seen = <String>{current};
+    final values = <String>[if (current.isNotEmpty) current];
+    for (final m in _models) {
+      final bare = _withoutLevel(m);
+      if (seen.add(bare)) values.add(bare);
+    }
     final typed = _modelController.text.trim();
     final consequenceKey = _consequenceKey;
     return zSheetScaffold(

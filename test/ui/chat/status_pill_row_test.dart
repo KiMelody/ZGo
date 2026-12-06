@@ -194,6 +194,7 @@ Widget _pillsApp(
   BackgroundActivityGate? activity,
   ({int bash, int workflow, int subagent}) Function()? runningWorkCounts,
   int unreadCompletedCount = 0,
+  ({int failed, int stopped}) unreadEnded = (failed: 0, stopped: 0),
   VoidCallback? onOpenBackgroundWorks,
   Future<void> Function(String sessionId)? onPauseGoal,
   Future<void> Function(String sessionId)? onResumeGoal,
@@ -222,6 +223,7 @@ Widget _pillsApp(
             runningWorkCounts: runningWorkCounts ??
                 () => (bash: 0, workflow: 0, subagent: 0),
             unreadCompletedCount: unreadCompletedCount,
+            unreadEnded: unreadEnded,
             onOpenBackgroundWorks: onOpenBackgroundWorks,
             sideChat: sideChat,
             onPauseGoal: onPauseGoal ?? (_) async {},
@@ -1207,6 +1209,225 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+
+    testWidgets('§9-19 no running work and two failures show the failed copy '
+        'with matching aria and tooltip', (tester) async {
+      final gate = BackgroundActivityGate(
+        window: const Duration(milliseconds: 100),
+      );
+      addTearDown(gate.dispose);
+      await tester.pumpWidget(_pillsApp(
+        _stateWith(const {}),
+        git: _gitController(_FakeGit(_cleanRepoHandler)),
+        settings: _ui(gitEnabled: false),
+        activity: gate,
+        unreadEnded: (failed: 2, stopped: 0),
+      ));
+      await tester.pump();
+
+      expect(find.text('失败 2 项'), findsOneWidget);
+      expect(find.byTooltip('打开失败的后台任务'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Semantics &&
+              w.properties.label == '打开后台任务：失败 2 项',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byIcon(ZSymbols.smart_toy), findsOneWidget);
+    });
+
+    testWidgets('§9-20 no running work, one stop and no unseen completion '
+        'show active + stopped', (tester) async {
+      final gate = BackgroundActivityGate(
+        window: const Duration(milliseconds: 100),
+      );
+      addTearDown(gate.dispose);
+      await tester.pumpWidget(_pillsApp(
+        _stateWith(const {}),
+        git: _gitController(_FakeGit(_cleanRepoHandler)),
+        settings: _ui(gitEnabled: false),
+        activity: gate,
+        unreadEnded: (failed: 0, stopped: 1),
+      ));
+      await tester.pump();
+
+      expect(find.text('活跃'), findsOneWidget);
+      expect(find.text('已停止'), findsOneWidget);
+      expect(find.byTooltip('打开已停止的后台任务'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Semantics &&
+              w.properties.label == '打开后台任务：活跃，已停止',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('§9-21 a failure outranks unseen completions', (tester) async {
+      final gate = BackgroundActivityGate(
+        window: const Duration(milliseconds: 100),
+      );
+      addTearDown(gate.dispose);
+      await tester.pumpWidget(_pillsApp(
+        _stateWith(const {}),
+        git: _gitController(_FakeGit(_cleanRepoHandler)),
+        settings: _ui(gitEnabled: false),
+        activity: gate,
+        unreadCompletedCount: 3,
+        unreadEnded: (failed: 1, stopped: 0),
+      ));
+      await tester.pump();
+
+      expect(find.text('失败 1 项'), findsOneWidget);
+      expect(find.textContaining('已完成'), findsNothing);
+      expect(find.byTooltip('打开失败的后台任务'), findsOneWidget);
+    });
+
+    testWidgets('§9-22 unseen completions outrank a lone stop', (tester) async {
+      final gate = BackgroundActivityGate(
+        window: const Duration(milliseconds: 100),
+      );
+      addTearDown(gate.dispose);
+      await tester.pumpWidget(_pillsApp(
+        _stateWith(const {}),
+        git: _gitController(_FakeGit(_cleanRepoHandler)),
+        settings: _ui(gitEnabled: false),
+        activity: gate,
+        unreadCompletedCount: 2,
+        unreadEnded: (failed: 0, stopped: 1),
+      ));
+      await tester.pump();
+
+      expect(find.text('已完成 2 项'), findsOneWidget);
+      expect(find.text('已停止'), findsNothing);
+      expect(find.byTooltip('打开已完成的后台任务'), findsOneWidget);
+    });
+
+    testWidgets('§9-23 running work keeps the running shape despite a failure',
+        (tester) async {
+      final gate = BackgroundActivityGate(
+        window: const Duration(milliseconds: 100),
+      );
+      addTearDown(gate.dispose);
+      await tester.pumpWidget(_pillsApp(
+        _stateWith(const {}),
+        git: _gitController(_FakeGit(_cleanRepoHandler)),
+        settings: _ui(gitEnabled: false),
+        activity: gate,
+        runningWorkCounts: () => (bash: 1, workflow: 0, subagent: 0),
+        unreadEnded: (failed: 2, stopped: 0),
+      ));
+      await tester.pump();
+
+      expect(find.text('活跃中'), findsOneWidget);
+      expect(find.text('1'), findsOneWidget);
+      expect(find.text('失败 2 项'), findsNothing);
+      expect(find.byTooltip('运行中的终端'), findsOneWidget);
+    });
+
+    testWidgets('§9-24 the two new shapes and the mixed shape are real English',
+        (tester) async {
+      final gate = BackgroundActivityGate(
+        window: const Duration(milliseconds: 100),
+      );
+      addTearDown(gate.dispose);
+      await tester.pumpWidget(_pillsApp(
+        _stateWith(const {}),
+        git: _gitController(_FakeGit(_cleanRepoHandler)),
+        settings: _ui(gitEnabled: false, locale: 'en-US'),
+        activity: gate,
+        unreadEnded: (failed: 2, stopped: 0),
+      ));
+      await tester.pump();
+
+      expect(find.text('2 failed'), findsOneWidget);
+      expect(find.byTooltip('Open failed background tasks'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Semantics &&
+              w.properties.label == 'Open background tasks: 2 failed',
+        ),
+        findsOneWidget,
+      );
+
+      await tester.pumpWidget(_pillsApp(
+        _stateWith(const {}),
+        git: _gitController(_FakeGit(_cleanRepoHandler)),
+        settings: _ui(gitEnabled: false, locale: 'en-US'),
+        activity: gate,
+        unreadEnded: (failed: 0, stopped: 1),
+      ));
+      await tester.pump();
+
+      expect(find.text('Active'), findsOneWidget);
+      expect(find.text('Stopped'), findsOneWidget);
+      expect(find.byTooltip('Open stopped background tasks'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Semantics &&
+              w.properties.label == 'Open background tasks: active, stopped',
+        ),
+        findsOneWidget,
+      );
+
+      await tester.pumpWidget(_pillsApp(
+        _stateWith(const {}),
+        git: _gitController(_FakeGit(_cleanRepoHandler)),
+        settings: _ui(gitEnabled: false, locale: 'en-US'),
+        activity: gate,
+        runningWorkCounts: () => (bash: 1, workflow: 0, subagent: 0),
+        unreadCompletedCount: 2,
+      ));
+      await tester.pump();
+
+      // The English mixed copy measures 308dp — past the 256dp per-pill cap,
+      // so the pre-existing label-hiding rule drops its visible label (and
+      // the mixed form has no secondary to fall back on). The copy is still
+      // the translated one: assert it on the spec, plus the semantics label
+      // and the tooltip that stay whole.
+      final activity = tester
+          .widget<StatusPillRow>(find.byType(StatusPillRow))
+          .pills
+          .singleWhere((p) => p.id == 'activity');
+      expect(activity.label, 'Active 1 · 2 completed');
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Semantics &&
+              w.properties.label ==
+                  'Open background tasks: 1 running, 2 completed',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byTooltip('Open running and completed background tasks'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('§9-25 failures alone make the activity pill visible',
+        (tester) async {
+      final gate = BackgroundActivityGate(
+        window: const Duration(milliseconds: 100),
+      );
+      addTearDown(gate.dispose);
+      await tester.pumpWidget(_pillsApp(
+        _stateWith(const {}),
+        git: _gitController(_FakeGit(_cleanRepoHandler)),
+        settings: _ui(gitEnabled: false),
+        activity: gate,
+        unreadEnded: (failed: 1, stopped: 0),
+      ));
+      await tester.pump();
+
+      expect(gate.visible, isTrue);
+      expect(find.text('失败 1 项'), findsOneWidget);
     });
 
     testWidgets('the activity pill holds through the destroy window',

@@ -26,6 +26,7 @@ import '../theme.dart';
 import '../ui_settings.dart';
 import '../widgets/pressable.dart';
 import '../widgets/sheet_scaffold.dart';
+import 'activity_summary.dart';
 import 'confirm_gate.dart';
 import 'copy_mappings.dart';
 import 'error_detail_sheet.dart';
@@ -370,6 +371,11 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   /// [_dismissedSummaryAt] mirrors the last `at` value seen.
   int _dismissedCompletedCount = 0;
   Object? _dismissedSummaryAt;
+
+  /// Read record of failed and stopped ended activities
+  /// (activity-ended-rows §3): opening the management sheet marks the
+  /// current ones seen, a new desktop baseline clears it. In memory only.
+  final _endedMemory = EndedActivityMemory();
 
   /// Page-level navigation callbacks handed to the timeline and the
   /// status-strip widgets (ADR-0008 rule ii): fork / side-chat / subagent
@@ -3328,6 +3334,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     if (state == null || !mounted) return;
     _dismissedCompletedCount = state.completedActivityCount;
     _dismissedSummaryAt = state.activitySummaryDismissed?['at'];
+    _endedMemory.markSeen(state);
     setState(() {});
     showZSheet<void>(
       context,
@@ -4208,8 +4215,9 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   /// Status strip (goal/works/queue/interactions). Keyboard-open callers
   /// wrap it in a bottom-aligned positioned slot inside the message Stack,
   /// where the scroll view shrink-wraps to min(intrinsic, stack height) and
-  /// scrolls when the banners overflow; no-keyboard callers place it as a
-  /// plain Column child.
+  /// scrolls when the banners overflow. The no-keyboard slot caps it the
+  /// same way (min(intrinsic, region height minus the list reserve)), so the
+  /// self-capping lives in the slot — this builder only stacks the content.
   Widget _statusStrip(BuildContext context, ConversationState state) {
     return SingleChildScrollView(
       child: Column(
@@ -4235,6 +4243,10 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
             // Completed-but-unseen background activities (R4): the pill
             // carries the count until the user opens the management sheet.
             unreadCompletedCount: _unreadCompletedCount(state),
+            // Unseen ended failures and stops (activity-ended-rows R1):
+            // same "seen on sheet open" rule, per-item through the page's
+            // local memory.
+            unreadEnded: _endedMemory.unread(state),
             onOpenBackgroundWorks: _showBackgroundWorksSheet,
             // Side chats keep the goal pill visible but inert (design §8).
             sideChat: widget.chromeless,
@@ -4366,9 +4378,10 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   /// RenderFlex overflow. Keyboard down returns the run verbatim, so the
   /// resting layout is unchanged.
   ///
-  /// (The GatewayBanner above the status-strip slot is NOT part of this run:
-  /// it renders after the message list, and moving it here would reorder the
-  /// visual stack.)
+  /// (The GatewayBanner after the list region is NOT part of this run: it
+  /// renders after the message list (and, since the 2026-12-06 overflow
+  /// fix, after the list region's no-keyboard strip), and moving it here
+  /// would reorder the visual stack.)
   Widget _preListBanners(BuildContext context) {
     final run = Column(
       mainAxisSize: MainAxisSize.min,
@@ -4982,9 +4995,12 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
 
   /// The main conversation body segments, lifted out of the Scaffold body
   /// so the tab container can place them beside the side-chat pages (step
-  /// B1). Child list and order are the pre-B1 inline Column verbatim, so the
-  /// IME/status-strip invariants (constant type, constant Column position)
-  /// are untouched.
+  /// B1). The page Column keeps the pre-B1 child order minus the
+  /// no-keyboard strip slot, which moved into the list region (2026-12-06
+  /// overflow fix: it is now the second child of the list region's Column,
+  /// which also hosts the message list's Expanded, so the region's height
+  /// bounds it). The IME/status-strip invariants (constant type, constant
+  /// Column position) still hold on both Columns.
   ///
   /// [showHeaderRow] is false only inside the tab container, which hoists
   /// the task title row above the strip (mock decision 1: the row is parent
@@ -4999,6 +5015,78 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     required String? wsLabel,
     bool showHeaderRow = true,
   }) {
+    // Built once and handed to the list region's LayoutBuilder below: that
+    // builder re-runs on every layout constraint frame of the IME
+    // animation, and rebuilding the Stack there would rebuild the whole
+    // chat subtree per frame (spec §8.2).
+    final messageStack = Stack(
+      children: [
+        Positioned.fill(child: _messageList(context, state)),
+        // Jump-to-newest control: floating in the message area it
+        // covers the list only — the takeover cover, sheets and menus
+        // are page-level layers painted above it.
+        Positioned.fill(
+          bottom: 8,
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: JumpToBottomButton(
+              visible: !_stickToBottom,
+              onPressed: _animateToBottom,
+            ),
+          ),
+        ),
+        // Turn navigator (task 10-14): right-edge query strip,
+        // vertically centered, the visual bars falling entirely
+        // inside the list's existing 16dp right padding — content
+        // never yields, zero overlap by construction. The 44dp
+        // hit band's inner 28dp lies over content by design
+        // (taps jump; drags pass through to the list). The mount
+        // is a full fill so the long-press overlay (R2, design
+        // §3.1) can span its 68dp float panel plus the
+        // outside-tap barrier; every inactive pixel inside the
+        // component stays transparent to hit tests.
+        Positioned.fill(
+          child: state == null || _queryRowIds.length < 2
+              ? const SizedBox.shrink()
+              : AnimatedBuilder(
+                  animation: state,
+                  builder: (context, _) =>
+                      ValueListenableBuilder<int?>(
+                        valueListenable: _activeQueryIndex,
+                        builder: (context, active, _) =>
+                            TurnNavigator(
+                              key: _turnNavigatorKey,
+                              rowIds: _queryRowIds,
+                              activeIndex: active,
+                              canLoadOlder: state.canLoadOlder,
+                              onJump: _jumpToQuery,
+                            ),
+                      ),
+                ),
+        ),
+        // Status strip while the IME is up: floats over the list
+        // bottom instead of being a Column flex child. The loose
+        // Flexible it used before (09-18 R2) split the remaining
+        // height with the Expanded list 1:1 and RenderFlex never
+        // redistributes what a loose child leaves unused — the free
+        // space pooled at the Column tail, leaving a blank band the
+        // height of the strip's unused share between the composer
+        // and the keyboard (2026-09-20 真机报告). Anchored to the
+        // bottom it shrink-wraps to min(intrinsic, stack height),
+        // so the strip still scrolls when the banners overflow and
+        // the composer stays pinned above the IME.
+        // The Positioned.fill is unconditional — the slot inside
+        // consults _KeyboardScope; a conditional here would flip the
+        // Stack's child count on every keyboard toggle.
+        Positioned.fill(
+          child: _StatusStripSlot(
+            floating: true,
+            state: state,
+            buildStrip: _statusStrip,
+          ),
+        ),
+      ],
+    );
     final body = Column(
       children: [
         if (showHeaderRow)
@@ -5007,96 +5095,54 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
           const SizedBox.shrink(),
         _preListBanners(context),
         Expanded(
-          child: Stack(
-            children: [
-              Positioned.fill(child: _messageList(context, state)),
-              // Jump-to-newest control: floating in the message area it
-              // covers the list only — the takeover cover, sheets and menus
-              // are page-level layers painted above it.
-              Positioned.fill(
-                bottom: 8,
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: JumpToBottomButton(
-                    visible: !_stickToBottom,
-                    onPressed: _animateToBottom,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // The list region's own height is the only bound the strip
+              // may use: the page Column's remaining space is what the
+              // composer stack leaves after its intrinsic children, and the
+              // body MediaQuery still reports the full screen height.
+              final regionHeight = constraints.maxHeight;
+              final reserve = math.min(
+                _kStatusStripListReserve,
+                regionHeight / 2,
+              );
+              final stripCap = math.max(0.0, regionHeight - reserve);
+              return Column(
+                children: [
+                  Expanded(child: messageStack),
+                  // Status strip (goal/works/queue/interactions), the
+                  // no-keyboard variant: an unconditional child of this
+                  // region Column, capped at [stripCap] so the strip
+                  // scrolls inside itself instead of pushing the composer
+                  // off screen (2026-12-06: two stacked permission cards
+                  // overflowed the page Column by 93dp on the device).
+                  // Plain intrinsic height while it fits — never Flexible,
+                  // which would split leftover space with the list and
+                  // shrink the strip below its intrinsic height on short
+                  // viewports (internal-task R2). While the IME is up the
+                  // strip renders inside the Stack above and this slot
+                  // returns an empty box; the page Column that holds the
+                  // composer has no child that toggles with the keyboard,
+                  // so its Element never shifts — a disappearing strip
+                  // child shifted every later child, remounted the
+                  // composer on the first IME inset frame and cancelled
+                  // the just-shown keyboard (2026-09-20 真机
+                  // IME_ANIMATION_CANCEL 回归).
+                  _StatusStripSlot(
+                    floating: false,
+                    maxHeight: stripCap,
+                    state: state,
+                    buildStrip: _statusStrip,
                   ),
-                ),
-              ),
-              // Turn navigator (task 10-14): right-edge query strip,
-              // vertically centered, the visual bars falling entirely
-              // inside the list's existing 16dp right padding — content
-              // never yields, zero overlap by construction. The 44dp
-              // hit band's inner 28dp lies over content by design
-              // (taps jump; drags pass through to the list). The mount
-              // is a full fill so the long-press overlay (R2, design
-              // §3.1) can span its 68dp float panel plus the
-              // outside-tap barrier; every inactive pixel inside the
-              // component stays transparent to hit tests.
-              Positioned.fill(
-                child: state == null || _queryRowIds.length < 2
-                    ? const SizedBox.shrink()
-                    : AnimatedBuilder(
-                        animation: state,
-                        builder: (context, _) =>
-                            ValueListenableBuilder<int?>(
-                              valueListenable: _activeQueryIndex,
-                              builder: (context, active, _) =>
-                                  TurnNavigator(
-                                    key: _turnNavigatorKey,
-                                    rowIds: _queryRowIds,
-                                    activeIndex: active,
-                                    canLoadOlder: state.canLoadOlder,
-                                    onJump: _jumpToQuery,
-                                  ),
-                            ),
-                      ),
-              ),
-              // Status strip while the IME is up: floats over the list
-              // bottom instead of being a Column flex child. The loose
-              // Flexible it used before (09-18 R2) split the remaining
-              // height with the Expanded list 1:1 and RenderFlex never
-              // redistributes what a loose child leaves unused — the free
-              // space pooled at the Column tail, leaving a blank band the
-              // height of the strip's unused share between the composer
-              // and the keyboard (2026-09-20 真机报告). Anchored to the
-              // bottom it shrink-wraps to min(intrinsic, stack height),
-              // so the strip still scrolls when the banners overflow and
-              // the composer stays pinned above the IME.
-              // The Positioned.fill is unconditional — the slot inside
-              // consults _KeyboardScope; a conditional here would flip the
-              // Stack's child count on every keyboard toggle.
-              Positioned.fill(
-                child: _StatusStripSlot(
-                  floating: true,
-                  state: state,
-                  buildStrip: _statusStrip,
-                ),
-              ),
-            ],
+                ],
+              );
+            },
           ),
         ),
         AnimatedBuilder(
           animation: widget.host,
           builder: (context, _) =>
               _GatewayBanner(sessionLink: widget.host),
-        ),
-        // Status strip (goal/works/queue/interactions), no-keyboard
-        // variant: a plain intrinsic-height child so it never splits
-        // leftover space with the message list's Expanded (a permanent
-        // Flexible would shrink the strip below its intrinsic height on
-        // short viewports — visual change; see internal-task
-        // R2). While the IME is up the strip renders inside the Stack
-        // above; this slot must stay occupied (constant type, constant
-        // Column position) — letting the child disappear would shift every
-        // later Column child, force the composer's Element to remount on
-        // the first IME inset frame, drop the TextField focus and cancel
-        // the keyboard right after it started showing (2026-09-20 真机
-        // IME_ANIMATION_CANCEL 回归).
-        _StatusStripSlot(
-          floating: false,
-          state: state,
-          buildStrip: _statusStrip,
         ),
         if (_showSlash)
           _SlashCommandBar(
@@ -5229,7 +5275,10 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     // is only visible here). [body] is built once and handed back unchanged
     // on every constraint pass, so the IME animation's per-frame layout
     // changes stop at this builder — the popup, a scope dependent, is the
-    // only child that re-caps.
+    // only child that re-caps. The list region's own LayoutBuilder
+    // (_kStatusStripListReserve) only applies the strip cap: each pass
+    // rebuilds the list region's Column, its Expanded and the strip slot
+    // itself; the message Stack is built once outside it.
     return LayoutBuilder(
       builder: (context, constraints) => _SlashPopupHeightScope(
         available: constraints.maxHeight,
@@ -5523,22 +5572,30 @@ class _KeyboardScope extends InheritedWidget {
 }
 
 /// Status-strip slot — the keyboard-aware leaf of the chat page. One class
-/// for both call sites in [ChatPage.build]: the floating variant anchors the
-/// open-keyboard strip to the message Stack's bottom, the Column variant
-/// renders it as a plain child while the keyboard is closed and shrinks
-/// otherwise (the placeholder discipline that keeps the composer mounted is
-/// documented at the call site).
+/// for both call sites in [_mainTabBody]: the floating variant anchors the
+/// open-keyboard strip to the message Stack's bottom (the Stack already
+/// bounds it), the closed-keyboard variant is an unconditional child of the
+/// list region's Column and caps at [maxHeight] so the strip scrolls inside
+/// itself instead of pushing the composer off screen; the placeholder
+/// discipline that keeps the composer mounted is documented at the call
+/// site.
 class _StatusStripSlot extends StatelessWidget {
   const _StatusStripSlot({
     required this.floating,
     required this.state,
     required this.buildStrip,
+    this.maxHeight,
   });
 
   final bool floating;
   final ConversationState? state;
   final Widget Function(BuildContext context, ConversationState state)
       buildStrip;
+
+  /// Upper bound for the closed-keyboard variant, in the list region's
+  /// coordinates. Null (or infinite) means unconstrained; the floating
+  /// variant never uses it.
+  final double? maxHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -5554,9 +5611,18 @@ class _StatusStripSlot extends StatelessWidget {
         final visible = floating ? keyboardOpen : !keyboardOpen;
         if (!visible) return const SizedBox.shrink();
         final strip = buildStrip(context, state);
-        return floating
-            ? Align(alignment: Alignment.bottomCenter, child: strip)
-            : strip;
+        if (floating) {
+          return Align(alignment: Alignment.bottomCenter, child: strip);
+        }
+        // A bounded max height makes the SingleChildScrollView take
+        // min(intrinsic, cap): intrinsic while everything fits, scrolling
+        // beyond (internal-task R2 keeps the first half of that rule).
+        return ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: maxHeight ?? double.infinity,
+          ),
+          child: strip,
+        );
       },
     );
   }
@@ -6229,6 +6295,7 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
         _reconcileAutoClose(counts);
         final ended = _endedRows();
         final bash = _runningWorks('bash');
+        final endedBash = endedFailedBashWorks(widget.state);
         final workflow = _runningWorks('workflow');
         final endedWorkflow = _endedWorkflowRuns(workflow);
         return SafeArea(
@@ -6243,13 +6310,21 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _buildHeader(context),
-                  if (bash.isNotEmpty) ...[
+                  if (bash.isNotEmpty || endedBash.isNotEmpty) ...[
                     _buildSectionLabel(
                       context,
                       'chat.bgSheet.sectionTerminal',
-                      bash.length,
+                      bash.length + endedBash.length,
                     ),
                     for (final w in bash) _buildWorkItem(context, w),
+                    if (endedBash.isNotEmpty) ...[
+                      _buildSectionLabel(
+                        context,
+                        'chat.subagentSheet.sectionEnded',
+                      ),
+                      for (final w in endedBash)
+                        _buildEndedWorkItem(context, w),
+                    ],
                   ],
                   if (workflow.isNotEmpty || endedWorkflow.isNotEmpty) ...[
                     _buildSectionLabel(
@@ -6718,6 +6793,48 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
             Icon(ZSymbols.chevron_right, size: 14, color: ZInk.ghost(context)),
           ],
         ),
+      ),
+    );
+  }
+
+  /// One ended terminal-task row (activity-ended-rows design §6.3): status
+  /// glyph + title + status word, no arrow and no tap. Same shape and type
+  /// scale as [_buildEndedItem]; the copy reuses the subagent status words.
+  Widget _buildEndedWorkItem(BuildContext context, Map<String, dynamic> work) {
+    final failed = work['status'] == 'failed';
+    final (icon, color, wordKey) = failed
+        ? (
+            ZSymbols.close,
+            ZInk.dangerTone(context),
+            'chat.subagent.status.failed',
+          )
+        : (
+            ZSymbols.stop,
+            ZInk.warningTone(context),
+            'chat.subagentSheet.status.stopped',
+          );
+    final title = '${work['title'] ?? work['kind'] ?? ''}';
+    return Padding(
+      key: ValueKey('bg-ended-${work['workId'] ?? work['title'] ?? ''}'),
+      padding: const EdgeInsets.symmetric(vertical: 9),
+      child: Row(
+        children: [
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: ZType.body.copyWith(color: ZInk.solid(context)),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            tr(context, wordKey),
+            style: ZType.caption.copyWith(color: ZInk.faint(context)),
+          ),
+        ],
       ),
     );
   }
@@ -10025,6 +10142,14 @@ String _fmtPercentValue(double percent) => percent == percent.roundToDouble()
 /// Slash popup list: the pre-existing ceiling (four dense tiles) before the
 /// list scrolls.
 const double _kSlashPopupMaxHeight = 260;
+
+/// Minimum height the message list keeps inside its region when the
+/// no-keyboard status strip is capped (2026-12-06 overflow fix). The strip's
+/// ceiling is the region's height minus this reserve, and the reserve drops
+/// to half the region on regions shorter than twice it. 96dp is about three
+/// body lines — a readable sliver of transcript above two stacked
+/// interaction cards; retune on device if it reads wrong.
+const double _kStatusStripListReserve = 96.0;
 
 /// Share of the laid-out chat body the slash popup may claim. The popup
 /// rides directly above the composer, and an IME-shrunk body can fall below
