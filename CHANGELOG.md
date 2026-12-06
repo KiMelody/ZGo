@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.17.4] - 2026-12-06
+
+### Added
+
+- History-first handshake with forced resubscription and a restart command
+- Workflow run control commands, artifact fallback reads and session-model switching
+- Workflow run page: cancel and restore settings, header concurrency label and cooldown time, follow-up run entry and control turn summary card
+- Activity pill flags unseen failures and stopped runs
+
+### Changed
+
+- Workflow settings sheet shows and judges tiers per model
+
+### Fixed
+
+- Chat status bar caps its height and scrolls internally when the keyboard closes
+
 ## [1.17.3] - 2026-12-02
 
 ### Added
