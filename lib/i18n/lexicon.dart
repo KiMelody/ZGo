@@ -563,6 +563,8 @@ const _zh = {
   'chat.workflowRun.concurrencyMin': '并发数最小为 1',
   'chat.workflowRun.concurrencyUp': '提高最大并发数',
   'chat.workflowRun.concurrencyDown': '降低最大并发数',
+  'chat.workflowRun.concurrencyLabel': '最大并发数 \$0',
+  'chat.workflowRun.concurrencyCooldown': '冷却至 \$0',
   'chat.workflowRun.subagentModel': '子代理模型',
   'chat.workflowRun.modelLoading': '正在读取模型目录…',
   'chat.workflowRun.modelManual': '当前 agent 没有可选的模型目录，可手动输入模型值。',
@@ -2476,6 +2478,8 @@ const _en = {
   'chat.workflowRun.concurrencyMin': 'Max concurrency must be at least 1',
   'chat.workflowRun.concurrencyUp': 'Raise max concurrency',
   'chat.workflowRun.concurrencyDown': 'Lower max concurrency',
+  'chat.workflowRun.concurrencyLabel': 'Max concurrency \$0',
+  'chat.workflowRun.concurrencyCooldown': 'cooling down until \$0',
   'chat.workflowRun.subagentModel': 'Subagent model',
   'chat.workflowRun.modelLoading': 'Loading the model catalog…',
   'chat.workflowRun.modelManual':

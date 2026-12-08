@@ -64,6 +64,13 @@ class WorkflowRunPage extends StatefulWidget {
   /// once its entry arrives; null renders the existing fallback chain.
   final Map<String, dynamic>? initialRun;
 
+  /// Test seam (task 12-04 header concurrency R3): source of "now" for the
+  /// cooldown estimate (first-seen stamp and expiry). Production reads the
+  /// wall clock; tests inject a fixed instant so nothing here depends on
+  /// real time.
+  @visibleForTesting
+  final DateTime Function()? clock;
+
   const WorkflowRunPage({
     super.key,
     required this.state,
@@ -76,6 +83,7 @@ class WorkflowRunPage extends StatefulWidget {
     this.sessionId,
     this.loadAvailableModels,
     this.initialRun,
+    this.clock,
   });
 
   @override
@@ -106,6 +114,21 @@ class _WorkflowRunPageState extends State<WorkflowRunPage> {
   /// Local reentrancy guards of the R1 controls (one control at a time) plus
   /// their mounted checks after every await.
   bool _busy = false;
+
+  /// First-seen stamps of the run's `concurrency` map instances (task 12-04
+  /// R3). Keyed by object identity: the mirror shallow-merges, so a patch
+  /// without `concurrency` keeps the instance (and its stamp), while any
+  /// replacement starts a new cooldown estimate.
+  final Expando<int> _cooldownFirstSeen = Expando<int>();
+
+  /// 1s ticker while a cooldown hint is on screen (the official page refreshes
+  /// the clock every second and drops the hint once the estimate passes).
+  Timer? _cooldownTicker;
+
+  /// Test seam (chat-conventions §15 discipline): armed only while the
+  /// header renders a cooldown hint; unmounting cancels it.
+  @visibleForTesting
+  bool get cooldownTickerArmed => _cooldownTicker != null;
 
   @override
   void initState() {
@@ -248,6 +271,7 @@ class _WorkflowRunPageState extends State<WorkflowRunPage> {
         );
 
         if (data.run == null && !data.hasSnapshot) {
+          _syncCooldownTicker(false);
           return Scaffold(
             appBar: AppBar(
               title: Text(
@@ -372,11 +396,16 @@ class _WorkflowRunPageState extends State<WorkflowRunPage> {
         ),
     ];
     final run = data.run;
+    if (run != null) {
+      final concurrency = _concurrencyChip(context, run);
+      if (concurrency != null) chips.add(concurrency);
+    } else {
+      _syncCooldownTicker(false);
+    }
     final elapsedMs = _elapsedMs(data);
     final spentTokens = run != null && run.spentTokens > 0
         ? run.spentTokens
         : (data.display?.usage?.spentTokens ?? 0);
-    final concurrency = _concurrencyLabel(context, data);
     final meta = <String>[
       if (elapsedMs != null)
         trP(context, 'chat.turn.worked', [
@@ -386,7 +415,6 @@ class _WorkflowRunPageState extends State<WorkflowRunPage> {
         trP(context, 'chat.workflowCard.tokens', [
           compactTokens(context, spentTokens),
         ]),
-      if (concurrency != null) concurrency,
     ];
     return Padding(
       padding: const EdgeInsets.only(bottom: ZTile.seam),
@@ -815,27 +843,101 @@ class _WorkflowRunPageState extends State<WorkflowRunPage> {
     return end - start;
   }
 
-  /// Concurrency line: the official snapshot pair (`effective/cap`) first;
-  /// mirror-only runs fall back to the run's `cap` (then `ceiling`/`limit`)
-  /// counter. No field beyond the documented wire keys is inferred.
-  String? _concurrencyLabel(BuildContext context, WorkflowViewData data) {
-    final snapshot = data.health?.concurrency;
-    if (snapshot != null && snapshot.cap > 0) {
-      return trP(context, 'chat.workflowDetail.health.concurrency', [
-        '${snapshot.effective}/${snapshot.cap}',
-      ]);
+  /// Header concurrency chip (official `dkn` / `ukn`, task 12-04 R2): only
+  /// while the run may still take settings (pending / running / errored, or
+  /// stopped without a successor) and only when the effective cap sits below
+  /// the configured bound or the bound itself is non-default. Everything
+  /// reads the run object — the snapshot's health concurrency is rendered in
+  /// [_healthSection] instead. R3 appends the estimated cooldown end and
+  /// drives the 1s ticker that drops it once the estimate passes.
+  Widget? _concurrencyChip(BuildContext context, WorkflowRun run) {
+    if (!_configurableStatus(run)) {
+      _syncCooldownTicker(false);
+      return null;
     }
-    final raw = data.run?.concurrency;
-    if (raw == null) return null;
-    for (final field in const ['cap', 'ceiling', 'limit']) {
-      final value = raw[field];
-      if (value is num && value > 0) {
-        return trP(context, 'chat.workflowDetail.health.concurrency', [
-          '${value.toInt()}',
-        ]);
-      }
+    final raw = run.raw['concurrency'];
+    if (raw is! Map) {
+      _syncCooldownTicker(false);
+      return null;
     }
-    return null;
+    final concurrency = raw.cast<String, dynamic>();
+    final ceiling = _positiveInt(concurrency['ceiling']);
+    final limit = _positiveInt(concurrency['limit']);
+    final cap = _positiveInt(concurrency['cap']);
+    final bound = limit ?? ceiling;
+    if (cap == null || bound == null) {
+      _syncCooldownTicker(false);
+      return null;
+    }
+    final shown = cap < bound ? cap : bound;
+    // No hint when nothing is throttled and the bound is the default.
+    if (shown >= bound && bound == ceiling) {
+      _syncCooldownTicker(false);
+      return null;
+    }
+    final text = trP(context, 'chat.workflowRun.concurrencyLabel', ['$shown']);
+    final cooldownMs = _positiveInt(concurrency['cooldownMs']);
+    final end = cooldownMs == null ? null : _cooldownEnd(raw, cooldownMs);
+    final cooldown = end != null && end.isAfter(_now())
+        ? trP(context, 'chat.workflowRun.concurrencyCooldown', [
+            _clockLabel(end),
+          ])
+        : null;
+    _syncCooldownTicker(cooldown != null);
+    return _chip(
+      context,
+      cooldown == null ? text : '$text · $cooldown',
+      ZInk.warningTone(context),
+    );
+  }
+
+  /// Official `pU`: settings can still be amended on pending / running /
+  /// errored runs, and on stopped runs that were not superseded.
+  bool _configurableStatus(WorkflowRun run) {
+    switch (run.status) {
+      case 'pending':
+      case 'running':
+      case 'errored':
+        return true;
+      case 'stopped':
+        return run.supersededBy == null && run.stopReason != 'superseded';
+    }
+    return false;
+  }
+
+  /// Estimated cooldown end: the first local sighting of this `concurrency`
+  /// map instance + `cooldownMs` (official `firstSeen` WeakMap, R3). Keyed on
+  /// [WorkflowRun.raw]'s member identity — the `concurrency` getter casts a
+  /// fresh view on every call and would never match.
+  DateTime _cooldownEnd(Map<dynamic, dynamic> rawConcurrency, int ms) {
+    final seen = _cooldownFirstSeen[rawConcurrency] ??=
+        _now().millisecondsSinceEpoch;
+    return DateTime.fromMillisecondsSinceEpoch(seen + ms);
+  }
+
+  DateTime _now() => (widget.clock ?? DateTime.now)();
+
+  /// 1s ticker only while a cooldown hint is on screen (chat-conventions §15
+  /// discipline): armed on the first hint, disarmed when the estimate passes
+  /// or the chip disappears, canceled in [dispose].
+  void _syncCooldownTicker(bool armed) {
+    if (armed && _cooldownTicker == null) {
+      _cooldownTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (mounted) setState(() {});
+      });
+    } else if (!armed && _cooldownTicker != null) {
+      _cooldownTicker!.cancel();
+      _cooldownTicker = null;
+    }
+  }
+
+  /// 24-hour `hh:mm` of the cooldown end, zero-padded, no seconds — the
+  /// wall-clock spelling shared by the task list and the scheduled pages.
+  String _clockLabel(DateTime at) {
+    final local = at.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    return '$hh:$mm';
   }
 
   // -------------------------------------------------------------- progress
@@ -1430,10 +1532,15 @@ class _WorkflowRunPageState extends State<WorkflowRunPage> {
   List<Widget> _healthSection(BuildContext context, WorkflowViewData data) {
     final health = data.health;
     if (health == null) return const [];
+    final snapshot = health.concurrency;
     final parts = <String>[
       if (health.stalledSince != null)
         trP(context, 'chat.workflowDetail.health.stalled', [
           relativeTime(context, health.stalledSince!),
+        ]),
+      if (snapshot != null && snapshot.cap > 0)
+        trP(context, 'chat.workflowDetail.health.concurrency', [
+          '${snapshot.effective}/${snapshot.cap}',
         ]),
       if (health.consecutiveFailures > 0)
         trP(context, 'chat.workflowDetail.health.failures', [
@@ -1672,6 +1779,12 @@ class _WorkflowRunPageState extends State<WorkflowRunPage> {
         [value],
       ),
     };
+  }
+
+  @override
+  void dispose() {
+    _cooldownTicker?.cancel();
+    super.dispose();
   }
 }
 

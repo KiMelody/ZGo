@@ -63,6 +63,61 @@ String runIdOf(Map<String, dynamic> run) => '${run['runId']}';
 String zh(String key, [List<String> args = const []]) =>
     trByKeyP('zh-CN', key, args);
 
+/// Copy prefix of the header concurrency label with a blank argument —
+/// presence/absence probes for the chip (the full finished string is
+/// asserted separately wherever the value matters).
+String zhConcurrencyLabelPrefix() =>
+    zh('chat.workflowRun.concurrencyLabel', ['']);
+
+/// Same for the cooldown suffix: the chip joins the two parts with ` · `.
+String zhConcurrencyCooldownPrefix() =>
+    zh('chat.workflowRun.concurrencyCooldown', ['']);
+
+/// Whether the header concurrency chip's 1s cooldown ticker is armed.
+bool coolingTickerArmed(WidgetTester tester) =>
+    (tester.state<State<WorkflowRunPage>>(find.byType(WorkflowRunPage))
+            as dynamic)
+        .cooldownTickerArmed as bool;
+
+/// Pumps a running run whose header chip is inside a live 60s cooldown and
+/// asserts the precondition shared by the disarm-path cases: the hint is on
+/// screen and the 1s ticker is armed. Returns the page's state.
+Future<ConversationState> pumpCoolingRun(
+  WidgetTester tester, {
+  Map<String, dynamic>? display,
+}) async {
+  useTallSurface(tester);
+  final run = workflowRunFixture()
+    ..['concurrency'] = <String, dynamic>{
+      'cap': 4,
+      'ceiling': 14,
+      'limit': 12,
+      'cooldownMs': 60000,
+    };
+  final state = stateWith(runs: [run]);
+  await tester.pumpWidget(
+    wrap(
+      WorkflowRunPage(
+        state: state,
+        runId: runIdOf(run),
+        display: display,
+        clock: () => DateTime.fromMillisecondsSinceEpoch(1793700000000),
+      ),
+    ),
+  );
+  expect(
+    find.textContaining(zhConcurrencyCooldownPrefix()),
+    findsOneWidget,
+    reason: 'precondition: the cooldown hint is on screen',
+  );
+  expect(
+    coolingTickerArmed(tester),
+    isTrue,
+    reason: 'precondition: the 1s ticker is armed',
+  );
+  return state;
+}
+
 /// Status chips live in the header Wrap; scoping keeps them distinct from the
 /// agent state label (a completed run and a done agent both read 已完成).
 Finder statusChip(String key) => find.descendant(
@@ -123,10 +178,16 @@ void main() {
     expect(find.text(zh('chat.workflowDetail.titleFallback')), findsOneWidget);
     expect(find.text(zh('chat.workflowCard.status.running')), findsOneWidget);
     expect(find.textContaining('已工作 1 分 5 秒'), findsOneWidget);
-    // No snapshot health → the mirror's `concurrency.cap` backs the line.
+    // Task 12-04 R1/R2: the fixture's effective cap equals the default
+    // ceiling, so the header carries no concurrency item at all (the old
+    // constant 「并发 14」 meta is gone).
     expect(
       find.textContaining(zh('chat.workflowDetail.health.concurrency', ['14'])),
-      findsOneWidget,
+      findsNothing,
+    );
+    expect(
+      find.text(zh('chat.workflowRun.concurrencyLabel', ['14'])),
+      findsNothing,
     );
 
     // Progress (mirror projection: 2 settled of 6 total).
@@ -3029,6 +3090,694 @@ void main() {
       find.text('This run has already ended, so nothing was stopped.'),
       findsOneWidget,
     );
+  });
+
+  // ----------------------------------------- header concurrency (12-04 R1-R4)
+
+  testWidgets('AC1: a throttled running run shows 最大并发数 4 in the chip '
+      'row and no concurrency item in the info line', (tester) async {
+    useTallSurface(tester);
+    final base = workflowRunFixture();
+    base['concurrency'] = {'cap': 4, 'ceiling': 14, 'limit': 12};
+    base['concurrencyCeiling'] = 14;
+
+    await tester.pumpWidget(
+      wrap(
+        WorkflowRunPage(
+          state: stateWith(runs: [base]),
+          runId: runIdOf(base),
+          workStartedAt: 60000,
+          workEndedAt: 125000,
+        ),
+      ),
+    );
+
+    // The chip row keeps 运行中 and appends the warning-tone label.
+    final statusText = find.descendant(
+      of: find.byType(WorkflowRunPage),
+      matching: find.text(zh('chat.workflowCard.status.running')),
+    );
+    expect(statusText, findsOneWidget);
+    final chipRowFinder = find.ancestor(
+      of: statusText,
+      matching: find.byType(Wrap),
+    );
+    expect(chipRowFinder, findsOneWidget, reason: 'one header chip row');
+    final chipRow = tester.widget<Wrap>(chipRowFinder);
+    final labelText = find.text(zh('chat.workflowRun.concurrencyLabel', ['4']));
+    expect(labelText, findsOneWidget);
+    expect(
+      tester
+          .widget<Text>(
+            find.descendant(
+              of: find.byWidget(chipRow.children.last),
+              matching: find.byType(Text),
+            ),
+          )
+          .data,
+      zh('chat.workflowRun.concurrencyLabel', ['4']),
+      reason: 'R2: the concurrency chip is appended last in the chip row',
+    );
+    // R1: the info line is exactly 用时 · tokens — no third concurrency item.
+    final context = tester.element(find.byType(WorkflowRunPage));
+    expect(
+      tester.widget<Text>(labelText).style?.color,
+      ZInk.warningTone(context),
+      reason: 'R2: the chip keeps the warning tone',
+    );
+    final expectedMeta = '${zh('chat.turn.worked', [
+      zh('chat.time.minSec', ['1', '5']),
+    ])} · ${zh('chat.workflowCard.tokens', [
+      compactTokens(context, 38994588),
+    ])}';
+    expect(find.text(expectedMeta), findsOneWidget);
+  });
+
+  testWidgets('AC2: a run at the default cap shows no concurrency label or '
+      'info item', (tester) async {
+    useTallSurface(tester);
+    final run = workflowRunFixture();
+    run['concurrency'] = {'cap': 14, 'ceiling': 14};
+
+    await tester.pumpWidget(
+      wrap(WorkflowRunPage(state: stateWith(runs: [run]), runId: runIdOf(run))),
+    );
+
+    expect(find.text(zh('chat.workflowCard.status.running')), findsOneWidget);
+    expect(
+      find.textContaining(zhConcurrencyLabelPrefix()),
+      findsNothing,
+    );
+    expect(
+      find.textContaining(zh('chat.workflowDetail.health.concurrency', [''])),
+      findsNothing,
+    );
+  });
+
+  testWidgets('AC2b: without a configured bound a throttled cap still shows '
+      'the label, and a cap above the default ceiling stays hidden',
+      (tester) async {
+    useTallSurface(tester);
+    final run = workflowRunFixture();
+    final state = stateWith(runs: [run]);
+    await tester.pumpWidget(
+      wrap(WorkflowRunPage(state: state, runId: runIdOf(run))),
+    );
+
+    // No `limit` is the common throttled form on the wire: the bound falls
+    // back to the ceiling and the effective cap is what the user must see.
+    run['concurrency'] = {'cap': 4, 'ceiling': 14};
+    state.workflowRuns = WorkflowRuns(runs: [run]);
+    state.notifyListeners();
+    await tester.pump();
+    expect(
+      find.text(zh('chat.workflowRun.concurrencyLabel', ['4'])),
+      findsOneWidget,
+    );
+
+    // Back at or above the default ceiling: shown == bound == ceiling → hidden.
+    run['concurrency'] = {'cap': 20, 'ceiling': 14};
+    state.workflowRuns = WorkflowRuns(runs: [run]);
+    state.notifyListeners();
+    await tester.pump();
+    expect(find.textContaining(zhConcurrencyLabelPrefix()), findsNothing);
+
+    // `limit` equal to the ceiling is still a configured bound: a lower cap
+    // shows the cap instead of treating the bound as the default.
+    final limitAtCeiling = workflowRunFixture()
+      ..['concurrency'] = {'cap': 4, 'ceiling': 14, 'limit': 14};
+    await tester.pumpWidget(
+      wrap(
+        WorkflowRunPage(
+          state: stateWith(runs: [limitAtCeiling]),
+          runId: runIdOf(limitAtCeiling),
+        ),
+      ),
+    );
+    expect(
+      find.text(zh('chat.workflowRun.concurrencyLabel', ['4'])),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('AC3: a configured non-default bound shows 最大并发数 6 even at '
+      'the same effective cap, with no cooldown suffix', (tester) async {
+    useTallSurface(tester);
+    final run = workflowRunFixture();
+    run['concurrency'] = {'cap': 6, 'ceiling': 14, 'limit': 6};
+
+    await tester.pumpWidget(
+      wrap(WorkflowRunPage(state: stateWith(runs: [run]), runId: runIdOf(run))),
+    );
+
+    expect(
+      find.text(zh('chat.workflowRun.concurrencyLabel', ['6'])),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(zhConcurrencyCooldownPrefix()),
+      findsNothing,
+    );
+    final pageState = tester.state<State<WorkflowRunPage>>(
+      find.byType(WorkflowRunPage),
+    );
+    expect(
+      (pageState as dynamic).cooldownTickerArmed,
+      isFalse,
+      reason: 'no cooldown hint → no periodic timer (R3)',
+    );
+  });
+
+  testWidgets('AC4: lowering the saved bound below the effective cap shows '
+      'the bound (最大并发数 1)', (tester) async {
+    useTallSurface(tester);
+    final run = workflowRunFixture();
+    run['concurrency'] = {'cap': 4, 'ceiling': 14, 'limit': 1};
+
+    await tester.pumpWidget(
+      wrap(WorkflowRunPage(state: stateWith(runs: [run]), runId: runIdOf(run))),
+    );
+
+    expect(
+      find.text(zh('chat.workflowRun.concurrencyLabel', ['1'])),
+      findsOneWidget,
+    );
+    expect(
+      find.text(zh('chat.workflowRun.concurrencyLabel', ['4'])),
+      findsNothing,
+    );
+  });
+
+  testWidgets('AC5: terminal and replaced states hide the label; live and '
+      'user-stopped states show it', (tester) async {
+    useTallSurface(tester);
+
+    // `completed` is a real terminal status; `paused` is an unknown status
+    // kept to guard the default-hidden branch (settings only for live states).
+    for (final status in ['completed', 'paused']) {
+      final run = workflowRunFixture(status: status);
+      run['concurrency'] = {'cap': 4, 'ceiling': 14, 'limit': 12};
+      await tester.pumpWidget(
+        wrap(
+          WorkflowRunPage(state: stateWith(runs: [run]), runId: runIdOf(run)),
+        ),
+      );
+      expect(
+        find.text(zh('chat.workflowRun.concurrencyLabel', ['4'])),
+        findsNothing,
+        reason: '$status: settings are no longer amendable',
+      );
+    }
+
+    // `errored` and `pending` are still amendable live states.
+    for (final status in ['errored', 'pending']) {
+      final run = workflowRunFixture(status: status);
+      run['concurrency'] = {'cap': 4, 'ceiling': 14, 'limit': 12};
+      await tester.pumpWidget(
+        wrap(
+          WorkflowRunPage(state: stateWith(runs: [run]), runId: runIdOf(run)),
+        ),
+      );
+      expect(
+        find.text(zh('chat.workflowRun.concurrencyLabel', ['4'])),
+        findsOneWidget,
+        reason: '$status: settings remain amendable',
+      );
+    }
+
+    // A stopped run whose stopReason is `superseded` counts as replaced even
+    // without the supersededBy pointer (R2: not amendable).
+    final stoppedBySupersede =
+        workflowRunFixture(status: 'stopped', stopReason: 'superseded')
+          ..['concurrency'] = {'cap': 4, 'ceiling': 14, 'limit': 12};
+    await tester.pumpWidget(
+      wrap(
+        WorkflowRunPage(
+          state: stateWith(runs: [stoppedBySupersede]),
+          runId: runIdOf(stoppedBySupersede),
+        ),
+      ),
+    );
+    expect(
+      find.text(zh('chat.workflowRun.concurrencyLabel', ['4'])),
+      findsNothing,
+    );
+
+    // Isolates the `supersededBy` signal: the current desktop only emits the
+    // pointer when the stop reason is `superseded`, so this combination is not
+    // a wire form; R2 still lists the pointer as an independent hide signal.
+    final stoppedWithSuccessor =
+        workflowRunFixture(status: 'stopped', stopReason: 'user')
+          ..['concurrency'] = {'cap': 4, 'ceiling': 14, 'limit': 12}
+          ..['supersededBy'] = 'dwfrun-next';
+    await tester.pumpWidget(
+      wrap(
+        WorkflowRunPage(
+          state: stateWith(runs: [stoppedWithSuccessor]),
+          runId: runIdOf(stoppedWithSuccessor),
+        ),
+      ),
+    );
+    expect(
+      find.text(zh('chat.workflowRun.concurrencyLabel', ['4'])),
+      findsNothing,
+    );
+
+    final stopped = workflowRunFixture(status: 'stopped', stopReason: 'user');
+    stopped['concurrency'] = {'cap': 4, 'ceiling': 14, 'limit': 12};
+    await tester.pumpWidget(
+      wrap(
+        WorkflowRunPage(
+          state: stateWith(runs: [stopped]),
+          runId: runIdOf(stopped),
+        ),
+      ),
+    );
+    expect(
+      find.text(zh('chat.workflowRun.concurrencyLabel', ['4'])),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('AC6: a capability-probed unsupported amend keeps the concurrency '
+      'label but hides the settings button', (tester) async {
+    useTallSurface(tester);
+    final run = workflowRunFixture();
+    run['concurrency'] = {'cap': 4, 'ceiling': 14, 'limit': 12};
+    final recording = RecordingCalls();
+    final conversation = FakeConversation(recording)
+      ..workflowAmendSettingsSupported = false;
+
+    await tester.pumpWidget(
+      wrap(
+        WorkflowRunPage(
+          state: stateWith(runs: [run]),
+          runId: runIdOf(run),
+          conversation: conversation,
+          sessionId: 's1',
+        ),
+      ),
+    );
+
+    // R2 reads the run status alone; the capability gate only governs the
+    // settings entry (regression: the button stays hidden).
+    expect(
+      find.text(zh('chat.workflowRun.concurrencyLabel', ['4'])),
+      findsOneWidget,
+    );
+    expect(find.byTooltip(zh('chat.workflowRun.settings')), findsNothing);
+  });
+
+  testWidgets('AC7: a 60s cooldown renders the end time, drops it after the '
+      'estimate passes and keeps the label ticking on the injected clock',
+      (tester) async {
+    useTallSurface(tester);
+    final run = workflowRunFixture();
+    run['concurrency'] = {
+      'cap': 4,
+      'ceiling': 14,
+      'limit': 12,
+      'cooldownMs': 60000,
+    };
+    const nowMs = 1793700000000;
+    var now = DateTime.fromMillisecondsSinceEpoch(nowMs);
+
+    await tester.pumpWidget(
+      wrap(
+        WorkflowRunPage(
+          state: stateWith(runs: [run]),
+          runId: runIdOf(run),
+          clock: () => now,
+        ),
+      ),
+    );
+
+    // The estimate is first sighting (now) + 60s; hh:mm, 24-hour zero-pad.
+    final end = DateTime.fromMillisecondsSinceEpoch(nowMs + 60000).toLocal();
+    final label = '${end.hour.toString().padLeft(2, '0')}:'
+        '${end.minute.toString().padLeft(2, '0')}';
+    expect(
+      find.text('${zh('chat.workflowRun.concurrencyLabel', ['4'])} · '
+          '${zh('chat.workflowRun.concurrencyCooldown', [label])}'),
+      findsOneWidget,
+    );
+
+    // Past the estimate the cooldown suffix disappears; the label stays and
+    // the ticker is disarmed (no pending-timer complaint at teardown).
+    now = DateTime.fromMillisecondsSinceEpoch(nowMs + 61000);
+    await tester.pump(const Duration(seconds: 1));
+    expect(
+      find.text(zh('chat.workflowRun.concurrencyLabel', ['4'])),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(zhConcurrencyCooldownPrefix()),
+      findsNothing,
+    );
+    final pageState = tester.state<State<WorkflowRunPage>>(
+      find.byType(WorkflowRunPage),
+    );
+    expect(
+      (pageState as dynamic).cooldownTickerArmed,
+      isFalse,
+      reason: 'the cooldown estimate passed — the 1s ticker must be canceled',
+    );
+  });
+
+  testWidgets('AC7b: a cooldown ending exactly now hides at once while the '
+      'label stays and the ticker disarms', (tester) async {
+    useTallSurface(tester);
+    final run = workflowRunFixture();
+    run['concurrency'] = {
+      'cap': 4,
+      'ceiling': 14,
+      'limit': 12,
+      'cooldownMs': 60000,
+    };
+    const nowMs = 1793700000000;
+    var now = DateTime.fromMillisecondsSinceEpoch(nowMs);
+
+    await tester.pumpWidget(
+      wrap(
+        WorkflowRunPage(
+          state: stateWith(runs: [run]),
+          runId: runIdOf(run),
+          clock: () => now,
+        ),
+      ),
+    );
+    expect(
+      find.textContaining(zhConcurrencyCooldownPrefix()),
+      findsOneWidget,
+      reason: 'precondition: the cooldown starts out visible',
+    );
+
+    now = DateTime.fromMillisecondsSinceEpoch(nowMs + 60000);
+    await tester.pump(const Duration(seconds: 1));
+    expect(
+      find.textContaining(zhConcurrencyCooldownPrefix()),
+      findsNothing,
+      reason: 'end == now must not count as still cooling (strictly after)',
+    );
+    expect(
+      find.text(zh('chat.workflowRun.concurrencyLabel', ['4'])),
+      findsOneWidget,
+    );
+    expect(coolingTickerArmed(tester), isFalse);
+  });
+
+  testWidgets('AC8: unrelated run updates keep the first-seen cooldown stamp; '
+      'a replacement concurrency object restarts the estimate', (tester) async {
+    useTallSurface(tester);
+    final concurrencyA = <String, dynamic>{
+      'cap': 4,
+      'ceiling': 14,
+      'limit': 12,
+      'cooldownMs': 120000,
+    };
+    final run = workflowRunFixture()..['concurrency'] = concurrencyA;
+    const nowMs = 1793700000000;
+    var now = DateTime.fromMillisecondsSinceEpoch(nowMs);
+    final state = stateWith(runs: [run]);
+
+    await tester.pumpWidget(
+      wrap(
+        WorkflowRunPage(
+          state: state,
+          runId: runIdOf(run),
+          clock: () => now,
+        ),
+      ),
+    );
+    String expectedEnd(int stampMs) {
+      final end = DateTime.fromMillisecondsSinceEpoch(stampMs + 120000)
+          .toLocal();
+      return '${end.hour.toString().padLeft(2, '0')}:'
+          '${end.minute.toString().padLeft(2, '0')}';
+    }
+
+    final firstEnd = expectedEnd(nowMs);
+    expect(
+      find.textContaining(
+        zh('chat.workflowRun.concurrencyCooldown', [firstEnd]),
+      ),
+      findsOneWidget,
+    );
+
+    // Move the clock first: a re-estimating implementation would compute a
+    // different end here, while a first-seen implementation keeps the original.
+    now = DateTime.fromMillisecondsSinceEpoch(nowMs + 60000);
+
+    // The real mirror reducer: a patch without `concurrency` shallow-merges
+    // (the member instance survives), so the estimate (first sighting +
+    // duration) must not move.
+    final merged = applyWorkflowRunDelta(state.workflowRuns, {
+      'op': 'workflowRun.updated',
+      'runId': '${run['runId']}',
+      'revision': 43,
+      'run': {'lastEventSequence': 43},
+    });
+    expect(
+      identical(merged.runs.single['concurrency'], concurrencyA),
+      isTrue,
+      reason: 'a patch without concurrency keeps the map instance',
+    );
+    state.workflowRuns = merged;
+    state.notifyListeners();
+    await tester.pump();
+    expect(
+      find.textContaining(
+        zh('chat.workflowRun.concurrencyCooldown', [firstEnd]),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(
+        zh('chat.workflowRun.concurrencyCooldown', [
+          expectedEnd(nowMs + 180000),
+        ]),
+      ),
+      findsNothing,
+      reason:
+          'the patch did not replace concurrency; the estimate must not move',
+    );
+
+    // A fresh concurrency object (deserialized patch) is first seen at the
+    // later instant: the cooldown estimate moves on (the clock is already at
+    // that instant).
+    final replaced = <String, dynamic>{
+      ...merged.runs.single,
+      'concurrency': <String, dynamic>{
+        'cap': 4,
+        'ceiling': 14,
+        'limit': 12,
+        'cooldownMs': 120000,
+      },
+    };
+    state.workflowRuns = WorkflowRuns(runs: [replaced]);
+    state.notifyListeners();
+    await tester.pump();
+    final refreshedEnd = expectedEnd(nowMs + 60000);
+    expect(
+      find.textContaining(
+        zh('chat.workflowRun.concurrencyCooldown', [refreshedEnd]),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(
+        zh('chat.workflowRun.concurrencyCooldown', [firstEnd]),
+      ),
+      findsNothing,
+      reason: 'the replacement object restarted the cooldown estimate',
+    );
+  });
+
+  testWidgets('AC8b: a run completing during the cooldown hides the label and '
+      'disarms the ticker', (tester) async {
+    final state = await pumpCoolingRun(tester);
+    final run = state.workflowRuns.runs.single;
+
+    state.workflowRuns = WorkflowRuns(runs: [
+      Map<String, dynamic>.from(run)..['status'] = 'completed',
+    ]);
+    state.notifyListeners();
+    await tester.pump();
+
+    expect(find.textContaining(zhConcurrencyLabelPrefix()), findsNothing);
+    expect(coolingTickerArmed(tester), isFalse);
+  });
+
+  testWidgets('AC8c: clearing concurrency during the cooldown disarms the '
+      'ticker', (tester) async {
+    final state = await pumpCoolingRun(tester);
+    final run = state.workflowRuns.runs.single;
+
+    state.workflowRuns = applyWorkflowRunDelta(state.workflowRuns, {
+      'op': 'workflowRun.updated',
+      'runId': runIdOf(run),
+      'revision': 44,
+      'cleared': ['concurrency'],
+    });
+    state.notifyListeners();
+    await tester.pump();
+
+    expect(find.textContaining(zhConcurrencyLabelPrefix()), findsNothing);
+    expect(coolingTickerArmed(tester), isFalse);
+  });
+
+  testWidgets('AC8d: a replacement object without cap during the cooldown '
+      'disarms the ticker', (tester) async {
+    final state = await pumpCoolingRun(tester);
+    final run = state.workflowRuns.runs.single;
+
+    state.workflowRuns = WorkflowRuns(runs: [
+      Map<String, dynamic>.from(run)
+        ..['concurrency'] = {
+          'ceiling': 14,
+          'limit': 12,
+          'cooldownMs': 60000,
+        },
+    ]);
+    state.notifyListeners();
+    await tester.pump();
+
+    expect(find.textContaining(zhConcurrencyLabelPrefix()), findsNothing);
+    expect(coolingTickerArmed(tester), isFalse);
+  });
+
+  testWidgets('AC8e: a cap back at the default ceiling during the cooldown '
+      'disarms the ticker', (tester) async {
+    final state = await pumpCoolingRun(tester);
+    final run = state.workflowRuns.runs.single;
+
+    state.workflowRuns = WorkflowRuns(runs: [
+      Map<String, dynamic>.from(run)
+        ..['concurrency'] = {'cap': 14, 'ceiling': 14},
+    ]);
+    state.notifyListeners();
+    await tester.pump();
+
+    expect(find.textContaining(zhConcurrencyLabelPrefix()), findsNothing);
+    expect(coolingTickerArmed(tester), isFalse);
+  });
+
+  testWidgets('AC8f: a run leaving the mirror with a snapshot disarms the '
+      'ticker', (tester) async {
+    final state = await pumpCoolingRun(
+      tester,
+      display: workflowGetRunDisplayFixture(),
+    );
+
+    state.workflowRuns = const WorkflowRuns();
+    state.notifyListeners();
+    await tester.pump();
+
+    expect(
+      find.textContaining(zh('chat.workflowDetail.snapshotOnly')),
+      findsOneWidget,
+    );
+    expect(find.textContaining(zhConcurrencyLabelPrefix()), findsNothing);
+    expect(coolingTickerArmed(tester), isFalse);
+  });
+
+  testWidgets('AC8g: a run leaving the mirror with no snapshot empties the '
+      'page and disarms the ticker', (tester) async {
+    final state = await pumpCoolingRun(tester);
+
+    state.workflowRuns = const WorkflowRuns();
+    state.notifyListeners();
+    await tester.pump();
+
+    expect(find.text(zh('chat.workflowDetail.notInSession')), findsOneWidget);
+    expect(find.textContaining(zhConcurrencyLabelPrefix()), findsNothing);
+    expect(coolingTickerArmed(tester), isFalse);
+  });
+
+  testWidgets('AC9: a snapshot-only run renders 并发 4/12 in the health section '
+      'and no header concurrency label', (tester) async {
+    useTallSurface(tester);
+    final base = workflowGetRunDisplayFixture();
+    final health = Map<String, dynamic>.from(base['health'] as Map)
+      ..['stalledSince'] = 1793703700000
+      ..['concurrency'] = {'effective': 4, 'cap': 12}
+      ..['consecutiveFailures'] = 2;
+    final display = <String, dynamic>{...base, 'health': health};
+
+    await tester.pumpWidget(
+      wrap(
+        WorkflowRunPage(
+          state: stateWith(),
+          runId: '${display['runId']}',
+          display: display,
+        ),
+      ),
+    );
+
+    final concurrencyText = zh('chat.workflowDetail.health.concurrency', ['4/12']);
+    final healthLine = tester.widget<Text>(
+      find.textContaining(concurrencyText),
+    ).data!;
+    expect(
+      healthLine,
+      contains(zh('chat.workflowDetail.health.stalled', [''])),
+      reason: 'anchor: the last-progress item is in the health line',
+    );
+    expect(
+      healthLine.indexOf(concurrencyText),
+      greaterThan(
+        healthLine.indexOf(zh('chat.workflowDetail.health.stalled', [''])),
+      ),
+      reason: 'R4: the concurrency item comes after last progress',
+    );
+    expect(
+      healthLine.indexOf(concurrencyText),
+      lessThan(
+        healthLine.indexOf(zh('chat.workflowDetail.health.failures', ['2'])),
+      ),
+      reason: 'R4: the concurrency item comes before consecutive failures',
+    );
+    expect(
+      find.textContaining(zhConcurrencyLabelPrefix()),
+      findsNothing,
+    );
+  });
+
+  testWidgets('AC10: en-US renders the finished concurrency label in English',
+      (tester) async {
+    useTallSurface(tester);
+    // Local instants: the single-digit hour locks the hour zero-pad, and the
+    // afternoon hour locks 24-hour time in every timezone (CI runs in UTC).
+    // Each instant gets a fresh run and concurrency map: first-seen is keyed
+    // by the map instance.
+    final instants = [
+      (DateTime(2026, 11, 4, 3, 0, 0), '03:01'),
+      (DateTime(2026, 11, 4, 15, 0, 0), '15:01'),
+    ];
+    for (final (start, expected) in instants) {
+      final run = workflowRunFixture();
+      run['concurrency'] = <String, dynamic>{
+        'cap': 4,
+        'ceiling': 14,
+        'limit': 12,
+        'cooldownMs': 60000,
+      };
+      await tester.pumpWidget(
+        wrap(
+          WorkflowRunPage(
+            state: stateWith(runs: [run]),
+            runId: runIdOf(run),
+            clock: () => start,
+          ),
+          locale: 'en-US',
+        ),
+      );
+      expect(
+        find.text('Max concurrency 4 · cooling down until $expected'),
+        findsOneWidget,
+        reason: 'local $start',
+      );
+    }
   });
 }
 

@@ -3227,23 +3227,36 @@ void main() {
   });
 
   group('subscribe stall defenses', () {
-    late _ManualChannels channels;
-    late List<String> logs;
-
-    ConversationTransport stalledTransport() {
-      logs = [];
-      channels = _ManualChannels();
-      return ConversationTransport(
-        session: _FakeBridgeSession(channels.client),
-        scope: {'workspacePath': '/repo'},
-        // Shrunk watchdog bound: protocol tests drive real timers, no
-        // fake_async (see spec/protocol/protocol-guidelines.md §7).
-        subscribeAckTimeout: const Duration(milliseconds: 100),
-        onLog: (line) => logs.add(line),
+    /// Per-test fixture (R4): every test builds its own channels, log list
+    /// and transport, so a subscription left running by a failed test can
+    /// never write into the next test's log assertions.
+    ({
+      _ManualChannels channels,
+      List<String> logs,
+      ConversationTransport transport,
+    }) stalledTransport({required Duration ackTimeout}) {
+      final channels = _ManualChannels();
+      final logs = <String>[];
+      return (
+        channels: channels,
+        logs: logs,
+        transport: ConversationTransport(
+          session: _FakeBridgeSession(channels.client),
+          scope: {'workspacePath': '/repo'},
+          // Shrunk watchdog bound: protocol tests drive real timers, no
+          // fake_async (see spec/protocol/protocol-guidelines.md §7).
+          subscribeAckTimeout: ackTimeout,
+          onLog: logs.add,
+        ),
       );
     }
 
-    void answerSubscribe(String subscriptionId, String logEpoch, {int at = 0}) =>
+    void answerSubscribe(
+      _ManualChannels channels,
+      String subscriptionId,
+      String logEpoch, {
+      int at = 0,
+    }) =>
         channels.answer(
           'subscribeConversationV4',
           {
@@ -3252,81 +3265,238 @@ void main() {
           at: at,
         );
 
+    /// Polls [test] until it holds; [what] names the awaited product event.
+    /// Only scheduler stalls consume the deadline — on an idle machine these
+    /// events follow each other within a few ticks. Every deadline passed
+    /// here is 20x the injected watchdog bound (see spec §7): generous for
+    /// the timer-bound events, and for events the test itself triggers it
+    /// only bounds a dead fixture.
+    Future<void> pumpUntil(
+      bool Function() test, {
+      required String what,
+      required Duration timeout,
+      required List<String> logs,
+    }) async {
+      final deadline = DateTime.now().add(timeout);
+      while (!test()) {
+        if (DateTime.now().isAfter(deadline)) {
+          fail('$what was not observed within $timeout\n'
+              'logs:\n${logs.join('\n')}');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+    }
+
+    /// Registers the per-test release; runs even when the test body throws.
+    /// [abortPending] answers any subscribe call still parked on the wire.
+    /// A reply resolves through microtasks only (ChannelClient completes the
+    /// call synchronously in handleMessage), so `done` then completes in the
+    /// same event-loop turn and the subscription is disposed instead of
+    /// leaving its ack watchdog retrying after the test.
+    void releaseAtTestEnd(
+      Future<ConversationSubscription> done, {
+      void Function()? abortPending,
+    }) {
+      // A failing initial subscribe is reported by the body's own awaits;
+      // no unhandled async error may escape from the teardown of a test
+      // that failed earlier.
+      done.ignore();
+      addTearDown(() async {
+        abortPending?.call();
+        try {
+          final sub = await done.timeout(const Duration(seconds: 5));
+          await sub.dispose();
+        } on Object {
+          // Either `done` never completed — nothing is left retrying, the
+          // channel's own 60s timeout reclaims the call — or the initial
+          // subscribe failed and the transport already disposed it.
+        }
+      });
+    }
+
     test('watchdog resubscribes a stalled ack; its late ack never wins',
         () async {
-      final transport = stalledTransport();
+      // Enlarged bound: the pre-threshold check waits a 1/20 slice of it,
+      // so a scheduler stall would have to inflate that slice 20x to reach
+      // the watchdog (see spec/protocol/protocol-guidelines.md §7).
+      const ackTimeout = Duration(milliseconds: 200);
+      final (channels: channels, logs: logs, transport: transport) =
+          stalledTransport(ackTimeout: ackTimeout);
       final done = transport.subscribe('s1');
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      expect(channels.count('subscribeConversationV4'), 1);
+      releaseAtTestEnd(done, abortPending: () {
+        while (channels.parked.any((p) => p.$1 == 'subscribeConversationV4')) {
+          answerSubscribe(channels, 'sub-teardown', 'epoch-teardown');
+        }
+      });
+      await pumpUntil(
+        () => channels.count('subscribeConversationV4') == 1,
+        what: 'the first subscribe call',
+        timeout: ackTimeout * 20,
+        logs: logs,
+      );
 
-      // Before the bound: no watchdog fire, no second subscribe.
-      await Future<void>.delayed(const Duration(milliseconds: 40));
-      expect(channels.count('subscribeConversationV4'), 1);
+      // Before the bound: no watchdog fire, no second subscribe. The wait
+      // is 1/20 of the bound (R1); only a 20x scheduler stall could cross
+      // it and trip this negative assertion.
+      await Future<void>.delayed(ackTimeout * 0.05);
+      expect(channels.count('subscribeConversationV4'), 1,
+          reason: 'no resubscribe before the ${ackTimeout.inMilliseconds}ms '
+              'ack watchdog fires');
 
       // Past the bound: the stalled attempt is abandoned and resubscribed.
-      await Future<void>.delayed(const Duration(milliseconds: 120));
-      expect(channels.count('subscribeConversationV4'), 2);
+      // Wait for the event instead of a fixed instant.
+      await pumpUntil(
+        () => channels.count('subscribeConversationV4') == 2,
+        what: 'the watchdog resubscribe',
+        timeout: ackTimeout * 20,
+        logs: logs,
+      );
       expect(logs.join('\n'), contains('subscribe ack stalled'));
 
       // The new attempt acks and adopts the subscription…
-      answerSubscribe('sub-2', 'epoch-fresh', at: 1);
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      answerSubscribe(channels, 'sub-2', 'epoch-fresh', at: 1);
+      await pumpUntil(
+        () => logs.any((l) => l.contains('subscribed conversation/s1 id=sub-2')),
+        what: 'the fresh ack being adopted',
+        timeout: ackTimeout * 20,
+        logs: logs,
+      );
 
       // …then the abandoned attempt acks late — dropped, no takeover.
-      answerSubscribe('sub-1', 'epoch-stale', at: 0);
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      answerSubscribe(channels, 'sub-1', 'epoch-stale', at: 0);
+      await pumpUntil(
+        () => logs.any((l) => l.contains('dropped late subscribe ack')),
+        what: 'the late ack being dropped',
+        timeout: ackTimeout * 20,
+        logs: logs,
+      );
 
       final sub = await done;
       expect(sub.subscriptionId, 'sub-2');
       expect(sub.state.logEpoch, 'epoch-fresh');
       expect(logs.join('\n'), contains('dropped late subscribe ack'));
-      // No extra resubscribe was triggered by the dropped ack.
+      // No extra resubscribe was triggered by the dropped ack. This check
+      // must CROSS the bound (2x): only then could a watchdog that survived
+      // the adopted ack have fired, and a shorter wait would let that
+      // regression through. The wait is not racing a live timer — the
+      // product cancels it on the ack.
+      await Future<void>.delayed(ackTimeout * 2);
       expect(channels.count('subscribeConversationV4'), 2);
-      await sub.dispose();
     });
 
     test('bridge recovery racing an in-flight subscribe keeps the newer attempt',
         () async {
-      final transport = stalledTransport();
+      // Same bound as the other two tests. No conclusion here depends on
+      // it: the recovery resubscribe and both acks are driven by the test
+      // and settle through microtasks — only pumpUntil's 5ms polls sit in
+      // between, each due long before the ack watchdog of the attempt it
+      // waits on.
+      const ackTimeout = Duration(milliseconds: 200);
+      final (channels: channels, logs: logs, transport: transport) =
+          stalledTransport(ackTimeout: ackTimeout);
       final done = transport.subscribe('s1');
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      expect(channels.count('subscribeConversationV4'), 1);
+      releaseAtTestEnd(done, abortPending: () {
+        while (channels.parked.any((p) => p.$1 == 'subscribeConversationV4')) {
+          answerSubscribe(channels, 'sub-teardown', 'epoch-teardown');
+        }
+      });
+      await pumpUntil(
+        () => channels.count('subscribeConversationV4') == 1,
+        what: 'the first subscribe call',
+        timeout: ackTimeout * 20,
+        logs: logs,
+      );
 
       // The bridge rebuilds before the first ack: the recovery resubscribe
       // races the still-pending attempt (generation guard's live race).
+      // `_resubscribe` awaits the handshake, so the second call appears
+      // once the recovery callback's microtask chain completes.
       transport.session.recovered.value++;
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      expect(channels.count('subscribeConversationV4'), 2);
+      await pumpUntil(
+        () => logs.any((l) => l.contains('bridge recovered, resubscribing')),
+        what: 'the bridge-recovery resubscribe log',
+        timeout: ackTimeout * 20,
+        logs: logs,
+      );
+      await pumpUntil(
+        () => channels.count('subscribeConversationV4') == 2,
+        what: 'the bridge-recovery resubscribe',
+        timeout: ackTimeout * 20,
+        logs: logs,
+      );
+      // The second attempt must come from the recovery wave, not from the
+      // ack watchdog. Counting subscribes alone cannot tell the two apart —
+      // the watchdog delivers a second subscribe at its bound as well — so
+      // the recovery's own log line above is the evidence, and a watchdog
+      // that fired as well shows up here.
+      expect(logs.join('\n'), isNot(contains('subscribe ack stalled')));
 
       // New attempt acks first; the abandoned attempt's ack lands after.
-      answerSubscribe('sub-2', 'epoch-fresh', at: 1);
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      answerSubscribe('sub-1', 'epoch-stale', at: 0);
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      answerSubscribe(channels, 'sub-2', 'epoch-fresh', at: 1);
+      await pumpUntil(
+        () => logs.any((l) => l.contains('subscribed conversation/s1 id=sub-2')),
+        what: 'the fresh ack being adopted',
+        timeout: ackTimeout * 20,
+        logs: logs,
+      );
+      answerSubscribe(channels, 'sub-1', 'epoch-stale', at: 0);
+      await pumpUntil(
+        () => logs.any((l) => l.contains('dropped late subscribe ack')),
+        what: 'the late ack being dropped',
+        timeout: ackTimeout * 20,
+        logs: logs,
+      );
 
       final sub = await done;
       expect(sub.subscriptionId, 'sub-2');
       expect(sub.state.logEpoch, 'epoch-fresh');
       expect(logs.join('\n'), contains('dropped late subscribe ack'));
-      await sub.dispose();
     });
 
     test('fast ack: single subscribe, id adopted, no watchdog noise', () async {
-      final transport = stalledTransport();
-      final done = transport.subscribe('s1');
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      answerSubscribe('sub-1', 'epoch-1');
-      final sub = await done;
+      // Synchronously-answering fixture: the ack resolves inside the very
+      // sendBody call that carried the subscribe, so the ack can never
+      // race the ack watchdog. The asynchronous-ack path is covered by the
+      // two stall tests above.
+      const ackTimeout = Duration(milliseconds: 200);
+      var subscribes = 0;
+      final logs = <String>[];
+      final client = _respondingChannelClient((channel, method, args) {
+        switch (method) {
+          case 'helloConversationV4':
+            return {'connectionId': 'conn-test'};
+          case 'subscribeConversationV4':
+            subscribes++;
+            return {
+              'ack': {'subscriptionId': 'sub-1', 'logEpoch': 'epoch-1'},
+            };
+          default:
+            return const {'status': 'accepted'};
+        }
+      });
+      final transport = ConversationTransport(
+        session: _FakeBridgeSession(client),
+        scope: {'workspacePath': '/repo'},
+        subscribeAckTimeout: ackTimeout,
+        onLog: logs.add,
+      );
+      final sub = await transport.subscribe('s1');
+      addTearDown(sub.dispose);
 
       expect(sub.subscriptionId, 'sub-1');
-      // Well past the watchdog bound: nothing resubscribed, nothing logged.
-      await Future<void>.delayed(const Duration(milliseconds: 160));
-      expect(channels.count('subscribeConversationV4'), 1);
+      expect(logs.join('\n'), contains('subscribed conversation/s1 id=sub-1'));
+      // Well past the watchdog bound (2x): the ack cancelled the timer, so
+      // nothing resubscribed and nothing was logged. The wait crosses the
+      // bound on purpose — a watchdog that survived the ack would fire
+      // here, and a shorter wait would miss it.
+      await Future<void>.delayed(ackTimeout * 2);
+      expect(subscribes, 1,
+          reason: 'an adopted ack must cancel the ${ackTimeout.inMilliseconds}ms '
+              'watchdog');
       final joined = logs.join('\n');
       expect(joined, isNot(contains('subscribe ack stalled')));
       expect(joined, isNot(contains('dropped late subscribe ack')));
       expect(joined, isNot(contains('resubscribe failed')));
-      await sub.dispose();
     });
   });
 

@@ -62,21 +62,36 @@ void main() {
     late Stopwatch clock;
     late _FakeBridgeSession session;
 
+    /// Every `no content for` trigger: its instant, sampled SYNCHRONOUSLY
+    /// inside the log callback — the trigger's own snapshot; polling for the
+    /// line afterwards would add the poll's lateness to the measurement (R1)
+    /// — plus the window the watchdog requested for it, so each trigger can
+    /// be paired with the tier that armed it. Own list per test, like [logs].
+    late List<(Duration, Duration)> noContentSamples;
+
     setUp(() {
       logs = [];
       channels = _ManualChannels();
+      noContentSamples = [];
     });
 
-    ConversationTransport makeTransport({Duration? base}) {
+    _FastBackoffTransport makeTransport({Duration? base}) {
       clock = Stopwatch()..start();
       session = _FakeBridgeSession(channels.client);
-      return _FastBackoffTransport(
+      late final _FastBackoffTransport t;
+      t = _FastBackoffTransport(
         session: session,
         scope: {'workspacePath': '/repo'},
         watchdogTickInterval: tick,
         contentSilenceThreshold: base ?? quiet,
-        onLog: logs.add,
+        onLog: (line) {
+          logs.add(line);
+          if (line.contains('no content for')) {
+            noContentSamples.add((clock.elapsed, t.silenceWindows.last));
+          }
+        },
       );
+      return t;
     }
 
     Future<void> pumpUntil(
@@ -294,50 +309,75 @@ void main() {
     test('consecutive triggers escalate the silence window (base → 2x → 4x, '
         'capped at 120s on the stock schedule) and any content change resets '
         'it', () async {
-      final transport = makeTransport();
+      // Enlarged base (10x the group default): the real-gap lower bounds
+      // below keep half of each nominal gap as margin for a late watchdog
+      // tick — 200ms and 400ms at this base (see spec §7).
+      const base = Duration(milliseconds: 400);
+      final transport = makeTransport(base: base);
       final sub = await open(transport);
+      addTearDown(sub.dispose);
       snapRunning(sub);
       await pumpUntil(() => sub.state.ready);
       final feeder = Timer.periodic(tick, (_) => fireNoop(sub));
+      addTearDown(feeder.cancel);
 
-      /// Elapsed time of each no-content trigger, sampled the moment the
-      /// trigger log line appears.
-      final times = <Duration>[];
-      var seen = 0;
-      await pumpUntil(() {
-        final count = reasons('no content for').length;
-        while (seen < count) {
-          times.add(clock.elapsed);
-          seen++;
-        }
-        return count >= 3;
-      });
+      // PRIMARY evidence (R1): the window tier requested at each trigger.
+      // Trigger i's own log line fires right after the watchdog asked for
+      // window i, so the last request at that instant is the window that
+      // armed it. This does not depend on any real gap. The upper bound is
+      // 20x base (8s): 5.2s over the nominal 7x-base chain (2.8s), so only a
+      // multi-second stall reaches it. Taken literally, 20x the LARGEST
+      // window would be 32s — past the test framework's 30s default
+      // timeout, so that bound would not be honoured.
+      await pumpUntil(
+        () => noContentSamples.length >= 3,
+        timeout: base * 20,
+      );
+      final armedBy = [for (final (_, window) in noContentSamples) window];
+      expect(armedBy.take(3).toList(), [base, base * 2, base * 4],
+          reason: 'the no-content window must escalate 1x → 2x → 4x of the '
+              'injected base');
 
-      expect(times, hasLength(greaterThanOrEqualTo(3)));
+      // AUXILIARY evidence: the real trigger spacing, as two LOWER bounds.
+      // It guards the failure the tier record cannot see: the window is
+      // reported as escalated but the criterion keeps comparing against the
+      // base window — then every tick triggers and both gaps collapse to
+      // one tick. Nominal gaps are 1x and 2x base; each bound sits at half
+      // its nominal gap, so it is only broken by the tick of the EARLIER
+      // trigger running more than half a gap late (timers never fire
+      // early). A ratio or an upper bound would instead go red on any late
+      // tick. Instants come from the log callback, not from a poll.
+      final times = [for (final (at, _) in noContentSamples) at];
       final gap1 = times[1] - times[0];
       final gap2 = times[2] - times[1];
-      expect(gap2, greaterThan(gap1 * 1.4),
-          reason: 'the second wait must be the doubled window '
-              '(${gap1.inMilliseconds}ms → ${gap2.inMilliseconds}ms)');
+      expect(gap1, greaterThan(base * 0.5),
+          reason: 'trigger 2 must ride the 1x-base window after trigger 1: '
+              'the gap may shrink to 1/2 base, not below '
+              '(${gap1.inMilliseconds}ms)');
+      expect(gap2, greaterThan(base),
+          reason: 'trigger 3 must ride the 2x-base window after trigger 2: '
+              'the gap may shrink to 1 base, not below '
+              '(${gap2.inMilliseconds}ms)');
 
-      // Content finally moves: the episode resets to the base window.
+      // Content finally moves: the episode resets to the base window. The
+      // window requested at the next trigger is the PRIMARY reset evidence
+      // (it must be 1x, not the 8x the accumulated streak would ask for).
+      // The upper bound is 20x the base window it must wait out.
       final before = reasons('no content for').length;
-      final contentAt = clock.elapsed;
       channels.fire(
         'onDynamicConversationFrame',
         frameFor(sub, [
           {'op': 'row.appended', 'row': {'rowId': 9, 'kind': 'user', 'text': 'x'}},
         ]),
       );
-      await pumpUntil(() => reasons('no content for').length > before);
-      final nextGap = clock.elapsed - contentAt;
-      feeder.cancel();
-
-      expect(nextGap, lessThan(quiet * 3),
-          reason: 'after any content change the next trigger rides the BASE '
-              'window again, not the escalated one '
-              '(${nextGap.inMilliseconds}ms)');
-      await sub.dispose();
+      await pumpUntil(
+        () => reasons('no content for').length > before,
+        timeout: base * 20,
+      );
+      expect(noContentSamples.last.$2, base,
+          reason: 'after any content change the trigger rides the BASE '
+              'window again, not the escalated tier the old streak would '
+              'keep asking for');
     });
 
     test('a bridge flap mid-silence must not reset the content window: the '
@@ -463,10 +503,6 @@ void main() {
     late _ManualChannels channels;
     late List<String> logs;
     late _FastBackoffTransport transport;
-
-    /// Backoff schedule of the test transport: 40/80/160ms.
-    Duration scheduled(int failedAttempts) =>
-        Duration(milliseconds: 40 << failedAttempts.clamp(0, 2));
 
     setUp(() {
       logs = [];
@@ -596,66 +632,112 @@ void main() {
       await sub.dispose();
     });
 
-    test('other errors: intervals grow 40→80→160ms; a success resets the '
-        'counter to the base delay', () async {
+    test('other errors: intervals grow 1x→2x→4x the injected base; a success '
+        'resets the counter to the base delay', () async {
+      // Enlarged schedule for this test only: 1x/2x/4x of a 200ms base
+      // (the group default stays 40ms). Each pre-threshold check waits a
+      // 1/20 slice of the pending backoff (10/20/40ms), so a scheduler
+      // stall would have to inflate that slice 20x to reach the retry;
+      // each positive wait allows 20x the backoff it waits out.
+      const base = Duration(milliseconds: 200);
+      Duration scheduled(int failedAttempts) =>
+          base * (1 << failedAttempts.clamp(0, 2));
+      transport = _FastBackoffTransport(
+        session: _FakeBridgeSession(channels.client),
+        scope: {'workspacePath': '/repo'},
+        onLog: logs.add,
+        backoffBase: base,
+      );
+
       final done = transport.subscribe('s1');
       await pumpUntil(() => channels.count('subscribeConversationV4') == 1);
       answerSubscribe('sub-1');
       final sub = await done;
+      addTearDown(sub.dispose);
 
-      // Failure episode, round 1 (attempt 0 → 40ms backoff).
+      // Failure episode, round 1 (attempt 0 → 1x base backoff).
       transport.session.recovered.value++;
       await pumpUntil(() => channels.count('subscribeConversationV4') == 2);
       channels.fail('subscribeConversationV4', 'bridge blip');
-      await Future<void>.delayed(scheduled(0) * 0.5);
+      await Future<void>.delayed(scheduled(0) * 0.05);
       expect(channels.count('subscribeConversationV4'), 2,
-          reason: 'before the 40ms backoff no retry may fire');
+          reason: 'before the ${scheduled(0).inMilliseconds}ms backoff '
+              '(1/20 slice) no retry may fire');
       await pumpUntil(
         () => channels.count('subscribeConversationV4') == 3,
-        timeout: scheduled(0) * 4,
+        timeout: scheduled(0) * 20,
       );
 
-      // Round 2 (attempt 1 → 80ms).
+      // Round 2 (attempt 1 → 2x base).
       channels.fail('subscribeConversationV4', 'bridge blip');
-      await Future<void>.delayed(scheduled(1) * 0.5);
+      await Future<void>.delayed(scheduled(1) * 0.05);
       expect(channels.count('subscribeConversationV4'), 3,
-          reason: 'before the 80ms backoff no retry may fire');
+          reason: 'before the ${scheduled(1).inMilliseconds}ms backoff '
+              '(1/20 slice) no retry may fire');
       await pumpUntil(
         () => channels.count('subscribeConversationV4') == 4,
-        timeout: scheduled(1) * 4,
+        timeout: scheduled(1) * 20,
       );
 
-      // Round 3 (attempt 2 → 160ms), then the retry ACKS — the episode
+      // Round 3 (attempt 2 → 4x base), then the retry ACKS — the episode
       // ends and the counter resets.
       channels.fail('subscribeConversationV4', 'bridge blip');
-      await Future<void>.delayed(scheduled(2) * 0.5);
+      await Future<void>.delayed(scheduled(2) * 0.05);
       expect(channels.count('subscribeConversationV4'), 4,
-          reason: 'before the 160ms backoff no retry may fire');
+          reason: 'before the ${scheduled(2).inMilliseconds}ms backoff '
+              '(1/20 slice) no retry may fire');
       await pumpUntil(
         () => channels.count('subscribeConversationV4') == 5,
-        timeout: scheduled(2) * 4,
+        timeout: scheduled(2) * 20,
       );
       answerSubscribe('sub-5');
       await pumpUntil(() => sub.subscriptionId == 'sub-5');
 
-      // Fresh failure after a success: back to the BASE delay (40ms), not
-      // the 160ms the pre-success streak had reached.
+      // PRIMARY evidence: the delay the product actually requested after
+      // each failure — 1x, 2x, 4x of the injected base, then back to 1x
+      // once a success cleared the streak. Independent of real timing.
+      expect(
+        [for (final (attempts, delay) in transport.backoffRequests)
+          (attempts, delay)],
+        [
+          (0, base),
+          (1, base * 2),
+          (2, base * 4),
+        ],
+        reason: 'consecutive failures must walk the exponential schedule',
+      );
+
+      // Fresh failure after a success: back to the BASE delay, not the 4x
+      // the pre-success streak had reached.
       transport.session.recovered.value++;
       await pumpUntil(() => channels.count('subscribeConversationV4') == 6);
       final beforeReset = channels.subscribeAt[5];
       channels.fail('subscribeConversationV4', 'bridge blip');
-      await Future<void>.delayed(scheduled(0) * 0.5);
+      await Future<void>.delayed(scheduled(0) * 0.05);
       expect(channels.count('subscribeConversationV4'), 6,
-          reason: 'reset counter: before the base 40ms no retry may fire');
+          reason: 'reset counter: before the ${scheduled(0).inMilliseconds}ms '
+              'base backoff (1/20 slice) no retry may fire');
       await pumpUntil(
         () => channels.count('subscribeConversationV4') == 7,
-        timeout: scheduled(0) * 4,
+        timeout: scheduled(0) * 20,
       );
+      // PRIMARY reset evidence: the post-success failure asked for 1x base,
+      // not the 4x (or the 2x a half-reset would leave) of the old streak.
+      expect(transport.backoffRequests.last, (0, base),
+          reason: 'a success must clear the failure counter');
+      // AUXILIARY LOWER bound on the post-success gap (send instants, no
+      // polling). The retry timer is created only after the failure, which
+      // lands after subscribe #6 was sent, and timers never fire early — so
+      // subscribe #7 cannot precede the requested delay, however late the
+      // machine runs. It guards a retry that fires EARLIER than requested.
+      // What was requested is the record assertion above; a retry later
+      // than 20x base is caught by the wait bound above, and lateness in
+      // between is deliberately not detected (the former upper bound went
+      // red as soon as the timer ran about one base late).
       expect(channels.subscribeAt[6].difference(beforeReset),
-          lessThan(scheduled(1)),
-          reason: 'post-success retry must be back at the base delay');
-
-      await sub.dispose();
+          greaterThanOrEqualTo(base),
+          reason: 'the retry must wait at least the requested base delay '
+              'before the next subscribe');
     });
   });
 
@@ -709,8 +791,12 @@ void main() {
   });
 }
 
-/// Test transport with a shrunk backoff schedule (40/80/160ms) — same
-/// injectable-seam pattern as subscribeAckTimeout shrinking.
+/// Test transport with a shrunk backoff schedule (40/80/160ms by default —
+/// same injectable-seam pattern as subscribeAckTimeout shrinking; tests that
+/// need wider margins inject a larger [backoffBase]). It also records the
+/// window each no-content watchdog tick requested and the delay each
+/// resubscribe failure requested, so escalation/reset/backoff assertions
+/// read the product's own request instead of a real-time gap.
 class _FastBackoffTransport extends ConversationTransport {
   _FastBackoffTransport({
     required super.session,
@@ -720,12 +806,32 @@ class _FastBackoffTransport extends ConversationTransport {
     super.onChannelSuccess,
     super.watchdogTickInterval,
     super.contentSilenceThreshold,
-  });
+    Duration backoffBase = const Duration(milliseconds: 40),
+  }) : _backoffBase = backoffBase;
+
+  /// Delay of the first retry; the schedule is 1x/2x/4x of it.
+  final Duration _backoffBase;
+
+  /// Every [contentSilenceBackoff] request's returned window, in order.
+  final silenceWindows = <Duration>[];
+
+  /// Every [resubscribeBackoff] request: the failed-attempt count it was
+  /// asked about and the delay it returned, in order.
+  final backoffRequests = <(int, Duration)>[];
 
   @override
   Duration resubscribeBackoff(int failedAttempts) {
     final step = failedAttempts.clamp(0, 2).toInt();
-    return Duration(milliseconds: 40 << step);
+    final delay = _backoffBase * (1 << step);
+    backoffRequests.add((failedAttempts, delay));
+    return delay;
+  }
+
+  @override
+  Duration contentSilenceBackoff(int consecutiveSilences) {
+    final window = super.contentSilenceBackoff(consecutiveSilences);
+    silenceWindows.add(window);
+    return window;
   }
 }
 
