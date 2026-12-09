@@ -8,6 +8,7 @@ import 'package:zgo/state/device_store.dart';
 import 'package:zgo/ui/settings_page.dart';
 import 'package:zgo/ui/theme.dart';
 import 'package:zgo/ui/ui_settings.dart';
+import 'package:zgo/ui/widgets/settings_group.dart';
 
 /// Permission seam (B-04): the real service talks to the plugin channels, so
 /// the settings surface takes a fake that answers a scripted verdict.
@@ -81,7 +82,7 @@ void main() {
       FakeNotificationService(granted: false),
     );
 
-    await tester.tap(find.widgetWithText(SwitchListTile, '通知'));
+    await tester.tap(find.widgetWithText(ZSettingsSwitchRow, '通知'));
     await tester.pumpAndSettle();
 
     expect(ui.notificationsEnabled, isTrue,
@@ -100,7 +101,7 @@ void main() {
     final (ui, service) =
         await pumpSettings(tester, FakeNotificationService(granted: true));
 
-    await tester.tap(find.widgetWithText(SwitchListTile, '通知'));
+    await tester.tap(find.widgetWithText(ZSettingsSwitchRow, '通知'));
     await tester.pumpAndSettle();
 
     expect(ui.notificationsEnabled, isTrue);
@@ -113,7 +114,7 @@ void main() {
     final (_, service) =
         await pumpSettings(tester, FakeNotificationService(granted: null));
 
-    await tester.tap(find.widgetWithText(SwitchListTile, '通知'));
+    await tester.tap(find.widgetWithText(ZSettingsSwitchRow, '通知'));
     await tester.pumpAndSettle();
 
     expect(service.permissionRequests, 1);
@@ -140,7 +141,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.widgetWithText(SwitchListTile, '通知'));
+    await tester.tap(find.widgetWithText(ZSettingsSwitchRow, '通知'));
     await tester.pumpAndSettle();
 
     expect(ui.notificationsEnabled, isFalse);

@@ -11,6 +11,8 @@ import 'package:zgo/ui/off_peak_page.dart';
 import 'package:zgo/ui/theme.dart';
 import 'package:zgo/ui/ui_settings.dart';
 
+import 'helpers/fake_device_session.dart';
+
 /// Fake off-peak device link answering from a local table.
 class FakeOffPeakHost implements OffPeakHost {
   @override
@@ -578,5 +580,60 @@ void main() {
 
       expect(find.text('暂时无法确认创建资格，请刷新后重试。'), findsOneWidget);
     });
+  });
+
+  // No hostOverride: the bar resolves the real DeviceSession from the hub and
+  // renders its live status line (the override path carries no status).
+  testWidgets('read-only device bar follows the session status',
+      (WidgetTester tester) async {
+    final (store, hub) = await setupDevice();
+    final device = store.devices.first;
+    final session = FakeDeviceSession(
+      deviceId: device.id,
+      params: device.params!,
+    );
+    addTearDown(session.dispose);
+    hub.installForTesting(session);
+
+    await tester.pumpWidget(wrap(OffPeakPage(
+      store: store,
+      hub: hub,
+      device: device,
+    )));
+    await tester.pumpAndSettle();
+
+    expect(find.text('在线'), findsOneWidget);
+
+    session.status = DeviceStatus.error;
+    hub.notifyListeners();
+    await tester.pump();
+
+    expect(find.text('连接异常'), findsOneWidget);
+    expect(find.text('在线'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  // Device acceptance W3: landscape (800x360 logical) leaves ~60dp above
+  // the FAB while the loading column is ~72dp; the column must scroll
+  // instead of overflowing. The connecting host keeps the page in the
+  // loading branch with no network future in flight.
+  testWidgets('landscape loading state does not overflow', (tester) async {
+    final (store, hub) = await setupDevice();
+    final host = FakeOffPeakHost(DeviceStatus.connecting);
+    tester.view.physicalSize = const Size(800, 360);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(wrap(OffPeakPage(
+      store: store,
+      hub: hub,
+      device: store.devices.first,
+      hostOverride: host,
+    )));
+    // No pumpAndSettle: the loading spinner animates forever.
+    await tester.pump();
+
+    expect(find.text('正在获取闲时任务…'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

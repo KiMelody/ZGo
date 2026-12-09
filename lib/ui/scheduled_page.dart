@@ -7,8 +7,13 @@ import 'automations_page.dart';
 import 'model_option_field.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
+import 'widgets/device_bar.dart';
 import 'widgets/device_name.dart';
+import 'widgets/device_status.dart';
 import 'widgets/dropdown_field.dart';
+import 'widgets/page_frame.dart';
+import 'widgets/section_status.dart';
+import 'widgets/settings_group.dart';
 import 'widgets/sheet_scaffold.dart';
 
 /// Combined scheduling hub: server-side device automations on top, local
@@ -78,14 +83,14 @@ class _ScheduledPageState extends State<ScheduledPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return ZPageFrame(
       appBar: AppBar(title: Text(tr(context, 'sched.title'))),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _showAddSheet,
         icon: const Icon(ZSymbols.add),
         label: Text(tr(context, 'sched.add')),
       ),
-      body: AnimatedBuilder(
+      child: AnimatedBuilder(
         animation: Listenable.merge([widget.store, widget.devices, widget.hub]),
         builder: (context, _) {
           final items = widget.store.items;
@@ -96,30 +101,39 @@ class _ScheduledPageState extends State<ScheduledPage> {
             _autoDeviceId = devices.isEmpty ? null : devices.first.id;
           }
           return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+            padding: EdgeInsets.zero,
             children: [
-              _sectionHeader(context, tr(context, 'sched.section.server')),
-              const SizedBox(height: 8),
-              _serverSection(context, devices),
-              const SizedBox(height: 24),
-              _sectionHeader(
-                context,
-                tr(context, 'sched.section.local'),
-                trailing: Text(
-                  tr(context, 'sched.hint'),
-                  style:
-                      ZType.caption.copyWith(color: ZInk.ghost(context)),
+              if (devices.isEmpty)
+                ZSettingsGroup(
+                  title: tr(context, 'sched.section.server'),
+                  children: [
+                    ZSectionStatus.empty(
+                      message: tr(context, 'sched.noDevices'),
+                    ),
+                  ],
+                )
+              else ...[
+                ZSectionLabel(text: tr(context, 'sched.section.server')),
+                _deviceBar(context, devices),
+                const SizedBox(height: 8),
+                AutomationsPane(
+                  key: ValueKey('auto-pane-$_autoDeviceId'),
+                  session: widget.hub.sessionOf(_autoDeviceId!),
+                  compact: true,
+                  onRetry: () =>
+                      widget.hub.syncWith(widget.devices.devices),
                 ),
+              ],
+              ZSectionLabel(
+                text: tr(context, 'sched.section.local'),
+                trailing: Text(tr(context, 'sched.hint')),
               ),
-              const SizedBox(height: 8),
-              if (items.isEmpty)
-                Text(tr(context, 'sched.empty'),
-                    style: TextStyle(color: ZInk.muted(context)))
-              else
-                for (final m in items) ...[
-                  _itemCard(m),
-                  const SizedBox(height: 8),
-                ],
+              ZSettingsGroup(children: [
+                if (items.isEmpty)
+                  ZSectionStatus.empty(message: tr(context, 'sched.empty'))
+                else
+                  for (final m in items) _itemRow(m),
+              ]),
             ],
           );
         },
@@ -127,141 +141,90 @@ class _ScheduledPageState extends State<ScheduledPage> {
     );
   }
 
-  /// Listenable merge above covers store/devices/hub; locale rebuilds
-  /// arrive through the MaterialApp ancestor.
-
-  Widget _sectionHeader(BuildContext context, String text,
-      {Widget? trailing}) {
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            text,
-            style: ZType.sub.copyWith(
-                fontWeight: FontWeight.w600,
-                color: ZInk.muted(context),
-            ),
-          ),
-        ),
-        if (trailing != null) trailing,
-      ],
+  /// Device automations: the section-level device bar plus the shared pane.
+  /// The pane handles its own unavailable/failed/empty states (with
+  /// local-send guidance); switching devices rebuilds it through the keyed
+  /// pane.
+  Widget _deviceBar(BuildContext context, List<Device> devices) {
+    final choices = [
+      for (final d in devices) _choiceFor(context, d),
+    ];
+    return ZDeviceBar(
+      devices: choices,
+      selectedId: _autoDeviceId,
+      onChanged: (id) => setState(() => _autoDeviceId = id),
+      emptyLabel: tr(context, 'sched.noDevices'),
     );
   }
 
-  /// Device automations: device picker + the shared pane. The pane handles
-  /// its own unavailable/error/empty states (with local-send guidance).
-  Widget _serverSection(BuildContext context, List<Device> devices) {
-    if (devices.isEmpty) {
-      return Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Text(tr(context, 'sched.noDevices'),
-              style: ZType.body.copyWith(color: ZInk.muted(context))),
-        ),
-      );
-    }
-    final session = widget.hub.sessionOf(_autoDeviceId!);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        DropdownField<String>(
-          key: ValueKey('auto-device-$_autoDeviceId'),
-          value: _autoDeviceId,
-          decoration: InputDecoration(
-            labelText: tr(context, 'sched.device'),
-            suffixIcon:
-                const Icon(ZSymbols.desktop_windows, size: 18),
-          ),
-          items: [
-            for (final d in devices)
-              DropdownMenuItem(
-                value: d.id,
-                child: Text(deviceDisplayName(context, d.label)),
-              ),
-          ],
-          onChanged: (v) => setState(() => _autoDeviceId = v ?? _autoDeviceId),
-        ),
-        const SizedBox(height: 8),
-        AutomationsPane(
-          key: ValueKey('auto-pane-$_autoDeviceId'),
-          session: session,
-          compact: true,
-          onRetry: () => widget.hub.syncWith(widget.devices.devices),
-        ),
-      ],
+  ZDeviceChoice _choiceFor(BuildContext context, Device d) {
+    final (status, tone) = deviceStatusMeta(context, widget.hub.sessionOf(d.id));
+    return ZDeviceChoice(
+      id: d.id,
+      label: deviceDisplayName(context, d.label),
+      statusLabel: status,
+      statusTone: tone,
     );
   }
 
-  Widget _itemCard(ScheduledMessage m) {
+  /// One scheduled message as a group row: status icon in the slot, device
+  /// name as the title, message as the subtitle, time · relative · status as
+  /// the footer (status tone-colored), delete button at the tail.
+  Widget _itemRow(ScheduledMessage m) {
     final (label, color) = m.sent
         ? (tr(context, 'sched.sent'), ZInk.successTone(context))
         : m.attempts >= MessageScheduler.maxAttempts
             ? (tr(context, 'sched.failed'), ZInk.dangerTone(context))
             : (tr(context, 'sched.pending'), ZInk.accent(context));
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(ZSymbols.schedule, size: 14, color: color),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                            deviceDisplayName(context, m.deviceLabel),
-                            style: ZType.bodyStrong,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(label,
-                          style: ZType.caption.copyWith(
-                              fontWeight: FontWeight.w500,
-                              color: color,
-                          )),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Text(m.text,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style:
-                          ZType.sub.copyWith(color: ZInk.muted(context))),
-                  const SizedBox(height: 4),
-                  Text(
-                    m.sent
-                        ? _fmtDateTime(m.fireAt)
-                        : '${_fmtDateTime(m.fireAt)} · ${relativeTime(context, m.fireAt)}',
-                    style:
-                        ZType.caption.copyWith(color: ZInk.ghost(context)),
-                  ),
-                  if (m.lastError != null && !m.sent)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        m.lastError!,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: ZType.caption
-                            .copyWith(color: ZInk.dangerTone(context)),
-                      ),
-                    ),
-                ],
+    final meta = m.sent
+        ? _fmtDateTime(m.fireAt)
+        : '${_fmtDateTime(m.fireAt)} · ${relativeTime(context, m.fireAt)}';
+    return ZSettingsRow(
+      icon: ZSymbols.schedule,
+      iconColor: color,
+      title: deviceDisplayName(context, m.deviceLabel),
+      subtitle: m.text,
+      footer: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Flexible(
+                child: Text(
+                  meta,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: ZType.caption.copyWith(color: ZInk.faint(context)),
+                ),
               ),
+              Text(
+                ' · ',
+                style: ZType.caption.copyWith(color: ZInk.faint(context)),
+              ),
+              Text(
+                label,
+                maxLines: 1,
+                style: ZType.caption.copyWith(
+                  fontWeight: FontWeight.w500,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+          if (m.lastError != null && !m.sent)
+            Text(
+              m.lastError!,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: ZType.caption.copyWith(color: ZInk.dangerTone(context)),
             ),
-            IconButton(
-              icon: Icon(ZSymbols.delete,
-                  size: 18, color: ZInk.faint(context)),
-              onPressed: () => widget.store.remove(m.id),
-            ),
-          ],
-        ),
+        ],
+      ),
+      trailing: IconButton(
+        icon: Icon(ZSymbols.delete, size: 18, color: ZInk.faint(context)),
+        tooltip: tr(context, 'devices.menu.delete'),
+        onPressed: () => widget.store.remove(m.id),
       ),
     );
   }

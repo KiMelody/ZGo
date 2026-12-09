@@ -254,6 +254,7 @@ const _zh = {
   'common.close': '关闭',
   'common.retryLater': '稍后重试',
   'common.retry': '重试',
+  'common.refresh': '刷新',
   'common.save': '保存',
   // ---- webRemoteControl failure states ----
   'remote.failure.session-not-found': '当前 Web 远程控制链接已经失效，请回到桌面端重新开启一次。',
@@ -1146,6 +1147,7 @@ const _zh = {
   'settings.data': '数据',
   'settings.usageStats': '使用统计',
   'settings.usageStatsHint': '仅保存在本机',
+  'settings.more': '更多',
 
   // ---- Plan (z.ai billing plane, account-level quotas) ----
   'plan.section': '套餐',
@@ -1429,6 +1431,7 @@ const _zh = {
   'deskSet.autoArchive': '自动归档旧任务',
   'deskSet.autoArchiveHint': '符合条件的已完成任务在保留期后自动归档',
   'deskSet.autoArchiveDays': '\$0 天',
+  'deskSet.autoArchiveRetention': '保留期',
   'deskSet.showReasoning': '显示思考过程',
   'deskSet.showReasoningHint': '在消息流中显示模型的推理过程',
   'providers.title': '模型设置',
@@ -1441,6 +1444,8 @@ const _zh = {
   'providers.apiFormat': 'API 格式',
   'providers.baseUrl': 'Base URL',
   'providers.apiKey': 'API Key（可选）',
+  'providers.apiKeyShow': '显示 API Key',
+  'providers.apiKeyHide': '隐藏 API Key',
   'providers.models': '模型 ID（逗号分隔）',
   'providers.modelsHint': 'GLM-5.2, GLM-5-Turbo',
   'providers.modelsCount': '\$0 个模型',
@@ -2135,6 +2140,7 @@ const _en = {
   'common.close': 'Close',
   'common.retryLater': 'Retry later',
   'common.retry': 'Retry',
+  'common.refresh': 'Refresh',
   'common.save': 'Save',
   // ---- webRemoteControl failure states ----
   'remote.failure.session-not-found':
@@ -3102,6 +3108,7 @@ const _en = {
   'settings.data': 'Data',
   'settings.usageStats': 'Usage statistics',
   'settings.usageStatsHint': 'Stored on this device only',
+  'settings.more': 'More',
 
   // ---- Plan (z.ai billing plane, account-level quotas) ----
   'plan.section': 'Coding plan',
@@ -3407,6 +3414,7 @@ const _en = {
   'deskSet.autoArchive': 'Auto-archive old tasks',
   'deskSet.autoArchiveHint': 'Archive eligible completed tasks after the retention window',
   'deskSet.autoArchiveDays': '\$0 days',
+  'deskSet.autoArchiveRetention': 'Retention',
   'deskSet.showReasoning': 'Show reasoning',
   'deskSet.showReasoningHint': 'Show the model\'s reasoning in the message stream',
   'providers.title': 'Model settings',
@@ -3420,6 +3428,8 @@ const _en = {
   'providers.apiFormat': 'API format',
   'providers.baseUrl': 'Base URL',
   'providers.apiKey': 'API Key (optional)',
+  'providers.apiKeyShow': 'Show API key',
+  'providers.apiKeyHide': 'Hide API key',
   'providers.models': 'Model IDs (comma-separated)',
   'providers.modelsHint': 'GLM-5.2, GLM-5-Turbo',
   'providers.modelsCount': '\$0 models',

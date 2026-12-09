@@ -12,6 +12,11 @@ import 'model_option_field.dart';
 import 'remote_page.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
+import 'widgets/device_bar.dart';
+import 'widgets/device_name.dart';
+import 'widgets/device_status.dart';
+import 'widgets/page_frame.dart';
+import 'widgets/section_status.dart';
 
 /// Off-peak tasks (闲时任务) of one device: free queued runs executed in
 /// compute-rich windows (Coding Plan only, monthly quota). Results open
@@ -227,109 +232,137 @@ class _OffPeakPageState extends State<OffPeakPage>
 
   @override
   Widget build(BuildContext context) {
-    final session = _session;
-    return Scaffold(
-      appBar: AppBar(
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(widget.device.label,
-                style: ZType.heading),
-            Text(tr(context, 'op.subtitle'),
-                style: ZType.caption.copyWith(color: ZInk.faint(context))),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: tr(context, 'tasks.retry'),
-            icon: const Icon(ZSymbols.refresh),
-            onPressed: _load,
-          ),
-        ],
-        // Two-pane layout: 设置 / 历史.
-        bottom: TabBar(
-          controller: _tabs,
-          onTap: (_) => HapticFeedback.selectionClick(),
-          tabs: [
-            Tab(text: tr(context, 'op.tab.settings')),
-            Tab(text: tr(context, 'op.tab.history')),
-          ],
-        ),
-      ),
-      floatingActionButton: _tabs.index == 0
-          ? FloatingActionButton.extended(
-              heroTag: 'offpeak-add',
-              onPressed: _showAddSheet,
-              icon: const Icon(ZSymbols.add),
-              label: Text(tr(context, 'op.add')),
-            )
-          : null,
-      body: AnimatedBuilder(
-        animation: Listenable.merge([widget.hub, _tabs]),
-        builder: (context, _) {
-          if (session == null ||
-              session.status == DeviceStatus.disconnected ||
-              session.status == DeviceStatus.error) {
-            return _centerNote(context, tr(context, 'op.unavailable.title'),
-                tr(context, 'op.unavailable.body'));
-          }
-          if (_loading && _tasks.isEmpty) {
-            return Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const CircularProgressIndicator(),
-                  const SizedBox(height: 16),
-                  Text(tr(context, 'op.loading'),
-                      style: ZType.body.copyWith(color: ZInk.faint(context))),
-                ],
+    // The frame itself reacts to the hub and the tabs: the read-only device
+    // bar's status line and the add FAB must track connection/tab changes,
+    // not only the content subtree.
+    return AnimatedBuilder(
+      animation: Listenable.merge([widget.hub, _tabs]),
+      builder: (context, _) {
+        final session = _session;
+        // A host override that is not the real session carries no connection
+        // stage or running count, so the bar shows the name alone instead of
+        // a guessed status line.
+        final meta = session is DeviceSession
+            ? deviceStatusMeta(context, session)
+            : null;
+        return ZPageFrame(
+          appBar: AppBar(
+            title: Text(tr(context, 'op.title')),
+            actions: [
+              IconButton(
+                tooltip: tr(context, 'tasks.retry'),
+                icon: const Icon(ZSymbols.refresh),
+                onPressed: _load,
               ),
-            );
-          }
-          final view =
-              _tabs.index == 0 ? _settingsView(context) : _historyView(context);
-          return Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: zContentMaxWidth),
-              child: RefreshIndicator(onRefresh: _load, child: view),
-            ),
-          );
-        },
-      ),
+            ],
+          ),
+          description: Text(tr(context, 'op.subtitle'),
+              style: ZType.caption.copyWith(color: ZInk.faint(context))),
+          deviceBar: ZDeviceBar(
+            devices: [
+              ZDeviceChoice(
+                id: widget.device.id,
+                label: deviceDisplayName(context, widget.device.label),
+                statusLabel: meta?.$1,
+                statusTone: meta?.$2,
+              ),
+            ],
+            selectedId: widget.device.id,
+            // null = read-only bar: this page is tied to one device.
+            onChanged: null,
+            emptyLabel: tr(context, 'sched.noDevices'),
+          ),
+          // Two-pane layout: 设置 / 历史, now below the device context
+          // (description → deviceBar → TabBar → content) and outside the
+          // AppBar.
+          header: TabBar(
+            controller: _tabs,
+            onTap: (_) => HapticFeedback.selectionClick(),
+            tabs: [
+              Tab(text: tr(context, 'op.tab.settings')),
+              Tab(text: tr(context, 'op.tab.history')),
+            ],
+          ),
+          floatingActionButton: _tabs.index == 0
+              ? FloatingActionButton.extended(
+                  heroTag: 'offpeak-add',
+                  onPressed: _showAddSheet,
+                  icon: const Icon(ZSymbols.add),
+                  label: Text(tr(context, 'op.add')),
+                )
+              : null,
+          child: Builder(
+            builder: (context) {
+              if (session == null ||
+                  session.status == DeviceStatus.disconnected ||
+                  session.status == DeviceStatus.error) {
+                return ZEmptyState(
+                  icon: ZSymbols.cloud_off,
+                  title: tr(context, 'op.unavailable.title'),
+                  hint: tr(context, 'op.unavailable.body'),
+                  actionLabel: tr(context, 'tasks.retry'),
+                  onAction: () => widget.hub.ensure(widget.device),
+                );
+              }
+              if (_loading && _tasks.isEmpty) {
+                // Landscape leaves ~60dp above the FAB while the loading
+                // column is ~72dp: scroll instead of overflowing.
+                return LayoutBuilder(
+                  builder: (context, constraints) => SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints:
+                          BoxConstraints(minHeight: constraints.maxHeight),
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const CircularProgressIndicator(),
+                            const SizedBox(height: 16),
+                            Text(tr(context, 'op.loading'),
+                                style: ZType.body
+                                    .copyWith(color: ZInk.faint(context))),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }
+              final view = _tabs.index == 0
+                  ? _settingsView(context)
+                  : _historyView(context);
+              return RefreshIndicator(onRefresh: _load, child: view);
+            },
+          ),
+        );
+      },
     );
   }
 
-  /// 设置 tab: subscriber banner, quota header and the active queue.
+  /// 设置 tab: subscriber banner, quota header and the active queue. Blocks
+  /// (banner / quota / failure line / cards / empty state) are one card step
+  /// (8) apart, whatever subset renders.
   Widget _settingsView(BuildContext context) {
     final active = _tasks.where((t) => !t.terminal).toList();
+    final quota = _quotaHeader(context);
+    final blocks = <Widget>[
+      if ((_status?.entitled ?? true) && active.isEmpty && !_bannerDismissed)
+        _newTaskBanner(context),
+      if (quota != null) quota,
+      if (_error != null && _tasks.isEmpty)
+        Text(trP(context, 'op.loadFailed', [_error!]),
+            style: ZType.sub.copyWith(color: ZInk.dangerTone(context))),
+      if (active.isNotEmpty)
+        for (final t in active) _taskCard(t)
+      else
+        ZSectionStatus.empty(message: tr(context, 'op.empty')),
+    ];
     return ListView(
-      padding: zScreenPadding(context, bottom: 96),
+      padding: EdgeInsets.zero,
       children: [
-        if ((_status?.entitled ?? true) && active.isEmpty && !_bannerDismissed)
-          _newTaskBanner(context),
-        _quotaHeader(context),
-        if (_error != null && _tasks.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text(trP(context, 'op.loadFailed', [_error!]),
-                style: ZType.sub.copyWith(color: ZInk.dangerTone(context))),
-          ),
-        if (active.isNotEmpty)
-          for (final t in active) ...[
-            _taskCard(t),
-            const SizedBox(height: 8),
-          ]
-        else ...[
-          const SizedBox(height: 24),
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Text(tr(context, 'op.empty'),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: ZInk.muted(context))),
-            ),
-          ),
+        for (var i = 0; i < blocks.length; i++) ...[
+          if (i != 0) const SizedBox(height: 8),
+          blocks[i],
         ],
       ],
     );
@@ -338,22 +371,21 @@ class _OffPeakPageState extends State<OffPeakPage>
   /// 历史 tab: 指令 / 时长 / 时间 rows, each deletable.
   Widget _historyView(BuildContext context) {
     final history = _tasks.where((t) => t.terminal).toList();
+    if (history.isEmpty) {
+      return ListView(
+        padding: EdgeInsets.zero,
+        children: [
+          ZSectionStatus.empty(message: tr(context, 'op.history.empty')),
+        ],
+      );
+    }
     return ListView(
-      padding: zScreenPadding(context, bottom: 96),
+      padding: EdgeInsets.zero,
       children: [
-        if (history.isNotEmpty)
-          for (final t in history) ...[
-            _taskCard(t, historyRow: true),
-            const SizedBox(height: 8),
-          ]
-        else
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 48),
-              child: Text(tr(context, 'op.history.empty'),
-                  style: TextStyle(color: ZInk.muted(context))),
-            ),
-          ),
+        for (final t in history) ...[
+          _taskCard(t, historyRow: true),
+          const SizedBox(height: 8),
+        ],
       ],
     );
   }
@@ -363,7 +395,6 @@ class _OffPeakPageState extends State<OffPeakPage>
   Widget _newTaskBanner(BuildContext context) {
     return Card(
       color: Theme.of(context).colorScheme.secondaryContainer,
-      margin: const EdgeInsets.only(bottom: 8),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(ZSpacing.card, 6, 4, 10),
         child: Row(
@@ -380,6 +411,7 @@ class _OffPeakPageState extends State<OffPeakPage>
               ),
             ),
             IconButton(
+              tooltip: tr(context, 'common.close'),
               visualDensity: VisualDensity.compact,
               icon: const Icon(ZSymbols.close, size: 16),
               onPressed: () => setState(() => _bannerDismissed = true),
@@ -391,9 +423,9 @@ class _OffPeakPageState extends State<OffPeakPage>
   }
 
   /// 额度余量 + 最早可用 (page header).
-  Widget _quotaHeader(BuildContext context) {
+  Widget? _quotaHeader(BuildContext context) {
     final status = _status;
-    if (status == null) return const SizedBox.shrink();
+    if (status == null) return null;
     // ≥3.14 desktops answer the take-a-number probes → four-state header;
     // legacy desktops keep the quota/earliest/locked header verbatim.
     if (status.takeNumberSemantics) return _takeNumberHeader(context, status);
@@ -447,7 +479,7 @@ class _OffPeakPageState extends State<OffPeakPage>
         trP(context, 'op.earliest',
             [relativeTime(context, status.earliestAvailableAt!)]),
     ];
-    if (parts.isEmpty) return const SizedBox.shrink();
+    if (parts.isEmpty) return null;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(ZSpacing.card),
@@ -885,31 +917,6 @@ class _OffPeakPageState extends State<OffPeakPage>
         _ => (task.status, ZColors.neutral400),
       };
 
-  Widget _centerNote(BuildContext context, String title, String body) {
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(ZSpacing.emptyState),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(ZSymbols.cloud_off, size: 44, color: ZInk.ghost(context)),
-            const SizedBox(height: 16),
-            Text(title,
-                style: ZType.heading.copyWith(color: ZInk.solid(context))),
-            const SizedBox(height: 8),
-            Text(body,
-                textAlign: TextAlign.center,
-                style: ZType.body.copyWith(color: ZInk.faint(context))),
-            const SizedBox(height: 20),
-            FilledButton(
-              onPressed: () => widget.hub.ensure(widget.device),
-              child: Text(tr(context, 'tasks.retry')),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 /// Create/Edit form (bottom sheet): 标题 → 指令 → 模型 → 思考等级 →
@@ -1183,7 +1190,7 @@ class _OffPeakSheetState extends State<OffPeakSheet> {
                       ? tr(context, 'op.edit.hint')
                       : tr(context, 'op.hint'),
                   style: ZType.caption.copyWith(color: ZInk.muted(context))),
-              const SizedBox(height: 12),
+              const SizedBox(height: 16),
               if (!editing)
                 Wrap(
                   spacing: 8,
@@ -1199,7 +1206,7 @@ class _OffPeakSheetState extends State<OffPeakSheet> {
                       ),
                   ],
                 ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 16),
               TextField(
                 controller: _title,
                 decoration: InputDecoration(

@@ -7,6 +7,8 @@ import '../state/device_session.dart';
 import 'model_option_field.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
+import 'widgets/page_frame.dart';
+import 'widgets/settings_group.dart';
 
 /// Global new-task defaults (PRD 09-28): default collaboration mode,
 /// model, and thought level applied to new conversations (and local
@@ -42,9 +44,9 @@ class _NewTaskDefaultsPageState extends State<NewTaskDefaultsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return ZPageFrame(
       appBar: AppBar(title: Text(tr(context, 'ntd.title'))),
-      body: AnimatedBuilder(
+      child: AnimatedBuilder(
         animation: _ui,
         builder: (context, _) {
           final prepModes = _modeOptions;
@@ -57,37 +59,34 @@ class _NewTaskDefaultsPageState extends State<NewTaskDefaultsPage> {
                 (v, tr(context, 'chat.mode.$v')),
           ];
           return ListView(
-            padding: const EdgeInsets.all(ZSpacing.screen),
+            padding: EdgeInsets.zero,
             children: [
               _modeCard(context, modeChoices),
               const SizedBox(height: ZSpacing.cardGap),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    children: [
-                      ModelOptionField(
-                        loadOptions: widget.session.prepareWorkspace,
-                        optionId: 'model',
-                        labelText: tr(context, 'ntd.model'),
-                        noneLabel: tr(context, 'ntd.followDesktop'),
-                        value:
-                            _ui.newTaskModel.isEmpty ? null : _ui.newTaskModel,
-                        onChanged: (v) => _ui.setNewTaskModel(v ?? ''),
-                      ),
-                      const SizedBox(height: 16),
-                      ModelOptionField(
-                        loadOptions: widget.session.prepareWorkspace,
-                        optionId: 'thought_level',
-                        labelText: tr(context, 'ntd.thought'),
-                        noneLabel: tr(context, 'ntd.followDesktop'),
-                        value: _ui.newTaskThought.isEmpty
-                            ? null
-                            : _ui.newTaskThought,
-                        onChanged: (v) => _ui.setNewTaskThought(v ?? ''),
-                      ),
-                    ],
-                  ),
+              ZSettingsCard(
+                child: Column(
+                  children: [
+                    ModelOptionField(
+                      loadOptions: widget.session.prepareWorkspace,
+                      optionId: 'model',
+                      labelText: tr(context, 'ntd.model'),
+                      noneLabel: tr(context, 'ntd.followDesktop'),
+                      value:
+                          _ui.newTaskModel.isEmpty ? null : _ui.newTaskModel,
+                      onChanged: (v) => _ui.setNewTaskModel(v ?? ''),
+                    ),
+                    const SizedBox(height: 16),
+                    ModelOptionField(
+                      loadOptions: widget.session.prepareWorkspace,
+                      optionId: 'thought_level',
+                      labelText: tr(context, 'ntd.thought'),
+                      noneLabel: tr(context, 'ntd.followDesktop'),
+                      value: _ui.newTaskThought.isEmpty
+                          ? null
+                          : _ui.newTaskThought,
+                      onChanged: (v) => _ui.setNewTaskThought(v ?? ''),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -111,31 +110,21 @@ class _NewTaskDefaultsPageState extends State<NewTaskDefaultsPage> {
   /// fallback. Labels reuse the chat sheet's `chat.mode.*` entries; the
   /// cleared choice is "follow the desktop".
   Widget _modeCard(BuildContext context, List<(String, String)> choices) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(tr(context, 'ntd.mode'), style: ZType.body),
-            RadioGroup<String>(
-              groupValue: _ui.newTaskMode,
-              onChanged: (v) {
-                if (v != null) _ui.setNewTaskMode(v);
-              },
-              child: Column(
-                children: [
-                  for (final (v, label) in choices)
-                    RadioListTile<String>(
-                      value: v,
-                      title: Text(label, style: ZType.body),
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                ],
-              ),
+    return RadioGroup<String>(
+      groupValue: _ui.newTaskMode,
+      onChanged: (v) {
+        if (v != null) _ui.setNewTaskMode(v);
+      },
+      child: ZSettingsGroup(
+        title: tr(context, 'ntd.mode'),
+        children: [
+          for (final (v, label) in choices)
+            ZSettingsRadioRow<String>(
+              value: v,
+              title: label,
+              onChanged: (value) => _ui.setNewTaskMode(value),
             ),
-          ],
-        ),
+        ],
       ),
     );
   }

@@ -165,15 +165,19 @@ const double zContentMaxWidth = 848;
 /// landscape). Portrait on a notch-free device sees inset = 0, i.e. the
 /// exact pre-safe-area numbers. Pages whose body uses a different fixed
 /// edge pass [top] / [horizontal] to keep their portrait numbers.
+///
+/// [includeBottomInset] defaults to false so every existing caller keeps its
+/// portrait numbers; page frames opt in to add the bottom gesture-bar inset.
 EdgeInsets zScreenPadding(
   BuildContext context, {
   double? top,
   double bottom = 0,
   double horizontal = ZSpacing.screen,
+  bool includeBottomInset = false,
 }) {
   final pad = MediaQuery.paddingOf(context);
   return EdgeInsets.fromLTRB(horizontal + pad.left, top ?? ZSpacing.screen,
-      horizontal + pad.right, bottom);
+      horizontal + pad.right, bottom + (includeBottomInset ? pad.bottom : 0));
 }
 
 /// Corner-radius ladder — the only radius values allowed in `lib/ui/`.
@@ -893,6 +897,26 @@ ThemeData _base(ColorScheme scheme, Color background, Color card,
       iconColor: foreground,
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(ZRadius.field)),
+    ),
+    // Unified TabBar (search page, off-peak settings/history): selected
+    // label is the solid ink at bodyStrong, unselected rides the secondary
+    // tone at body, the indicator hugs the label and the Material divider is
+    // gone. The unselected light tone is neutral600 (the [ZInk.soft] value,
+    // 6.8:1 on the page background) instead of neutral500 (4.1:1 — below AA
+    // for 15sp text); dark keeps neutral400 (7.4:1). _base() has no
+    // BuildContext, so the light branch takes the [ZInk.soft] value and the
+    // dark branch the [ZInk.muted] value.
+    tabBarTheme: TabBarThemeData(
+      labelColor: foreground,
+      unselectedLabelColor: scheme.brightness == Brightness.dark
+          ? ZColors.neutral400
+          : ZColors.neutral600,
+      labelStyle: ZType.bodyStrong,
+      unselectedLabelStyle: ZType.body,
+      indicatorColor: brandFill,
+      indicatorSize: TabBarIndicatorSize.label,
+      dividerColor: Colors.transparent,
+      dividerHeight: 0,
     ),
     // The four add-FABs (devices / providers / off-peak / scheduled, all
     // "add" primary actions): the scheme leaves primaryContainer unset, so

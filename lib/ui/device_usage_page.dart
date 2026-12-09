@@ -13,6 +13,8 @@ import 'usage/usage_limit_row.dart';
 import 'usage/usage_model_ring.dart';
 import 'usage/usage_stat_grid.dart';
 import 'usage/usage_trend_chart.dart';
+import 'widgets/page_frame.dart';
+import 'widgets/section_status.dart';
 
 /// IANA `Etc/GMT` zone name for the device's UTC offset, for the
 /// `getAppUsageSnapshot {timeZone}` argument: the desktop resolves it via
@@ -256,27 +258,23 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return ZPageFrame(
       appBar: AppBar(
         title: Text(tr(context, 'usageRpc.title')),
         actions: [
           IconButton(
             icon: const Icon(ZSymbols.refresh),
+            tooltip: tr(context, 'common.refresh'),
             onPressed: () => _load(force: true),
           ),
         ],
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: zContentMaxWidth),
-          child: RefreshIndicator(
-            onRefresh: () async {
-              await _load(force: true);
-              await _loadAppUsage();
-            },
-            child: _buildEntitlementBody(),
-          ),
-        ),
+      child: RefreshIndicator(
+        onRefresh: () async {
+          await _load(force: true);
+          await _loadAppUsage();
+        },
+        child: _buildEntitlementBody(),
       ),
     );
   }
@@ -317,26 +315,11 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
       default:
         message = trP(context, 'usageRpc.loadFailed', [view.error ?? '-']);
     }
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 32),
-            child: Text(
-              message,
-              textAlign: TextAlign.center,
-              style: ZType.body.copyWith(color: ZInk.muted(context)),
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextButton.icon(
-            icon: const Icon(ZSymbols.refresh, size: 16),
-            onPressed: () => _load(force: true),
-            label: Text(tr(context, 'tasks.retry')),
-          ),
-        ],
-      ),
+    return ZEmptyState(
+      icon: ZSymbols.cloud_off,
+      title: message,
+      actionLabel: tr(context, 'tasks.retry'),
+      onAction: () => _load(force: true),
     );
   }
 
@@ -351,7 +334,7 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
       // than the viewport, and a lazy sliver would leave the entitlement
       // cards below it unbuilt.
       child: SingleChildScrollView(
-        padding: zScreenPadding(context, bottom: ZSpacing.screen),
+        padding: EdgeInsets.zero,
         physics: const AlwaysScrollableScrollPhysics(),
         child: Column(
           children: [
@@ -419,7 +402,7 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
   }) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(ZSpacing.card),
         child: Row(
           children: [
             Container(
@@ -460,7 +443,7 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
   Widget _limitsCard(List? limits, Map<String, dynamic>? mcpAggregate) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(ZSpacing.card),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -484,7 +467,7 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
   Widget _subscriptionCard(List details) {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(ZSpacing.card),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -535,7 +518,7 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
     ].join(' · ');
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(ZSpacing.card),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -604,7 +587,7 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
     final pctText = left != null ? _fmtPct(left) : '${percentage ?? '-'}';
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(ZSpacing.card),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -691,7 +674,7 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
   Widget _resetCard() {
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(ZSpacing.card),
         child: ListenableBuilder(
           listenable: _reset,
           builder: (context, _) {
@@ -834,14 +817,14 @@ class _DeviceUsagePageState extends State<DeviceUsagePage> {
       if (_appLoading) {
         return const Card(
           child: Padding(
-            padding: EdgeInsets.all(16),
+            padding: EdgeInsets.all(ZSpacing.card),
             child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
           ),
         );
       }
       return Card(
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(ZSpacing.card),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

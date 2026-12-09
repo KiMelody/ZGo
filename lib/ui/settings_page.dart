@@ -17,6 +17,9 @@ import 'plan_page.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
 import 'usage_stats_page.dart';
+import 'widgets/page_frame.dart';
+import 'widgets/section_status.dart';
+import 'widgets/settings_group.dart';
 
 /// App settings: theme, language, native-list switch, plus links to
 /// usage stats and about.
@@ -194,58 +197,54 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     final theme = widget.theme;
     final ui = widget.ui;
-    return Scaffold(
-      appBar: AppBar(title: Text(tr(context, 'settings.title'))),
-      body: AnimatedBuilder(
-        animation: Listenable.merge([theme, ui, widget.quotaWatch, widget.plan]),
-        builder: (context, _) => Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: zContentMaxWidth),
-            child: ListView(
-              // The 16px content edge lives on the section rows below; the
-              // body frame only adds the landscape safe-area inset.
-              padding:
-                  zScreenPadding(context, top: 8, bottom: 8, horizontal: 0),
+    return AnimatedBuilder(
+      // The frame lives inside the builder so the AppBar title follows a
+      // live language switch (the provider does not notify on locale).
+      animation: Listenable.merge([theme, ui, widget.quotaWatch, widget.plan]),
+      builder: (context, _) => ZPageFrame(
+        appBar: AppBar(title: Text(tr(context, 'settings.title'))),
+        child: ListView(
+          // All page insets come from the frame; groups own only their
+          // label rhythm (design 2.2 / 2.7).
+          padding: EdgeInsets.zero,
+          children: [
+            ZSettingsGroup(
+              title: tr(context, 'settings.appearance'),
               children: [
-                _header(context, tr(context, 'settings.appearance')),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: [
-                      Text(tr(context, 'settings.theme')),
-                      const Spacer(),
-                      SegmentedButton<ThemeMode>(
-                        segments: [
-                          ButtonSegment(
-                            value: ThemeMode.dark,
-                            label: Text(tr(context, 'settings.theme.dark')),
-                          ),
-                          ButtonSegment(
-                            value: ThemeMode.light,
-                            label: Text(tr(context, 'settings.theme.light')),
-                          ),
-                          ButtonSegment(
-                            value: ThemeMode.system,
-                            label: Text(tr(context, 'settings.theme.system')),
-                          ),
-                        ],
-                        selected: {theme.mode},
-                        onSelectionChanged: (s) {
-                          HapticFeedback.selectionClick();
-                          theme.setMode(s.first);
-                        },
-                        showSelectedIcon: false,
+                ZSettingsControlRow(
+                  icon: ZSymbols.brightness_2,
+                  title: tr(context, 'settings.theme'),
+                  wrapWidth: 360,
+                  control: SegmentedButton<ThemeMode>(
+                    segments: [
+                      ButtonSegment(
+                        value: ThemeMode.dark,
+                        label: Text(tr(context, 'settings.theme.dark')),
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.light,
+                        label: Text(tr(context, 'settings.theme.light')),
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.system,
+                        label: Text(tr(context, 'settings.theme.system')),
                       ),
                     ],
+                    selected: {theme.mode},
+                    onSelectionChanged: (s) {
+                      HapticFeedback.selectionClick();
+                      theme.setMode(s.first);
+                    },
+                    showSelectedIcon: false,
                   ),
                 ),
                 // Dark-only switch: in light mode the control is disabled
                 // (the hint copy states the scope) but the persisted value
                 // is kept so toggling back to dark restores it.
-                SwitchListTile(
-                  secondary: const Icon(ZSymbols.brightness_2),
-                  title: Text(tr(context, 'settings.theme.oled')),
-                  subtitle: Text(tr(context, 'settings.theme.oledHint')),
+                ZSettingsSwitchRow(
+                  icon: ZSymbols.dark_mode,
+                  title: tr(context, 'settings.theme.oled'),
+                  subtitle: tr(context, 'settings.theme.oledHint'),
                   value: theme.oledBlack,
                   onChanged: theme.mode == ThemeMode.light
                       ? null
@@ -254,139 +253,122 @@ class _SettingsPageState extends State<SettingsPage> {
                           theme.setOledBlack(v);
                         },
                 ),
-                _header(context, tr(context, 'settings.general')),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: [
-                      Text(tr(context, 'settings.language')),
-                      const Spacer(),
-                      SegmentedButton<String>(
-                        segments: [
-                          ButtonSegment(
-                            value: 'zh-CN',
-                            label: Text(tr(context, 'settings.language.zh')),
-                          ),
-                          ButtonSegment(
-                            value: 'en-US',
-                            label: Text(tr(context, 'settings.language.en')),
-                          ),
-                        ],
-                        selected: {ui.locale},
-                        onSelectionChanged: (s) {
-                          HapticFeedback.selectionClick();
-                          ui.setLocale(s.first);
-                        },
-                        showSelectedIcon: false,
+              ],
+            ),
+            ZSettingsGroup(
+              title: tr(context, 'settings.general'),
+              children: [
+                ZSettingsControlRow(
+                  icon: ZSymbols.swap_horiz,
+                  title: tr(context, 'settings.language'),
+                  control: SegmentedButton<String>(
+                    segments: [
+                      ButtonSegment(
+                        value: 'zh-CN',
+                        label: Text(tr(context, 'settings.language.zh')),
+                      ),
+                      ButtonSegment(
+                        value: 'en-US',
+                        label: Text(tr(context, 'settings.language.en')),
                       ),
                     ],
+                    selected: {ui.locale},
+                    onSelectionChanged: (s) {
+                      HapticFeedback.selectionClick();
+                      ui.setLocale(s.first);
+                    },
+                    showSelectedIcon: false,
                   ),
                 ),
-                SwitchListTile(
-                  secondary: const Icon(ZSymbols.list_alt),
-                  title: Text(tr(context, 'settings.nativeList')),
-                  subtitle: Text(tr(context, 'settings.nativeListHint')),
+                ZSettingsSwitchRow(
+                  icon: ZSymbols.list_alt,
+                  title: tr(context, 'settings.nativeList'),
+                  subtitle: tr(context, 'settings.nativeListHint'),
                   value: ui.nativeListEnabled,
                   onChanged: (v) => ui.setNativeListEnabled(v),
                 ),
-                SwitchListTile(
-                  secondary: const Icon(ZSymbols.account_tree),
-                  title: Text(tr(context, 'settings.gitPanel')),
-                  subtitle: Text(tr(context, 'settings.gitPanelHint')),
+                ZSettingsSwitchRow(
+                  icon: ZSymbols.account_tree,
+                  title: tr(context, 'settings.gitPanel'),
+                  subtitle: tr(context, 'settings.gitPanelHint'),
                   value: ui.gitToolsPanelEnabled,
                   onChanged: (v) => ui.setGitToolsPanelEnabled(v),
                 ),
-                _header(context, tr(context, 'settings.notifications')),
-                SwitchListTile(
-                  secondary: const Icon(ZSymbols.notifications),
-                  title: Text(tr(context, 'settings.notifications')),
-                  subtitle: Text(tr(context, 'settings.notificationsHint')),
+              ],
+            ),
+            ZSettingsGroup(
+              title: tr(context, 'settings.notifications'),
+              children: [
+                ZSettingsSwitchRow(
+                  icon: ZSymbols.notifications,
+                  title: tr(context, 'settings.notifications'),
+                  subtitle: tr(context, 'settings.notificationsHint'),
                   value: ui.notificationsEnabled,
                   onChanged: _setNotifications,
                 ),
                 if (ui.notificationsEnabled) ...[
-                  // Child rows share one indent (parent title +16): the
-                  // 24-wide invisible leading slot plus contentPadding
-                  // start 32 puts every child title on a single edge.
-                  SwitchListTile(
-                    secondary: const SizedBox(width: 24),
+                  // Child rows keep the icon slot empty so their titles stay
+                  // on the parent's axis; hierarchy comes from the dense
+                  // geometry (design 4.1).
+                  ZSettingsSwitchRow(
                     dense: true,
-                    contentPadding: const EdgeInsetsDirectional.only(
-                        start: 16 + ZSpacing.cardGap, end: 24),
-                    title: Text(tr(context, 'settings.notify.tasks')),
+                    title: tr(context, 'settings.notify.tasks'),
                     value: ui.notifyTasksEnabled,
                     onChanged: (v) => ui.setNotifyTasksEnabled(v),
                   ),
-                  SwitchListTile(
-                    secondary: const SizedBox(width: 24),
+                  ZSettingsSwitchRow(
                     dense: true,
-                    contentPadding: const EdgeInsetsDirectional.only(
-                        start: 16 + ZSpacing.cardGap, end: 24),
-                    title: Text(tr(context, 'settings.notify.offPeak')),
+                    title: tr(context, 'settings.notify.offPeak'),
                     value: ui.notifyOffPeakEnabled,
                     onChanged: (v) => ui.setNotifyOffPeakEnabled(v),
                   ),
-                  SwitchListTile(
-                    secondary: const SizedBox(width: 24),
+                  ZSettingsSwitchRow(
                     dense: true,
-                    contentPadding: const EdgeInsetsDirectional.only(
-                        start: 16 + ZSpacing.cardGap, end: 24),
-                    title: Text(tr(context, 'settings.notify.auto')),
+                    title: tr(context, 'settings.notify.auto'),
                     value: ui.notifyAutoEnabled,
                     onChanged: (v) => ui.setNotifyAutoEnabled(v),
                   ),
                   // Android-only foreground service (see KeepAliveService.kt):
                   // iOS/ohos hosts have no equivalent, so the row is hidden.
                   if (widget.keepalive.supported)
-                    SwitchListTile(
-                      secondary: const SizedBox(width: 24),
+                    ZSettingsSwitchRow(
                       dense: true,
-                      contentPadding: const EdgeInsetsDirectional.only(
-                          start: 16 + ZSpacing.cardGap, end: 24),
-                      title: Text(tr(context, 'settings.keepAlive')),
-                      subtitle: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(tr(context, 'settings.keepAliveHint')),
-                          if (ui.keepAliveEnabled) ...[
-                            const SizedBox(height: 4),
-                            _keepAliveStatus(context),
-                            const SizedBox(height: 4),
-                            Text(
-                              tr(context, 'settings.keepAlive.oemHint'),
-                              style:
-                                  ZType.sub.copyWith(color: ZInk.muted(context)),
-                            ),
-                          ],
-                        ],
-                      ),
+                      title: tr(context, 'settings.keepAlive'),
+                      subtitle: tr(context, 'settings.keepAliveHint'),
+                      footer: ui.keepAliveEnabled
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _keepAliveStatus(context),
+                                const SizedBox(height: ZListRow.gap),
+                                Text(
+                                  tr(context, 'settings.keepAlive.oemHint'),
+                                ),
+                              ],
+                            )
+                          : null,
                       value: ui.keepAliveEnabled,
                       onChanged: _setKeepAlive,
                     ),
                 ],
-                // Quota watch (Android-only persistent monitoring notice, PRD
-                // 09-19): the whole section rides the keep-alive support probe.
-                if (widget.keepalive.supported) ...[
-                  _header(context, tr(context, 'settings.quotaWatch.section')),
-                  SwitchListTile(
-                    secondary: const Icon(ZSymbols.monitor_heart),
-                    title: Text(tr(context, 'settings.quotaWatch')),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(tr(context, 'settings.quotaWatchHint')),
-                        if (ui.quotaWatchEnabled &&
+              ],
+            ),
+            // Quota watch (Android-only persistent monitoring notice, PRD
+            // 09-19): the whole section rides the keep-alive support probe.
+            if (widget.keepalive.supported)
+              ZSettingsGroup(
+                title: tr(context, 'settings.quotaWatch.section'),
+                children: [
+                  ZSettingsSwitchRow(
+                    icon: ZSymbols.monitor_heart,
+                    title: tr(context, 'settings.quotaWatch'),
+                    subtitle: tr(context, 'settings.quotaWatchHint'),
+                    footer: ui.quotaWatchEnabled &&
                             widget.quotaWatch?.snapshot.phase ==
-                                QuotaWatchPhase.noPlan) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            tr(context, 'settings.quotaWatch.noPlan'),
-                            style:
-                                ZType.sub.copyWith(color: ZInk.muted(context)),
-                          ),
-                        ],
-                      ],
-                    ),
+                                QuotaWatchPhase.noPlan
+                        ? Text(tr(context, 'settings.quotaWatch.noPlan'))
+                        : null,
                     value: ui.quotaWatchEnabled,
                     onChanged: (v) => ui.setQuotaWatchEnabled(v),
                   ),
@@ -394,29 +376,24 @@ class _SettingsPageState extends State<SettingsPage> {
                     // Direct resets ride the foreground service (R3); without
                     // it the notice only updates while the app is foregrounded.
                     if (!ui.keepAliveEnabled)
-                      Padding(
-                        padding: const EdgeInsets.only(
-                            left: 16 + ZSpacing.cardGap),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton(
-                            onPressed: () => _setKeepAlive(true),
-                            child: Text(
-                              tr(context, 'settings.quotaWatch.keepAliveGuide'),
-                            ),
-                          ),
+                      ZSettingsRow(
+                        dense: true,
+                        title: tr(
+                          context,
+                          'settings.quotaWatch.keepAliveGuide',
                         ),
+                        onTap: () => _setKeepAlive(true),
                       ),
-                    ListTile(
-                      leading: const SizedBox(width: 24),
+                    ZSettingsControlRow(
                       dense: true,
-                      contentPadding: const EdgeInsetsDirectional.only(
-                          start: 16 + ZSpacing.cardGap, end: 24),
-                      title: Text(tr(context, 'settings.quotaWatch.threshold')),
-                      subtitle: Text(trP(context, 'settings.quotaWatch.thresholdHint',
-                          ['${ui.quotaWatchThreshold}'])),
-                      trailing: SizedBox(
-                        width: 150,
+                      title: tr(context, 'settings.quotaWatch.threshold'),
+                      subtitle: trP(
+                        context,
+                        'settings.quotaWatch.thresholdHint',
+                        ['${ui.quotaWatchThreshold}'],
+                      ),
+                      control: SizedBox(
+                        width: ZSettingsControlRow.sliderWidth,
                         child: Slider(
                           value: ui.quotaWatchThreshold.toDouble(),
                           min: 5,
@@ -430,13 +407,11 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                       ),
                     ),
-                    ListTile(
-                      leading: const SizedBox(width: 24),
+                    ZSettingsControlRow(
                       dense: true,
-                      contentPadding: const EdgeInsetsDirectional.only(
-                          start: 16 + ZSpacing.cardGap, end: 24),
-                      title: Text(tr(context, 'settings.quotaWatch.interval')),
-                      trailing: SegmentedButton<int>(
+                      title: tr(context, 'settings.quotaWatch.interval'),
+                      wrapWidth: 360,
+                      control: SegmentedButton<int>(
                         segments: [
                           for (final minutes in const [1, 5, 15])
                             ButtonSegment(
@@ -453,53 +428,53 @@ class _SettingsPageState extends State<SettingsPage> {
                         showSelectedIcon: false,
                       ),
                     ),
-                    SwitchListTile(
-                      secondary: const SizedBox(width: 24),
+                    ZSettingsSwitchRow(
                       dense: true,
-                      contentPadding: const EdgeInsetsDirectional.only(
-                          start: 16 + ZSpacing.cardGap, end: 24),
-                      title: Text(tr(context, 'settings.quotaWatch.expiryReminder')),
-                      subtitle:
-                          Text(tr(context, 'settings.quotaWatch.expiryReminderHint')),
+                      title:
+                          tr(context, 'settings.quotaWatch.expiryReminder'),
+                      subtitle: tr(
+                        context,
+                        'settings.quotaWatch.expiryReminderHint',
+                      ),
                       value: ui.quotaWatchExpiryReminderEnabled,
-                      onChanged: (v) => ui.setQuotaWatchExpiryReminderEnabled(v),
+                      onChanged: (v) =>
+                          ui.setQuotaWatchExpiryReminderEnabled(v),
                     ),
                     // Per-type N4 leads (2026-09-20): meaningless while the
                     // reminder is off, so they ride its switch.
                     if (ui.quotaWatchExpiryReminderEnabled) ...[
-                      ListTile(
-                        leading: const SizedBox(width: 24),
+                      ZSettingsControlRow(
                         dense: true,
-                        contentPadding: const EdgeInsetsDirectional.only(
-                            start: 16 + ZSpacing.cardGap, end: 24),
-                        title: Text(tr(context, 'settings.quotaWatch.expiryLead5h')),
-                        trailing: SizedBox(
-                          width: 150,
+                        title: tr(context, 'settings.quotaWatch.expiryLead5h'),
+                        control: SizedBox(
+                          width: ZSettingsControlRow.sliderWidth,
                           child: Slider(
-                            value: ui.quotaWatchExpiryLeadFiveHourMinutes.toDouble(),
+                            value: ui
+                                .quotaWatchExpiryLeadFiveHourMinutes
+                                .toDouble(),
                             min: 5,
                             max: 60,
                             divisions: 11,
-                            label: trP(context, 'op.minutes',
-                                ['${ui.quotaWatchExpiryLeadFiveHourMinutes}']),
+                            label: trP(context, 'op.minutes', [
+                              '${ui.quotaWatchExpiryLeadFiveHourMinutes}'
+                            ]),
                             onChanged: (v) {
                               HapticFeedback.selectionClick();
-                              ui.setQuotaWatchExpiryLeadFiveHourMinutes(v.round());
+                              ui.setQuotaWatchExpiryLeadFiveHourMinutes(
+                                  v.round());
                             },
                           ),
                         ),
                       ),
-                      ListTile(
-                        leading: const SizedBox(width: 24),
+                      ZSettingsControlRow(
                         dense: true,
-                        contentPadding: const EdgeInsetsDirectional.only(
-                            start: 16 + ZSpacing.cardGap, end: 24),
                         title:
-                            Text(tr(context, 'settings.quotaWatch.expiryLeadWeek')),
-                        trailing: SizedBox(
-                          width: 150,
+                            tr(context, 'settings.quotaWatch.expiryLeadWeek'),
+                        control: SizedBox(
+                          width: ZSettingsControlRow.sliderWidth,
                           child: Slider(
-                            value: ui.quotaWatchExpiryLeadWeeklyHours.toDouble(),
+                            value:
+                                ui.quotaWatchExpiryLeadWeeklyHours.toDouble(),
                             min: 5,
                             max: 10,
                             divisions: 5,
@@ -515,51 +490,66 @@ class _SettingsPageState extends State<SettingsPage> {
                     ],
                   ],
                 ],
-                if (widget.plan != null) ...[
-                  _header(context, tr(context, 'plan.section')),
-                  ListTile(
-                    leading: const Icon(ZSymbols.card_membership),
-                    title: Text(tr(context, 'plan.section')),
-                    subtitle: Text(_planSubtitle(context)),
-                    trailing: const Icon(ZSymbols.chevron_right),
+              ),
+            ZSettingsGroup(
+              title: tr(context, 'settings.more'),
+              children: [
+                if (widget.plan != null)
+                  ZSettingsRow(
+                    icon: ZSymbols.card_membership,
+                    title: tr(context, 'plan.section'),
+                    subtitle: _planSubtitle(context),
+                    trailing: ZSettingsRow.tailIcon(
+                      context,
+                      ZSymbols.chevron_right,
+                    ),
                     onTap: () => Navigator.of(context).push(zRoute(
                       (_) => PlanPage(controller: widget.plan!),
                     )),
                   ),
-                ],
-                _header(context, tr(context, 'settings.data')),
-                ListTile(
-                  leading: const Icon(ZSymbols.bar_chart),
-                  title: Text(tr(context, 'settings.usageStats')),
-                  subtitle: Text(tr(context, 'settings.usageStatsHint')),
-                  trailing: const Icon(ZSymbols.chevron_right),
+                ZSettingsRow(
+                  icon: ZSymbols.bar_chart,
+                  title: tr(context, 'settings.usageStats'),
+                  subtitle: tr(context, 'settings.usageStatsHint'),
+                  trailing: ZSettingsRow.tailIcon(
+                    context,
+                    ZSymbols.chevron_right,
+                  ),
                   onTap: () => Navigator.of(context).push(zRoute(
                     (_) => UsageStatsPage(store: widget.store, ui: widget.ui),
                   )),
                 ),
-                ListTile(
-                  leading: const Icon(ZSymbols.system_update),
-                  title: Text(tr(context, 'settings.checkUpdate')),
+                ZSettingsRow(
+                  icon: ZSymbols.system_update,
+                  title: tr(context, 'settings.checkUpdate'),
                   trailing: _checking
                       ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(ZSymbols.chevron_right),
+                          width: ZSectionStatus.indicatorSize,
+                          height: ZSectionStatus.indicatorSize,
+                          child: CircularProgressIndicator(
+                            strokeWidth: ZSectionStatus.indicatorStrokeWidth,
+                          ),
+                        )
+                      : ZSettingsRow.tailIcon(
+                          context,
+                          ZSymbols.chevron_right,
+                        ),
                   onTap: _checkForUpdates,
                 ),
-                _header(context, tr(context, 'settings.about')),
-                ListTile(
-                  leading: const Icon(ZSymbols.info),
-                  title: Text(tr(context, 'settings.about')),
-                  trailing: const Icon(ZSymbols.chevron_right),
+                ZSettingsRow(
+                  icon: ZSymbols.info,
+                  title: tr(context, 'settings.about'),
+                  trailing: ZSettingsRow.tailIcon(
+                    context,
+                    ZSymbols.chevron_right,
+                  ),
                   onTap: () => Navigator.of(context).push(zRoute(
                     (_) => AboutPage(),
                   )),
                 ),
               ],
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -591,18 +581,9 @@ class _SettingsPageState extends State<SettingsPage> {
                 ? 'settings.keepAlive.running'
                 : 'settings.keepAlive.stopped',
           ),
-          style: ZType.sub.copyWith(color: ZInk.muted(context)),
-        ),
-      );
-
-  Widget _header(BuildContext context, String text) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 20, 16, 6),
-        child: Text(
-          text,
-          style: ZType.sub.copyWith(
-            fontWeight: FontWeight.w600,
-            color: ZInk.muted(context),
-          ),
+          style: snap.data == true
+              ? ZType.caption.copyWith(color: ZInk.successTone(context))
+              : null,
         ),
       );
 }

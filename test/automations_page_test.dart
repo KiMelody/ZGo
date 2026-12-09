@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,6 +14,9 @@ import 'package:zgo/ui/automations_page.dart';
 import 'package:zgo/ui/scheduled_page.dart';
 import 'package:zgo/ui/theme.dart';
 import 'package:zgo/ui/ui_settings.dart';
+import 'package:zgo/ui/widgets/device_bar.dart';
+import 'package:zgo/ui/widgets/dropdown_field.dart';
+import 'package:zgo/ui/widgets/section_status.dart';
 
 /// Fake device link: connected host whose automation port answers locally.
 class FakeAutomationHost implements AutomationHost {
@@ -31,12 +37,17 @@ class FakeAutomationHost implements AutomationHost {
   final List<(String, List<Object?>)> calls = [];
   Object Function(String method, List<Object?> args)? failWith;
 
+  /// List attempts, counted before [failWith] throws so a failed fetch still
+  /// records that the port was called again.
+  int listCalls = 0;
+
   FakeAutomationHost(this.status, [this.items = const []]);
 
   @override
   late final AutomationPort automation = AutomationPort(_call, newWire: false);
 
   Future<dynamic> _call(String method, List<Object?> args) async {
+    if (method.contains('list') || method.contains('List')) listCalls++;
     final fail = failWith;
     if (fail != null) {
       throw fail(method, args);
@@ -59,8 +70,73 @@ Widget wrap(Widget child, {String locale = 'zh-CN'}) => MaterialApp(
       home: Scaffold(body: child),
     );
 
+/// Automation host whose list call stays pending until [listGate] completes,
+/// so the pane renders its first loading frame.
+class _PendingListHost implements AutomationHost {
+  final Completer<List<Map<String, dynamic>>> listGate = Completer();
+
+  @override
+  DeviceStatus status = DeviceStatus.connected;
+
+  @override
+  late final AutomationPort automation = AutomationPort((method, args) {
+    if (method.toLowerCase().contains('list')) return listGate.future;
+    return Future<List<AutomationItem>>.value(const []);
+  }, newWire: false);
+
+  @override
+  Map<String, dynamic> get automationScope =>
+      const {'workspacePath': '/repo'};
+
+  @override
+  Future<WorkspacePrep> prepareWorkspace() async =>
+      WorkspacePrep.fromMap(const {});
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  Widget host(Widget page, {double textScale = 1.0}) => MaterialApp(
+        theme: buildLightTheme(),
+        darkTheme: buildDarkTheme(),
+        builder: (context, child) => CardTheme(
+          data: zCardTheme(Theme.of(context).brightness),
+          child: MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(textScale)),
+            child: UiSettingsProvider(settings: UiSettings(), child: child!),
+          ),
+        ),
+        home: page,
+      );
+
+  /// Two paired devices; the first carries an empty stored label so the
+  /// page-level bar exercises the `deviceDisplayName` fallback.
+  Future<(DeviceStore, Device, Device)> pageDevices() async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    SharedPreferences.setMockInitialValues({
+      'zgo_devices_v1': jsonEncode([
+        {
+          'id': 'dev-empty',
+          'label': '',
+          'url': 'https://zcode.z.ai/remote/v4?sid=a&hash=b&t=1&mid=m1',
+          'addedAt': now,
+          'sortOrder': 0,
+        },
+        {
+          'id': 'dev-laptop',
+          'label': 'laptop',
+          'url':
+              'https://zcode.z.ai/remote/v4?sid=c&hash=d&t=2&mid=m2&name=laptop',
+          'addedAt': now + 1,
+          'sortOrder': 1,
+        },
+      ]),
+    });
+    final store = DeviceStore();
+    await store.load();
+    return (store, store.devices[0], store.devices[1]);
+  }
 
   testWidgets('pane shows unavailable + fallback hint without a session',
       (WidgetTester tester) async {
@@ -403,5 +479,196 @@ void main() {
     expect(find.text('本地定时发送'), findsOneWidget);
     expect(find.text('请先添加可用设备'), findsOneWidget);
     expect(find.text('暂无定时消息'), findsOneWidget);
+  });
+
+  testWidgets('pane shows the shared loading status while listing',
+      (WidgetTester tester) async {
+    final host = _PendingListHost();
+
+    await tester.pumpWidget(wrap(AutomationsPane(session: host)));
+    await tester.pump();
+
+    expect(find.byType(ZSectionStatus), findsOneWidget);
+    final status = find.byType(ZSectionStatus);
+    expect(tester.getSize(status).height, 72);
+
+    host.listGate.complete(const []);
+    await tester.pumpAndSettle();
+    expect(find.byType(ZSectionStatus), findsNothing);
+  });
+
+  testWidgets('failed status retries the list itself, not the page onRetry',
+      (WidgetTester tester) async {
+    final host = FakeAutomationHost(DeviceStatus.connected)
+      ..failWith = (method, args) =>
+          StateError('probe failure: listAllAutomations');
+    var pageRetries = 0;
+
+    await tester.pumpWidget(
+        wrap(AutomationsPane(session: host, onRetry: () => pageRetries++)));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ZSectionStatus), findsOneWidget);
+    expect(find.textContaining('加载失败'), findsOneWidget);
+    expect(host.listCalls, 1);
+
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(host.listCalls, 2,
+        reason: 'retry re-fetches the list through the port');
+    expect(pageRetries, 0,
+        reason: 'the page-level connection re-sync must not be called');
+    expect(find.textContaining('加载失败'), findsOneWidget,
+        reason: 'the failing list still reports its own error');
+  });
+
+  testWidgets('a successful retry clears the failed status',
+      (WidgetTester tester) async {
+    final host = FakeAutomationHost(DeviceStatus.connected, [
+      {
+        'automationId': 'a1',
+        'title': '日报',
+        'prompt': '写日报',
+        'cronExpr': '0 9 * * *',
+        'enabled': true,
+      },
+    ])
+      ..failWith = (method, args) =>
+          StateError('probe failure: listAllAutomations');
+    var pageRetries = 0;
+
+    await tester.pumpWidget(
+        wrap(AutomationsPane(session: host, onRetry: () => pageRetries++)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('加载失败'), findsOneWidget);
+
+    host.failWith = null;
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ZSectionStatus), findsNothing);
+    expect(find.text('日报'), findsOneWidget);
+    expect(host.listCalls, 2);
+    expect(pageRetries, 0);
+  });
+
+  // ---------------------------------------------------- standalone page
+
+  testWidgets(
+      'standalone page: single-line title, description, device bar and '
+      'keyed pane switch', (tester) async {
+    final (store, empty, laptop) = await pageDevices();
+    final hub = DeviceSessionHub(nativeListEnabled: () => false);
+    await tester.pumpWidget(host(AutomationsPage(store: store, hub: hub)));
+    await tester.pumpAndSettle();
+
+    // AppBar carries one Text title; the subtitle sits in the page
+    // description slot below it.
+    final appBar = tester.widget<AppBar>(find.byType(AppBar));
+    expect(appBar.title, isA<Text>());
+    expect((appBar.title! as Text).data, '自动化');
+    expect(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.text('创建定时任务，或排队在闲时算力空闲时后台执行。'),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.text('创建定时任务，或排队在闲时算力空闲时后台执行。'),
+      findsOneWidget,
+    );
+
+    // The empty stored label resolves through deviceDisplayName; the old
+    // dropdown device picker is gone and the pane keeps the reload key.
+    expect(find.byType(ZDeviceBar), findsOneWidget);
+    expect(find.text('未命名设备'), findsOneWidget);
+    expect(find.byType(DropdownField), findsNothing);
+    expect(find.byKey(ValueKey('auto-${empty.id}')), findsOneWidget);
+
+    // Switch through the bar's picker: the pane rebuilds under the new key.
+    await tester.tap(find.text('未命名设备'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.text('laptop'),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(ValueKey('auto-${laptop.id}')), findsOneWidget);
+    expect(find.byKey(ValueKey('auto-${empty.id}')), findsNothing);
+  });
+
+  testWidgets('standalone page without devices: full-page empty state only',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final store = DeviceStore();
+    await store.load();
+    final hub = DeviceSessionHub(nativeListEnabled: () => false);
+    await tester.pumpWidget(host(AutomationsPage(store: store, hub: hub)));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ZDeviceBar), findsNothing);
+    expect(find.byType(AutomationsPane), findsNothing);
+    expect(find.text('请先添加可用设备'), findsOneWidget);
+    expect(
+      find.ancestor(
+        of: find.text('请先添加可用设备'),
+        matching: find.byType(ZEmptyState),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('重试'), findsNothing);
+  });
+
+  testWidgets('standalone page lays out at 360x800 without overflow',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final (store, _, _) = await pageDevices();
+    final hub = DeviceSessionHub(nativeListEnabled: () => false);
+    await tester.pumpWidget(host(AutomationsPage(store: store, hub: hub)));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ZDeviceBar), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'template picker title aligns with the first row title at 24dp',
+      (tester) async {
+    // Narrow phone surface: the M3 bottom sheet spans the full width, so
+    // the measured dx is the content inset itself (on wide surfaces the
+    // 640px sheet is centered and adds its own left offset).
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final host = FakeAutomationHost(DeviceStatus.connected);
+    await tester.pumpWidget(wrap(AutomationsPane(session: host)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('定时任务模板'));
+    await tester.pumpAndSettle();
+
+    final sheetTitle = find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.text('定时任务模板'),
+    );
+    final firstRowTitle = find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.text('每周回顾'),
+    );
+    expect(sheetTitle, findsOneWidget);
+    expect(firstRowTitle, findsOneWidget);
+
+    final titleDx = tester.getTopLeft(sheetTitle).dx;
+    final rowDx = tester.getTopLeft(firstRowTitle).dx;
+    expect(titleDx, closeTo(24, 0.01));
+    expect(rowDx, closeTo(24, 0.01));
+    expect(titleDx, closeTo(rowDx, 0.01));
+    expect(tester.takeException(), isNull);
   });
 }

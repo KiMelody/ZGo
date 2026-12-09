@@ -10,6 +10,9 @@ import 'package:zgo/ui/usage/usage_limit_row.dart';
 import 'package:zgo/ui/usage/usage_model_ring.dart';
 import 'package:zgo/ui/usage/usage_stat_grid.dart';
 import 'package:zgo/ui/usage/usage_trend_chart.dart';
+import 'package:zgo/ui/widgets/device_bar.dart';
+import 'package:zgo/ui/widgets/section_status.dart';
+import 'package:zgo/ui/widgets/settings_group.dart';
 
 import 'bundled_fonts.dart';
 
@@ -192,6 +195,192 @@ final List<(String, Widget Function())> _usageSurfaces = [
   ),
   // D6 codingPlan card (carries its own Card).
   ('CodingPlanUsageCard', () => CodingPlanUsageCard(snapshot: _codingPlan())),
+  // Shared subpage composition components (task 11-23, design §3): registered
+  // when the components land, ahead of the page migrations.
+  (
+    'ZSectionLabel',
+    () => const Padding(
+          padding: EdgeInsets.symmetric(horizontal: ZSpacing.screen),
+          child: ZSectionLabel(
+            text: 'Notifications and quota monitoring',
+            trailing: Text('Keep the app in the foreground and native lists on'),
+          ),
+        ),
+  ),
+  (
+    'ZSettingsRow',
+    () => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: ZSpacing.screen),
+          child: Card(
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                ZSettingsRow(
+                  icon: ZSymbols.brightness_2,
+                  title: 'Low quota threshold with a long title',
+                  subtitle:
+                      'Remind when the remaining quota drops below twenty percent',
+                  trailing: const Icon(
+                    ZSymbols.chevron_right,
+                    size: ZSettingsRow.trailingIconSize,
+                  ),
+                ),
+                const Divider(height: 1),
+                const ZSettingsRow(
+                  title: 'A second row without an icon',
+                  footer: Text(
+                    'Keep-alive service is running; disabling battery optimization is suggested',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+  ),
+  (
+    'ZSettingsSwitchRow',
+    () => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: ZSpacing.screen),
+          child: Card(
+            clipBehavior: Clip.antiAlias,
+            child: ZSettingsSwitchRow(
+              icon: ZSymbols.notifications,
+              title: 'Notifications for task status changes',
+              subtitle: 'Show a system notification when a task changes state',
+              value: true,
+              onChanged: (_) {},
+            ),
+          ),
+        ),
+  ),
+  (
+    'ZSettingsRadioRow',
+    () => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: ZSpacing.screen),
+          child: Card(
+            clipBehavior: Clip.antiAlias,
+            child: RadioGroup<String>(
+              groupValue: 'queue',
+              onChanged: (_) {},
+              child: ZSettingsRadioRow<String>(
+                icon: ZSymbols.radio_button_checked,
+                value: 'queue',
+                title: 'Queue follow-up messages while a turn is running',
+                subtitle:
+                    'Send automatically after the current turn finishes',
+                onChanged: (_) {},
+              ),
+            ),
+          ),
+        ),
+  ),
+  (
+    'ZSettingsControlRow',
+    () => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: ZSpacing.screen),
+          child: Card(
+            clipBehavior: Clip.antiAlias,
+            child: ZSettingsControlRow(
+              title: '5-hour coupon reminder lead time',
+              subtitle: 'Remind once before each coupon type expires',
+              control: SizedBox(
+                width: ZSettingsControlRow.sliderWidth,
+                child: Slider(value: 0.5, onChanged: (_) {}),
+              ),
+            ),
+          ),
+        ),
+  ),
+  // Three-segment control row (theme / quota interval): passes wrapWidth 360
+  // so it folds at 304 inner width instead of squeezing the segments.
+  (
+    'ZSettingsControlRow (three segments)',
+    () => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: ZSpacing.screen),
+          child: Card(
+            clipBehavior: Clip.antiAlias,
+            child: ZSettingsControlRow(
+              title: 'Refresh interval',
+              wrapWidth: 360,
+              control: SegmentedButton<int>(
+                segments: const [
+                  ButtonSegment(value: 5, label: Text('5 min')),
+                  ButtonSegment(value: 15, label: Text('15 min')),
+                  ButtonSegment(value: 30, label: Text('30 min')),
+                ],
+                selected: const {15},
+                onSelectionChanged: (_) {},
+                showSelectedIcon: false,
+              ),
+            ),
+          ),
+        ),
+  ),
+  (
+    'ZSectionStatus.loading',
+    () => const Padding(
+          padding: EdgeInsets.symmetric(horizontal: ZSpacing.screen),
+          child: TickerMode(
+            enabled: false,
+            child: ZSectionStatus.loading(),
+          ),
+        ),
+  ),
+  (
+    'ZSectionStatus.failed',
+    () => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: ZSpacing.screen),
+          child: ZSectionStatus.failed(
+            message: 'The automation list could not be loaded',
+            onRetry: () {},
+          ),
+        ),
+  ),
+  (
+    'ZSectionStatus.empty',
+    () => const Padding(
+          padding: EdgeInsets.symmetric(horizontal: ZSpacing.screen),
+          child: ZSectionStatus.empty(
+            message: 'No automations have been created for this device yet',
+          ),
+        ),
+  ),
+  (
+    'ZEmptyState',
+    () => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: ZSpacing.screen),
+          child: ZEmptyState(
+            icon: ZSymbols.cloud_off,
+            title: 'No automations for this device',
+            hint: 'Create an automation manually or start from a template.',
+            actionLabel: 'Create manually',
+            onAction: () {},
+          ),
+        ),
+  ),
+  (
+    'ZDeviceBar',
+    () => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: ZSpacing.screen),
+          child: ZDeviceBar(
+            devices: const [
+              ZDeviceChoice(
+                id: 'a',
+                label: 'GLM-Workstation-Enterprise-Edition',
+                statusLabel: 'Connected · ZCode 3.18.2',
+              ),
+              ZDeviceChoice(
+                id: 'b',
+                label: 'PMA110',
+                statusLabel: 'Offline',
+              ),
+            ],
+            selectedId: 'a',
+            onChanged: (_) {},
+            emptyLabel: 'No devices',
+          ),
+        ),
+  ),
 ];
 
 /// The narrow-screen report's own quota row (PRD 背景证据):

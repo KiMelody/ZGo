@@ -4,6 +4,8 @@ import '../protocol/channel_client.dart';
 import '../state/device_session.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
+import 'widgets/page_frame.dart';
+import 'widgets/settings_group.dart';
 
 /// Desktop settings reachable over the remote bridge
 /// (setting channel `get` / `update`). Only keys confirmed in the web
@@ -80,7 +82,7 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return ZPageFrame(
       appBar: AppBar(
         title: Text(tr(context, 'deskSet.title')),
         actions: [
@@ -93,30 +95,47 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
                   child: CircularProgressIndicator(strokeWidth: 2)),
             )
           else
-            IconButton(icon: const Icon(ZSymbols.refresh), onPressed: _load),
+            IconButton(
+                icon: const Icon(ZSymbols.refresh),
+                tooltip: tr(context, 'common.refresh'),
+                onPressed: _load),
         ],
       ),
-      body: _loading
+      child: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
               ? Center(
-                  child: Text(trP(context, 'deskSet.loadFailed', [_error!])))
-              : Center(
-                  child: ConstrainedBox(
-                    constraints:
-                        const BoxConstraints(maxWidth: zContentMaxWidth),
-                    child: ListView(
-                      padding:
-                          zScreenPadding(context, bottom: ZSpacing.screen),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(ZSpacing.emptyState),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        _interactionCard(context),
-                        const SizedBox(height: ZSpacing.cardGap),
-                        _autoArchiveCard(context),
-                        const SizedBox(height: ZSpacing.cardGap),
-                        _showReasoningCard(context),
+                        Icon(ZSymbols.cloud_off,
+                            size: 44, color: ZInk.ghost(context)),
+                        const SizedBox(height: 16),
+                        Text(
+                            trP(context, 'deskSet.loadFailed', [_error!]),
+                            textAlign: TextAlign.center,
+                            style: ZType.body
+                                .copyWith(color: ZInk.faint(context))),
+                        const SizedBox(height: 20),
+                        FilledButton(
+                          onPressed: _load,
+                          child: Text(tr(context, 'common.retry')),
+                        ),
                       ],
                     ),
                   ),
+                )
+              : ListView(
+                  padding: EdgeInsets.zero,
+                  children: [
+                    _interactionCard(context),
+                    const SizedBox(height: ZSpacing.cardGap),
+                    _autoArchiveCard(context),
+                    const SizedBox(height: ZSpacing.cardGap),
+                    _showReasoningCard(context),
+                  ],
                 ),
     );
   }
@@ -125,54 +144,38 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
   /// web; here the follow-up default when a turn is running).
   Widget _interactionCard(BuildContext context) {
     final value = '${_data?['zcodeInteractionBehavior'] ?? 'queue'}';
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(tr(context, 'deskSet.interaction'),
-                style:
-                    ZType.bodyStrong),
-            const SizedBox(height: 4),
-            Text(tr(context, 'deskSet.interactionHint'),
-                style: ZType.caption.copyWith(color: ZInk.faint(context))),
-            const SizedBox(height: 8),
-            RadioGroup<String>(
-              groupValue: value == 'guide' ? 'guide' : 'queue',
-              onChanged: (sel) {
-                if (sel != null &&
-                    sel != (value == 'guide' ? 'guide' : 'queue')) {
-                  _update({'zcodeInteractionBehavior': sel});
-                }
-              },
-              child: Column(
-                children: [
-                  for (final (v, label, hint) in [
-                    (
-                      'queue',
-                      tr(context, 'deskSet.interactionQueue'),
-                      tr(context, 'deskSet.interactionQueueHint'),
-                    ),
-                    (
-                      'guide',
-                      tr(context, 'deskSet.interactionGuide'),
-                      tr(context, 'deskSet.interactionGuideHint'),
-                    ),
-                  ])
-                    RadioListTile<String>(
-                      value: v,
-                      title: Text(label, style: ZType.body),
-                      subtitle: Text(hint,
-                          style:
-                              ZType.caption.copyWith(color: ZInk.faint(context))),
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                ],
-              ),
+    final current = value == 'guide' ? 'guide' : 'queue';
+    void select(String? sel) {
+      if (sel != null && sel != current) {
+        _update({'zcodeInteractionBehavior': sel});
+      }
+    }
+
+    return RadioGroup<String>(
+      groupValue: current,
+      onChanged: select,
+      child: ZSettingsGroup(
+        title: tr(context, 'deskSet.interaction'),
+        children: [
+          for (final (v, label, hint) in [
+            (
+              'queue',
+              tr(context, 'deskSet.interactionQueue'),
+              tr(context, 'deskSet.interactionQueueHint'),
             ),
-          ],
-        ),
+            (
+              'guide',
+              tr(context, 'deskSet.interactionGuide'),
+              tr(context, 'deskSet.interactionGuideHint'),
+            ),
+          ])
+            ZSettingsRadioRow<String>(
+              value: v,
+              title: label,
+              subtitle: hint,
+              onChanged: (sel) => select(sel),
+            ),
+        ],
       ),
     );
   }
@@ -180,40 +183,39 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
   Widget _autoArchiveCard(BuildContext context) {
     final enabled = _data?['taskAutoArchiveEnabled'] == true;
     final days = (_data?['taskAutoArchiveOlderThanDays'] as num?)?.toInt() ?? 7;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              value: enabled,
-              onChanged: (v) => _update({'taskAutoArchiveEnabled': v}),
-              title: Text(tr(context, 'deskSet.autoArchive'),
-                  style: ZType.bodyStrong),
-              subtitle: Text(tr(context, 'deskSet.autoArchiveHint'),
-                  style: ZType.caption.copyWith(color: ZInk.faint(context))),
-            ),
-            if (enabled)
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final d in const [3, 7, 14, 30])
-                    ChoiceChip(
-                      label: Text(
-                        trP(context, 'deskSet.autoArchiveDays', ['$d']),
-                        style: ZType.caption,
-                      ),
-                      selected: days == d,
-                      onSelected: (_) =>
-                          _update({'taskAutoArchiveOlderThanDays': d}),
-                    ),
-                ],
-              ),
-          ],
+    return ZSettingsGroup(
+      children: [
+        ZSettingsSwitchRow(
+          title: tr(context, 'deskSet.autoArchive'),
+          subtitle: tr(context, 'deskSet.autoArchiveHint'),
+          value: enabled,
+          onChanged: (v) => _update({'taskAutoArchiveEnabled': v}),
         ),
-      ),
+        if (enabled)
+          ZSettingsControlRow(
+            title: tr(context, 'deskSet.autoArchiveRetention'),
+            // Four chips are ~321dp wide at 1.0x en-US; inside the inline
+            // Row the Wrap gets unbounded width and never compresses, so
+            // medium widths would overflow and squeeze the title to zero.
+            // Always wrap instead.
+            wrapWidth: double.infinity,
+            control: Wrap(
+              spacing: 8,
+              children: [
+                for (final d in const [3, 7, 14, 30])
+                  ChoiceChip(
+                    label: Text(
+                      trP(context, 'deskSet.autoArchiveDays', ['$d']),
+                      style: ZType.caption,
+                    ),
+                    selected: days == d,
+                    onSelected: (_) =>
+                        _update({'taskAutoArchiveOlderThanDays': d}),
+                  ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 
@@ -223,19 +225,15 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
   /// never written from here.
   Widget _showReasoningCard(BuildContext context) {
     final showReasoning = _data?['messageStreamShowReasoning'] != false;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        child: SwitchListTile(
-          contentPadding: EdgeInsets.zero,
+    return ZSettingsGroup(
+      children: [
+        ZSettingsSwitchRow(
+          title: tr(context, 'deskSet.showReasoning'),
+          subtitle: tr(context, 'deskSet.showReasoningHint'),
           value: showReasoning,
           onChanged: (v) => _update({'messageStreamShowReasoning': v}),
-          title: Text(tr(context, 'deskSet.showReasoning'),
-              style: ZType.bodyStrong),
-          subtitle: Text(tr(context, 'deskSet.showReasoningHint'),
-              style: ZType.caption.copyWith(color: ZInk.faint(context))),
         ),
-      ),
+      ],
     );
   }
 }

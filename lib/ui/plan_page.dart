@@ -7,6 +7,9 @@ import '../plan/plan_models.dart';
 import '../plan/plan_oauth.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
+import 'widgets/page_frame.dart';
+import 'widgets/section_status.dart';
+import 'widgets/settings_group.dart';
 
 /// Seam for opening the authorize URL (tests inject a recorder; the
 /// default goes through url_launcher in an external browser).
@@ -127,97 +130,116 @@ class _PlanPageState extends State<PlanPage> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    return Scaffold(
+    return ZPageFrame(
       appBar: AppBar(title: Text(tr(context, 'plan.title'))),
-      body: AnimatedBuilder(
+      child: AnimatedBuilder(
         animation: controller,
         builder: (context, _) {
           final snap = controller.snapshot;
           final expiredOn = controller.expiredOn;
+          // Epoch 0 is [PlanSnapshot.empty]: nothing successful has ever
+          // landed, so a failure can only own the whole data area. Once a
+          // snapshot exists, failures stay in the stale banner and the
+          // balances/plans keep rendering (design 4.10).
+          final hasSnapshot = snap.fetchedAt.millisecondsSinceEpoch != 0;
+          final blocks = <Widget>[];
+          if (!controller.signedIn) {
+            blocks.add(_SignInCard(
+              controller: controller,
+              onSignInOAuth: controller.signInWithOAuth,
+              onOpenAuthorizeUrl: _openAuthorizeUrl,
+              onCopyAuthorizeUrl: _copyAuthorizeUrl,
+              onCancel: _cancelSignIn,
+              tokenField: _tokenField,
+              onSubmitToken: _submitToken,
+            ));
+          } else {
+            blocks.add(_AccountCard(controller: controller));
+            if (controller.authExpired) {
+              blocks.add(Row(
+                children: [
+                  Icon(ZSymbols.warning_amber,
+                      size: 16, color: ZInk.warningTone(context)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      tr(context, 'plan.authExpired'),
+                      style: ZType.sub
+                          .copyWith(color: ZInk.warningTone(context)),
+                    ),
+                  ),
+                ],
+              ));
+            }
+            if (!hasSnapshot && controller.fetching) {
+              blocks.add(const Padding(
+                padding:
+                    EdgeInsets.symmetric(vertical: ZSpacing.emptyState),
+                child: Center(
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ));
+            } else if (!hasSnapshot && controller.error != null) {
+              // No snapshot at all: the data area becomes the shared
+              // full-page error with the retry entry (the account card
+              // stays, so sign-out never disappears behind a network
+              // failure). With a snapshot the failure bar below is the
+              // only surface.
+              blocks.add(ZEmptyState(
+                icon: ZSymbols.cloud_off,
+                title: trP(context, 'plan.refresh.failed',
+                    [controller.error!.message]),
+                actionLabel: tr(context, 'common.retry'),
+                onAction: controller.refresh,
+              ));
+            } else if (snap.buckets.isEmpty &&
+                snap.activePlans.isNotEmpty) {
+              // Plans decide existence, balances only the numbers: an
+              // active plan with no buckets yet outranks both stale
+              // memo-derived copy variants (official hasActiveStartPlan
+              // semantics).
+              blocks.addAll(snap.activePlans.map(
+                  (plan) => _ActivePlanCard(plan: plan)));
+            } else if (snap.buckets.isEmpty) {
+              blocks.add(Padding(
+                padding:
+                    const EdgeInsets.symmetric(vertical: ZSpacing.emptyState),
+                child: Center(
+                  child: Text(
+                    // The server silently drops expired buckets, so an
+                    // empty snapshot with a past memoized expiry means
+                    // "expired on X", not "no plan".
+                    expiredOn != null
+                        ? trP(context, 'plan.expired',
+                            [_fmtPlanDate(expiredOn)])
+                        : tr(context, 'plan.empty'),
+                    style:
+                        ZType.sub.copyWith(color: ZInk.muted(context)),
+                  ),
+                ),
+              ));
+            } else {
+              blocks.addAll(snap.buckets.map(
+                  (bucket) => _BucketCard(bucket: bucket)));
+            }
+            if (controller.error != null && hasSnapshot) {
+              blocks.add(_ErrorRow(controller: controller));
+            }
+          }
           return RefreshIndicator(
             onRefresh: () => controller.refresh(),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: zContentMaxWidth),
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: zScreenPadding(context, top: 8, bottom: 24),
-                  children: [
-                    if (!controller.signedIn)
-                      _SignInCard(
-                        controller: controller,
-                        onSignInOAuth: controller.signInWithOAuth,
-                        onOpenAuthorizeUrl: _openAuthorizeUrl,
-                        onCopyAuthorizeUrl: _copyAuthorizeUrl,
-                        onCancel: _cancelSignIn,
-                        tokenField: _tokenField,
-                        onSubmitToken: _submitToken,
-                      )
-                    else ...[
-                      _AccountCard(controller: controller),
-                      if (controller.authExpired)
-                        Padding(
-                          padding: const EdgeInsets.only(
-                              left: ZSpacing.screen,
-                              right: ZSpacing.screen,
-                              bottom: 4),
-                          child: Row(
-                            children: [
-                              Icon(ZSymbols.warning_amber,
-                                  size: 16,
-                                  color: ZInk.warningTone(context)),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  tr(context, 'plan.authExpired'),
-                                  style: ZType.sub
-                                      .copyWith(color: ZInk.warningTone(context)),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      if (snap.buckets.isEmpty && controller.fetching)
-                        const Padding(
-                          padding: EdgeInsets.all(ZSpacing.emptyState),
-                          child: Center(
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          ),
-                        )
-                      else if (snap.buckets.isEmpty &&
-                          snap.activePlans.isNotEmpty)
-                        // Plans decide existence, balances only the numbers:
-                        // an active plan with no buckets yet outranks both
-                        // stale memo-derived copy variants (official
-                        // hasActiveStartPlan semantics).
-                        for (final plan in snap.activePlans)
-                          _ActivePlanCard(plan: plan)
-                      else if (snap.buckets.isEmpty)
-                        Padding(
-                          padding: const EdgeInsets.all(ZSpacing.emptyState),
-                          child: Center(
-                            child: Text(
-                              // The server silently drops expired buckets,
-                              // so an empty snapshot with a past memoized
-                              // expiry means "expired on X", not "no plan".
-                              expiredOn != null
-                                  ? trP(context, 'plan.expired',
-                                      [_fmtPlanDate(expiredOn)])
-                                  : tr(context, 'plan.empty'),
-                              style: ZType.sub
-                                  .copyWith(color: ZInk.muted(context)),
-                            ),
-                          ),
-                        )
-                      else
-                        for (final bucket in snap.buckets)
-                          _BucketCard(bucket: bucket),
-                      if (controller.error != null)
-                        _ErrorRow(controller: controller),
-                    ],
-                  ],
-                ),
-              ),
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.zero,
+              children: [
+                // Every top-level block (cards, warning line, status,
+                // failure bar) is one card step apart; CardTheme has no
+                // margin of its own.
+                for (var i = 0; i < blocks.length; i++) ...[
+                  if (i != 0) const SizedBox(height: ZSpacing.cardGap),
+                  blocks[i],
+                ],
+              ],
             ),
           );
         },
@@ -405,21 +427,39 @@ class _AccountCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = controller.accountLabel;
-    return Card(
-      child: ListTile(
-        leading: const Icon(ZSymbols.person),
-        title: Text(
-          tr(context, 'plan.account'),
-          style: ZType.caption.copyWith(color: ZInk.muted(context)),
-        ),
-        subtitle: Text(
-          label ?? tr(context, 'plan.account'),
-          style: ZType.bodyStrong,
-        ),
-        trailing: TextButton(
-          onPressed: controller.signOut,
-          child: Text(tr(context, 'plan.signOut')),
-        ),
+    // Custom content instead of ZSettingsRow: the row grammar puts title at
+    // body and the secondary line at sub/muted, but this card keeps the
+    // account's inverted hierarchy (caption label above a bodyStrong value).
+    return ZSettingsCard(
+      child: Row(
+        children: [
+          Icon(ZSymbols.person, color: ZInk.iconNeutral(context)),
+          const SizedBox(width: ZSettingsRow.iconGap),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  tr(context, 'plan.account'),
+                  style: ZType.caption.copyWith(color: ZInk.muted(context)),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  label ?? tr(context, 'plan.account'),
+                  style: ZType.bodyStrong,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: ZSettingsRow.trailingGap),
+          TextButton(
+            onPressed: controller.signOut,
+            child: Text(tr(context, 'plan.signOut')),
+          ),
+        ],
       ),
     );
   }
@@ -616,40 +656,39 @@ class _ErrorRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final error = controller.error;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-          ZSpacing.screen, 12, ZSpacing.screen, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(ZSymbols.cloud_off,
-                  size: 16, color: ZInk.muted(context)),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  trP(context, 'plan.refresh.failed',
-                      [error?.message ?? '']),
-                  style: ZType.sub.copyWith(color: ZInk.muted(context)),
-                ),
+    // The page frame owns the horizontal insets and the card gap owns the
+    // vertical step; the bar itself adds no padding. The page only adds
+    // this bar when a real snapshot exists, so the stale stamp always
+    // renders; it is the only retry hint besides pull-to-refresh — no
+    // second retry button (design 4.10).
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(ZSymbols.cloud_off,
+                size: 16, color: ZInk.muted(context)),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                trP(context, 'plan.refresh.failed',
+                    [error?.message ?? '']),
+                style: ZType.sub.copyWith(color: ZInk.muted(context)),
               ),
-            ],
-          ),
-          if (controller.snapshot.buckets.isNotEmpty) ...[
-            const SizedBox(height: 2),
-            Text(
-              trP(context, 'plan.stale', [
-                relativeTime(
-                  context,
-                  controller.snapshot.fetchedAt.millisecondsSinceEpoch,
-                ),
-              ]),
-              style: ZType.caption.copyWith(color: ZInk.faint(context)),
             ),
           ],
-        ],
-      ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          trP(context, 'plan.stale', [
+            relativeTime(
+              context,
+              controller.snapshot.fetchedAt.millisecondsSinceEpoch,
+            ),
+          ]),
+          style: ZType.caption.copyWith(color: ZInk.faint(context)),
+        ),
+      ],
     );
   }
 }

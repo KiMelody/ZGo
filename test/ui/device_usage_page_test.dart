@@ -7,8 +7,10 @@ import 'package:zgo/protocol/connection_params.dart';
 import 'package:zgo/ui/device_usage_page.dart';
 import 'package:zgo/ui/theme.dart';
 import 'package:zgo/ui/ui_settings.dart';
+import 'package:zgo/ui/widgets/section_status.dart';
 
 import '../helpers/fake_device_session.dart';
+import 'bundled_fonts.dart';
 
 /// The usage page must render the entitlement status phases (design.md
 /// table) instead of assuming data exists — the live probe showed the
@@ -16,13 +18,29 @@ import '../helpers/fake_device_session.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  Widget wrap(Widget child, {Brightness brightness = Brightness.dark}) =>
+  setUpAll(loadBundledFonts);
+
+  Widget wrap(
+    Widget child, {
+    Brightness brightness = Brightness.dark,
+    String locale = 'zh',
+    double textScale = 1.0,
+  }) =>
       MaterialApp(
         theme: brightness == Brightness.dark
             ? buildDarkTheme()
             : buildLightTheme(),
-        builder: (context, child) =>
-            UiSettingsProvider(settings: UiSettings(), child: child!),
+        builder: (context, child) => CardTheme(
+          data: zCardTheme(Theme.of(context).brightness),
+          child: UiSettingsProvider(
+            settings: UiSettings()..locale = locale,
+            child: MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(textScale)),
+              child: child!,
+            ),
+          ),
+        ),
         home: child,
       );
 
@@ -1048,5 +1066,89 @@ void main() {
           .length,
       1,
     );
+  });
+
+  testWidgets('refresh action carries the common.refresh tooltip',
+      (tester) async {
+    final session = sessionWith(() async => okPayload());
+    addTearDown(session.dispose);
+    await tester.pumpWidget(wrap(DeviceUsagePage(session: session)));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('刷新'), findsOneWidget);
+  });
+
+  testWidgets('the four status phases render as ZEmptyState with retry',
+      (tester) async {
+    Future<void> expectEmptyState(
+        Future<Object?> Function() answer, String copy) async {
+      final session = sessionWith(answer);
+      addTearDown(session.dispose);
+      await tester.pumpWidget(
+          wrap(DeviceUsagePage(key: UniqueKey(), session: session)));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ZEmptyState), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.text(copy),
+          matching: find.byType(ZEmptyState),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('重试'), findsOneWidget);
+    }
+
+    await expectEmptyState(
+        () async => notConfiguredPayload(), '桌面端未配置套餐数据');
+    await expectEmptyState(
+        () async => {'authenticated': true}, '当前账号没有可用套餐');
+    await expectEmptyState(
+        () async => {'authenticated': false}, '桌面端未登录');
+
+    final failing = sessionWith(() async => throw StateError('rpc down'));
+    addTearDown(failing.dispose);
+    await tester
+        .pumpWidget(wrap(DeviceUsagePage(key: UniqueKey(), session: failing)));
+    await tester.pumpAndSettle();
+    expect(find.byType(ZEmptyState), findsOneWidget);
+    expect(
+      find.ancestor(
+        of: find.textContaining('加载失败'),
+        matching: find.byType(ZEmptyState),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('重试'), findsOneWidget);
+  });
+
+  testWidgets(
+      'full data snapshot lays out at 360x800 in zh/en at 1.0/1.5 scale',
+      (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    for (final locale in ['zh', 'en']) {
+      for (final scale in [1.0, 1.5]) {
+        final session =
+            appSession(appUsageAnswer: () async => appUsagePayload());
+        addTearDown(session.dispose);
+        await tester.pumpWidget(wrap(
+          DeviceUsagePage(key: UniqueKey(), session: session),
+          locale: locale,
+          textScale: scale,
+        ));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text(locale == 'zh' ? '剩余额度' : 'Remaining quota'),
+          findsOneWidget,
+        );
+        expect(find.byType(Card), findsWidgets);
+        expect(tester.takeException(), isNull,
+            reason: '$locale at ${scale}x must not overflow');
+      }
+    }
   });
 }

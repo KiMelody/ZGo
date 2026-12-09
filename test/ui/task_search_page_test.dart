@@ -11,8 +11,12 @@ import 'package:zgo/ui/slash_items.dart';
 import 'package:zgo/ui/task_search_page.dart';
 import 'package:zgo/ui/theme.dart';
 import 'package:zgo/ui/ui_settings.dart';
+import 'package:zgo/ui/widgets/page_frame.dart';
+import 'package:zgo/ui/widgets/pressable.dart';
+import 'package:zgo/ui/widgets/section_status.dart';
 
 import '../helpers/fake_device_session.dart';
+import 'bundled_fonts.dart';
 
 Widget wrap(Widget child) => MaterialApp(
       theme: buildDarkTheme(),
@@ -134,7 +138,82 @@ Future<void> pumpFileTab(WidgetTester tester, FakeDeviceSession session,
   }
 }
 
+/// Third wave A: narrow-viewport fixture. Long task titles, long action
+/// descriptions and long file paths exercise the custom row's ellipsis in
+/// one page; the file probe answers on an empty query so the 文件 tab grows
+/// in.
+FakeDeviceSession overflowSearchSession() => FakeDeviceSession(
+      deviceId: 'd1',
+      params: RemoteConnectionParams.parse(
+          'https://zcode.z.ai/remote/v4?sid=a&hash=b&t=1&mid=m&name=n&app_version=3')!,
+      entries: [
+        {
+          'sessionId': 's1',
+          'title': '一个名称非常长的任务标题用于检查窄屏下的单行省略与布局是否稳定',
+          'phase': 'running',
+          'lastActivityAt': DateTime.now().millisecondsSinceEpoch,
+        },
+        {
+          'sessionId': 's2',
+          'title': 'another very long task title that must ellipsize instead of '
+              'overflowing the result row on a narrow phone',
+          'phase': 'completedSuccess',
+          'lastActivityAt': DateTime.now().millisecondsSinceEpoch - 1000,
+        },
+      ],
+      workspaces: [
+        {'workspacePath': '/repo/app', 'workspaceIdentity': 'app-id'},
+      ],
+      channelHandler: (channel, method, args) async {
+        if (channel != Channels.file) return null;
+        if (method != 'searchWorkspaceFiles') return null;
+        final arg = args.isEmpty ? null : args.first;
+        final q = arg is Map ? '${arg['query'] ?? ''}' : '';
+        return [
+          fileRow(
+              'src/features/team_settings/management/'
+              'a_very_long_file_name_that_must_ellipsize_not_overflow.dart'),
+          fileRow('docs/一份名称很长的中文报告文件用于检查窄屏布局是否溢出.md'),
+        ].where((row) => q.isEmpty || '${row['relativePath']}'.contains(q)).toList();
+      },
+    );
+
+/// Pumps the search page directly at [size] with the given text scale and
+/// locale; the caller owns [session] disposal.
+Future<void> pumpSearchAt(
+  WidgetTester tester,
+  FakeDeviceSession session, {
+  required Size size,
+  double textScale = 1.0,
+  String locale = 'zh',
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(MaterialApp(
+    theme: buildLightTheme(),
+    darkTheme: buildDarkTheme(),
+    themeMode: ThemeMode.light,
+    builder: (context, child) => UiSettingsProvider(
+      settings: UiSettings()..locale = locale,
+      child: MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
+    ),
+    home: TaskSearchPage(
+      session: session,
+      onOpenTask: (_, __) {},
+      onOpenCommand: (_) {},
+    ),
+  ));
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  setUpAll(loadBundledFonts);
+
   testWidgets('file tab miss stays hidden (design D7/Q7)', (tester) async {
     // Both methods miss (pre-listing desktop) → the tab never renders,
     // and the 全部 tab's file section degrades with it.
@@ -401,8 +480,8 @@ void main() {
       );
       await pumpFileTab(tester, session, query: 'report');
 
-      expect(find.widgetWithText(ListTile, 'docs/report.md'), findsOneWidget);
-      await tester.tap(find.widgetWithText(ListTile, 'docs/report.md'));
+      expect(find.widgetWithText(ZPressRow, 'docs/report.md'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ZPressRow, 'docs/report.md'));
       await tester.pumpAndSettle();
 
       // The md extension routes through ChatPreview.open's table — the
@@ -429,9 +508,9 @@ void main() {
       await pumpFileTab(tester, session, query: 'src');
 
       // Both rows rendered (the directory and its child file).
-      expect(find.widgetWithText(ListTile, 'src'), findsOneWidget);
-      expect(find.widgetWithText(ListTile, 'src/main.dart'), findsOneWidget);
-      await tester.tap(find.widgetWithText(ListTile, 'src'));
+      expect(find.widgetWithText(ZPressRow, 'src'), findsOneWidget);
+      expect(find.widgetWithText(ZPressRow, 'src/main.dart'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ZPressRow, 'src'));
       await tester.pumpAndSettle();
 
       // No preview surface and no read: a directory never enters the
@@ -459,8 +538,8 @@ void main() {
       );
       await pumpFileTab(tester, session, query: 'bundle');
 
-      expect(find.widgetWithText(ListTile, 'bundle.zip'), findsOneWidget);
-      await tester.tap(find.widgetWithText(ListTile, 'bundle.zip'));
+      expect(find.widgetWithText(ZPressRow, 'bundle.zip'), findsOneWidget);
+      await tester.tap(find.widgetWithText(ZPressRow, 'bundle.zip'));
       await tester.pumpAndSettle();
 
       // Ungated like the markdown-link family: a tapped row is explicit
@@ -577,6 +656,140 @@ void main() {
 
     expect(FocusManager.instance.primaryFocus, same(focusedBefore));
     expect(nodeOf().hasFocus, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  // Third wave A: narrow viewport and text-scale matrix. The custom result
+  // rows (RichText title / monospace file row / inert directory row) must
+  // ellipsize, never overflow, at 360x800.
+  testWidgets('第三波 A 段: 360x800 across all tabs has no overflow',
+      (tester) async {
+    final session = overflowSearchSession();
+    addTearDown(session.dispose);
+    await pumpSearchAt(tester, session, size: const Size(360, 800));
+    expect(tester.takeException(), isNull);
+
+    for (final label in ['操作', '任务']) {
+      await tester.tap(find.descendant(
+        of: find.byType(TabBar),
+        matching: find.text(label),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byType(ZPressRow), findsWidgets);
+      expect(tester.takeException(), isNull);
+    }
+
+    await tester.tap(find.descendant(
+      of: find.byType(TabBar),
+      matching: find.text('文件'),
+    ));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'src');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(find.byType(ZPressRow), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final scale in [1.3, 1.5]) {
+    testWidgets('第三波 A 段: zh-CN at 360x800 x$scale has no overflow',
+        (tester) async {
+      final session = overflowSearchSession();
+      addTearDown(session.dispose);
+      await pumpSearchAt(tester, session,
+          size: const Size(360, 800), textScale: scale);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.descendant(
+        of: find.byType(TabBar),
+        matching: find.text('任务'),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byType(ZPressRow), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('第三波 A 段: en-US at 360x800 x1.5 has no overflow',
+      (tester) async {
+    final session = overflowSearchSession();
+    addTearDown(session.dispose);
+    await pumpSearchAt(tester, session,
+        size: const Size(360, 800), textScale: 1.5, locale: 'en');
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.descendant(
+      of: find.byType(TabBar),
+      matching: find.text('Tasks'),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byType(ZPressRow), findsWidgets);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.descendant(
+      of: find.byType(TabBar),
+      matching: find.text('Files'),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  test(
+      '第三波 A 段: tabBarTheme unifies label styles, indicator and '
+      'divider across light / dark / OLED', () {
+    for (final theme in [
+      buildLightTheme(),
+      buildDarkTheme(),
+      buildDarkTheme(oled: true),
+    ]) {
+      final tab = theme.tabBarTheme;
+      expect(tab.labelStyle, ZType.bodyStrong);
+      expect(tab.unselectedLabelStyle, ZType.body);
+      expect(tab.indicatorSize, TabBarIndicatorSize.label);
+      expect(tab.dividerColor, Colors.transparent);
+      expect(tab.dividerHeight, 0);
+      expect(tab.labelColor, isNotNull);
+      expect(tab.unselectedLabelColor, isNotNull);
+      expect(tab.indicatorColor, isNotNull);
+    }
+  });
+
+  // Device acceptance W3: the bare ZSectionStatus was stretched by the
+  // TabBarView's tight height (616dp node, copy centered mid-page). The
+  // empty note must stay the fixed 72dp bar at the top of the results area.
+  testWidgets('empty state is the 72dp bar pinned under the TabBar',
+      (tester) async {
+    final session = overflowSearchSession();
+    addTearDown(session.dispose);
+    await pumpSearchAt(tester, session, size: const Size(360, 800));
+
+    await tester.tap(find.descendant(
+      of: find.byType(TabBar),
+      matching: find.text('任务'),
+    ));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'zzzz-no-match');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+
+    final message = find.text('没有找到相关任务');
+    expect(message, findsOneWidget);
+    final status = find.byType(ZSectionStatus);
+    expect(status, findsOneWidget);
+    expect(tester.getSize(status).height, closeTo(ZSectionStatus.height, 0.01),
+        reason: 'the empty note is the fixed 72dp section status');
+    expect(
+        tester.getTopLeft(status).dy -
+            tester.getBottomLeft(find.byType(TabBar)).dy,
+        closeTo(ZPageFrame.contentTopPadding, 0.01),
+        reason: 'the bar sits at the top of the results area, not mid-page');
+    expect(tester.getTopLeft(message).dx,
+        closeTo(ZSpacing.screen + ZSpacing.card, 0.01),
+        reason: 'page edge 16 plus the bar\'s own 16dp inset');
+    expect(
+        tester.getTopLeft(message).dx - tester.getTopLeft(status).dx,
+        closeTo(ZSpacing.card, 0.01),
+        reason: 'the copy keeps the bar\'s 16dp inset');
     expect(tester.takeException(), isNull);
   });
 }

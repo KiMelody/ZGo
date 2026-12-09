@@ -7,6 +7,7 @@ import 'package:zgo/state/device_store.dart';
 import 'package:zgo/ui/settings_page.dart';
 import 'package:zgo/ui/theme.dart';
 import 'package:zgo/ui/ui_settings.dart';
+import 'package:zgo/ui/widgets/settings_group.dart';
 
 /// OLED option (2026-11-21): the backdrop stays #000000 while surfaces lift
 /// onto the four-tier ladder (#191A1C card / #252528 tile / #333335 inset /
@@ -199,13 +200,13 @@ void main() {
       expect(find.text('Only applies in dark mode'), findsOneWidget);
 
       await tester.tap(find.widgetWithText(
-          SwitchListTile, 'Pure black background (OLED)'));
+          ZSettingsSwitchRow, 'Pure black background (OLED)'));
       await tester.pumpAndSettle();
       expect(theme.oledBlack, isTrue);
       expect(
           tester
-              .widget<SwitchListTile>(find.widgetWithText(
-                  SwitchListTile, 'Pure black background (OLED)'))
+              .widget<ZSettingsSwitchRow>(find.widgetWithText(
+                  ZSettingsSwitchRow, 'Pure black background (OLED)'))
               .value,
           isTrue);
 
@@ -213,8 +214,8 @@ void main() {
       // return to dark restores the user's choice.
       await tester.tap(find.text('Light'));
       await tester.pumpAndSettle();
-      final tile = tester.widget<SwitchListTile>(find.widgetWithText(
-          SwitchListTile, 'Pure black background (OLED)'));
+      final tile = tester.widget<ZSettingsSwitchRow>(find.widgetWithText(
+          ZSettingsSwitchRow, 'Pure black background (OLED)'));
       expect(theme.mode, ThemeMode.light);
       expect(tile.onChanged, isNull);
       expect(tile.value, isTrue);

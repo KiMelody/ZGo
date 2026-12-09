@@ -3,6 +3,10 @@ import 'package:flutter/material.dart';
 import '../state/device_store.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
+import 'widgets/device_name.dart';
+import 'widgets/page_frame.dart';
+import 'widgets/section_status.dart';
+import 'widgets/settings_group.dart';
 
 /// Purely local usage statistics: device count, per-device open counts
 /// and recency. Nothing leaves the device.
@@ -24,96 +28,72 @@ class _UsageStatsPageState extends State<UsageStatsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return ZPageFrame(
       appBar: AppBar(title: Text(tr(context, 'usage.title'))),
-      body: AnimatedBuilder(
+      child: AnimatedBuilder(
         animation: widget.store,
         builder: (context, _) {
           final devices = widget.store.devices;
           final totalOpens =
               devices.fold<int>(0, (sum, d) => sum + d.useCount);
+          if (devices.isEmpty) {
+            return ZEmptyState(
+              icon: ZSymbols.devices,
+              title: tr(context, 'sched.noDevices'),
+            );
+          }
           return ListView(
-            padding: const EdgeInsets.all(16),
+            padding: EdgeInsets.zero,
             children: [
-              Row(
+              ZSettingsCard(
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _summaryUnit(
+                        context,
+                        tr(context, 'usage.summary.devices'),
+                        '${devices.length}',
+                        ZSymbols.devices,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _summaryUnit(
+                        context,
+                        tr(context, 'usage.summary.opens'),
+                        '$totalOpens',
+                        ZSymbols.touch_app,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              ZSettingsGroup(
+                title: tr(context, 'usage.perDevice'),
                 children: [
-                  Expanded(
-                    child: _summaryCard(
-                      context,
-                      tr(context, 'usage.summary.devices'),
-                      '${devices.length}',
-                      ZSymbols.devices,
+                  for (final d in devices)
+                    ZSettingsRow(
+                      icon: ZSymbols.devices,
+                      title: deviceDisplayName(context, d.label),
+                      subtitle: d.lastUsedAt != null
+                          ? trP(context, 'devices.lastUsed', [
+                              relativeTime(context, d.lastUsedAt!)
+                            ])
+                          : tr(context, 'usage.neverUsed'),
+                      footer: Text(
+                        trP(context, 'usage.addedAt', [
+                          relativeTime(context, d.addedAt)
+                        ]),
+                      ),
+                      trailing: Text(
+                        trP(context, 'usage.opens', ['${d.useCount}']),
+                        style: ZType.bodyStrong.copyWith(
+                          color: ZInk.accent(context),
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _summaryCard(
-                      context,
-                      tr(context, 'usage.summary.opens'),
-                      '$totalOpens',
-                      ZSymbols.touch_app,
-                    ),
-                  ),
                 ],
               ),
-              const SizedBox(height: 20),
-              Padding(
-                padding: const EdgeInsets.only(left: 4, bottom: 6),
-                child: Text(tr(context, 'usage.perDevice'),
-                    style: ZType.sub.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: ZInk.muted(context),
-                    )),
-              ),
-              for (final d in devices) ...[
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 12),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(d.label,
-                                  style: ZType.bodyStrong,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis),
-                              const SizedBox(height: 4),
-                              Text(
-                                d.lastUsedAt != null
-                                    ? trP(context, 'devices.lastUsed', [
-                                        relativeTime(context, d.lastUsedAt!)
-                                      ])
-                                    : tr(context, 'usage.neverUsed'),
-                                style: ZType.sub.copyWith(
-                                    color: ZInk.muted(context),
-                                ),
-                              ),
-                              Text(
-                                trP(context, 'usage.addedAt', [
-                                  relativeTime(context, d.addedAt)
-                                ]),
-                                style: ZType.caption.copyWith(
-                                    color: ZInk.ghost(context),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Text(
-                          trP(context, 'usage.opens', ['${d.useCount}']),
-                          style: ZType.bodyStrong.copyWith(
-                              color: ZInk.accent(context),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-              ],
             ],
           );
         },
@@ -121,29 +101,22 @@ class _UsageStatsPageState extends State<UsageStatsPage> {
     );
   }
 
-  Widget _summaryCard(
+  Widget _summaryUnit(
       BuildContext context, String label, String value, IconData icon) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(ZSpacing.card),
-        child: Row(
+    return Row(
+      children: [
+        Icon(icon, size: 20, color: ZInk.accent(context)),
+        const SizedBox(width: 10),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, size: 20, color: ZInk.accent(context)),
-            const SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(value,
-                    style:
-                        ZType.display.copyWith(color: ZInk.solid(context))),
-                Text(label,
-                    style:
-                        ZType.caption.copyWith(color: ZInk.muted(context))),
-              ],
-            ),
+            Text(value,
+                style: ZType.display.copyWith(color: ZInk.solid(context))),
+            Text(label,
+                style: ZType.caption.copyWith(color: ZInk.muted(context))),
           ],
         ),
-      ),
+      ],
     );
   }
 }

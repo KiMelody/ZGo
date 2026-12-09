@@ -8,6 +8,7 @@ import 'package:zgo/state/quota_watch.dart';
 import 'package:zgo/ui/settings_page.dart';
 import 'package:zgo/ui/theme.dart';
 import 'package:zgo/ui/ui_settings.dart';
+import 'package:zgo/ui/widgets/settings_group.dart';
 
 /// The keep-alive support probe reports Platform.isAndroid, which is false
 /// on the test host — the quota-watch section rides that probe, so the
@@ -44,12 +45,12 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
   }
 
-  /// The slider inside the ListTile titled [title] (the threshold row and
+  /// The slider inside the control row titled [title] (the threshold row and
   /// the two expiry-lead rows each carry exactly one).
   Finder rowSlider(String title) => find.descendant(
         of: find.ancestor(
           of: find.text(title),
-          matching: find.byType(ListTile),
+          matching: find.byType(ZSettingsControlRow),
         ),
         matching: find.byType(Slider),
       );
@@ -173,7 +174,7 @@ void main() {
     expect(find.text('开启后台保活以持续监控 →'), findsNothing);
   });
 
-  testWidgets('child rows share one indented left edge (B12)',
+  testWidgets('child rows are dense, icon-free and share the parent axis (B12)',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({});
     await enlargeSurface(tester);
@@ -186,55 +187,62 @@ void main() {
     await tester.pumpWidget(_host(_page(ui, controller), ui));
     await tester.pumpAndSettle();
 
-    // Child rows indent one ZSpacing tier past the M3 default start 16;
-    // combined with the invisible 24-wide leading slot every child title
-    // lands on a single edge (parent title +16).
-    const childPadding =
-        EdgeInsetsDirectional.only(start: 16 + ZSpacing.cardGap, end: 24);
-
-    SwitchListTile switchOf(String title) => tester.widget<SwitchListTile>(
+    // Child rows keep the fixed 24 icon slot empty and use the dense
+    // geometry: the hierarchy comes from the row height, not an indent, so
+    // every child title lands on the parent title's x (design 4.1).
+    ZSettingsSwitchRow switchOf(String title) =>
+        tester.widget<ZSettingsSwitchRow>(
           find.ancestor(
             of: find.text(title),
-            matching: find.byType(SwitchListTile),
+            matching: find.byType(ZSettingsSwitchRow),
           ),
         );
-    expect(switchOf('任务事件').contentPadding, childPadding);
-    expect(switchOf('重置券临期提醒').contentPadding, childPadding);
+    for (final title in ['任务事件', '重置券临期提醒']) {
+      expect(switchOf(title).dense, isTrue, reason: '$title must be dense');
+      expect(switchOf(title).icon, isNull, reason: '$title keeps the slot empty');
+    }
 
-    // Slider rows carry the same structure as the switches.
-    ListTile tileOf(String title) => tester.widget<ListTile>(
+    ZSettingsControlRow controlOf(String title) =>
+        tester.widget<ZSettingsControlRow>(
           find.ancestor(
             of: find.text(title),
-            matching: find.byType(ListTile),
+            matching: find.byType(ZSettingsControlRow),
           ),
         );
-    expect(tileOf('低额度阈值').contentPadding, childPadding);
-    expect(tileOf('低额度阈值').leading, isA<SizedBox>());
-    // The interval row was promoted from Padding+Row to the same ListTile
-    // structure, so its label rides the shared child edge too.
-    expect(tileOf('刷新频率').contentPadding, childPadding);
-    expect(tileOf('刷新频率').leading, isA<SizedBox>());
-    for (final title in ['5 小时券提醒提前量', '周额度券提醒提前量']) {
-      expect(tileOf(title).contentPadding, childPadding);
+    for (final title in [
+      '低额度阈值',
+      '刷新频率',
+      '5 小时券提醒提前量',
+      '周额度券提醒提前量',
+    ]) {
+      expect(controlOf(title).dense, isTrue, reason: '$title must be dense');
+      expect(controlOf(title).icon, isNull,
+          reason: '$title keeps the slot empty');
     }
 
-    // The geometry itself: every child title sits exactly one ZSpacing
-    // tier right of the parent title (switches and slider rows alike).
-    final parentTitleX = tester.getTopLeft(find.text('额度监控通知')).dx;
-    for (final title in ['任务事件', '低额度阈值', '刷新频率']) {
-      expect(tester.getTopLeft(find.text(title)).dx, parentTitleX + ZSpacing.cardGap,
-          reason: 'child row "$title" must indent +16 under the parent');
-    }
-
-    // The keep-alive guide button rides the same child edge (its box, at
-    // least — the button carries its own internal inset).
-    final guidePaddings = tester.widgetList<Padding>(find.ancestor(
-      of: find.text('开启后台保活以持续监控 →'),
-      matching: find.byType(Padding),
-    ));
-    expect(
-      guidePaddings.map((p) => p.padding),
-      contains(const EdgeInsets.only(left: 16 + ZSpacing.cardGap)),
+    // The keep-alive guide is a dense action row without an icon.
+    final guide = tester.widget<ZSettingsRow>(
+      find.ancestor(
+        of: find.text('开启后台保活以持续监控 →'),
+        matching: find.byType(ZSettingsRow),
+      ),
     );
+    expect(guide.dense, isTrue);
+    expect(guide.icon, isNull);
+
+    // The geometry itself: every child title shares the parent title's x.
+    final parentTitleX = tester.getTopLeft(find.text('额度监控通知')).dx;
+    for (final title in [
+      '任务事件',
+      '低额度阈值',
+      '刷新频率',
+      '重置券临期提醒',
+      '5 小时券提醒提前量',
+      '周额度券提醒提前量',
+      '开启后台保活以持续监控 →',
+    ]) {
+      expect(tester.getTopLeft(find.text(title)).dx, parentTitleX,
+          reason: 'child row "$title" must share the parent title axis');
+    }
   });
 }

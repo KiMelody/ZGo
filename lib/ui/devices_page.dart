@@ -25,6 +25,7 @@ import 'task_list_page.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
 import 'widgets/device_name.dart';
+import 'widgets/device_status.dart';
 import 'widgets/pressable.dart';
 import 'widgets/sheet_scaffold.dart';
 
@@ -1696,30 +1697,10 @@ class _DevicesPageState extends State<DevicesPage>
   Widget _deviceMeta(
       BuildContext context, DeviceSession? session, Device device) {
     final stage = session?.connectionStage;
-    // B-03/V4: the stage wins over the coarse status — the production shapes
-    // of the three stages do NOT sit on `status == connecting` (a drop redial
-    // keeps `connected`, a forced rebuild suspends to `disconnected`), so
-    // gating on that status hid every one of them. `kicked` still wins: it is
-    // the terminal state and must never be papered over by a stage.
+    // The status copy/tone mapping lives in deviceStatusMeta so the
+    // scheduled / automation device bars share it (design 3.4).
     final showStage = stage != null && session?.kicked != true;
-    final (status, color) = showStage
-        ? (tr(context, 'status.stage.$stage'), ZInk.accent(context))
-        : switch (session?.status) {
-            DeviceStatus.connected =>
-              session != null && session.runningTaskCount > 0
-                  ? (trP(context, 'status.tasksRunning',
-                        ['${session.runningTaskCount}']),
-                      ZInk.successTone(context))
-                  : (tr(context, 'status.online'), ZInk.successTone(context)),
-            DeviceStatus.connecting =>
-              (tr(context, 'status.connecting'), ZInk.accent(context)),
-            DeviceStatus.error => session?.failureReason == 'auth-required'
-                ? (tr(context, 'status.authRequired'), ZInk.dangerTone(context))
-                : session?.kicked == true
-                    ? (tr(context, 'status.kicked'), ZInk.dangerTone(context))
-                    : (tr(context, 'status.error'), ZInk.dangerTone(context)),
-            _ => (tr(context, 'status.offline'), ZInk.ghost(context)),
-          };
+    final (status, color) = deviceStatusMeta(context, session);
     // B14: while connected, the live status segment (在线 / 任务进行中 N)
     // already answers "is it alive" — '上次使用' is the moment the app last
     // OPENED the device (local stat, not session activity), so showing it

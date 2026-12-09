@@ -7,7 +7,13 @@ import '../state/device_store.dart';
 import 'model_option_field.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
+import 'widgets/device_bar.dart';
+import 'widgets/device_name.dart';
+import 'widgets/device_status.dart';
 import 'widgets/dropdown_field.dart';
+import 'widgets/page_frame.dart';
+import 'widgets/section_status.dart';
+import 'widgets/settings_group.dart';
 import 'widgets/sheet_scaffold.dart';
 
 /// One 定时任务模板 idea (the moreIdeas trio): dictionary key plus its
@@ -58,65 +64,47 @@ class _AutomationsPageState extends State<AutomationsPage> {
             !devices.any((d) => d.id == _deviceId)) {
           _deviceId = devices.isEmpty ? null : devices.first.id;
         }
-        return Scaffold(
-          appBar: AppBar(
-            title: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(tr(context, 'auto.title'),
-                    style: ZType.heading),
-                Text(tr(context, 'auto.subtitle'),
-                    style:
-                        ZType.caption.copyWith(color: ZInk.faint(context))),
-              ],
-            ),
+        return ZPageFrame(
+          appBar: AppBar(title: Text(tr(context, 'auto.title'))),
+          description: Text(
+            tr(context, 'auto.subtitle'),
+            style: ZType.caption.copyWith(color: ZInk.faint(context)),
           ),
-          body: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: zContentMaxWidth),
-              child: devices.isEmpty
-                  ? Center(
-                      child: Text(tr(context, 'sched.noDevices'),
-                          style: TextStyle(color: ZInk.muted(context))))
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                          child: _devicePicker(devices),
-                        ),
-                        Expanded(
-                          child: AutomationsPane(
-                            key: ValueKey('auto-$_deviceId'),
-                            session: _deviceId == null
-                                ? null
-                                : widget.hub.sessionOf(_deviceId!),
-                            onRetry: () =>
-                                widget.hub.syncWith(widget.store.devices),
-                          ),
-                        ),
-                      ],
-                    ),
-            ),
-          ),
+          deviceBar: devices.isEmpty
+              ? null
+              : ZDeviceBar(
+                  devices: [
+                    for (final d in devices) _choiceFor(context, d),
+                  ],
+                  selectedId: _deviceId,
+                  onChanged: (id) => setState(() => _deviceId = id),
+                  emptyLabel: tr(context, 'sched.noDevices'),
+                ),
+          child: devices.isEmpty
+              ? ZEmptyState(
+                  icon: ZSymbols.devices,
+                  title: tr(context, 'sched.noDevices'),
+                )
+              : AutomationsPane(
+                  key: ValueKey('auto-$_deviceId'),
+                  session: _deviceId == null
+                      ? null
+                      : widget.hub.sessionOf(_deviceId!),
+                  onRetry: () =>
+                      widget.hub.syncWith(widget.store.devices),
+                ),
         );
       },
     );
   }
 
-  Widget _devicePicker(List<Device> devices) {
-    return DropdownField<String>(
-      value: _deviceId,
-      decoration: InputDecoration(
-        labelText: tr(context, 'sched.device'),
-        suffixIcon: const Icon(ZSymbols.desktop_windows, size: 18),
-      ),
-      items: [
-        for (final d in devices)
-          DropdownMenuItem(value: d.id, child: Text(d.label)),
-      ],
-      onChanged: (v) => setState(() => _deviceId = v ?? _deviceId),
+  ZDeviceChoice _choiceFor(BuildContext context, Device d) {
+    final (status, tone) = deviceStatusMeta(context, widget.hub.sessionOf(d.id));
+    return ZDeviceChoice(
+      id: d.id,
+      label: deviceDisplayName(context, d.label),
+      statusLabel: status,
+      statusTone: tone,
     );
   }
 }
@@ -320,21 +308,20 @@ class _AutomationsPaneState extends State<AutomationsPane> {
       return _unavailable(context);
     }
     if (_loading) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const CircularProgressIndicator(),
-            const SizedBox(height: 16),
-            Text(tr(context, 'auto.loading'),
-                style:
-                    ZType.body.copyWith(color: ZInk.faint(context))),
-          ],
-        ),
+      return ZSettingsGroup(
+        children: const [ZSectionStatus.loading()],
       );
     }
     if (_error != null) {
-      return _errorView(context);
+      return ZSettingsGroup(children: [
+        ZSectionStatus.failed(
+          message: trP(context, 'auto.loadFailed', [_error!]),
+          // The failed state only re-fetches the list: the page-level
+          // onRetry re-syncs connections and would leave the error on
+          // screen. The unavailable state keeps that callback.
+          onRetry: _load,
+        ),
+      ]);
     }
     if (_items.isEmpty) {
       final empty = Padding(
@@ -377,7 +364,7 @@ class _AutomationsPaneState extends State<AutomationsPane> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView.separated(
-        padding: zScreenPadding(context, top: 8, bottom: 88),
+        padding: EdgeInsets.zero,
         itemCount: cards.length,
         separatorBuilder: (context, index) => const SizedBox.shrink(),
         itemBuilder: (context, i) => cards[i],
@@ -409,7 +396,7 @@ Future<void> _pickTemplate() async {
           padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
               child: Text(tr(sheetCtx, 'auto.templates'),
                   style: ZType.heading),
             ),
@@ -461,55 +448,12 @@ Future<void> _pickTemplate() async {
 /// Same shape as the task-list fallback view: reason + retry + guidance to the
   /// local scheduled-send fallback.
   Widget _unavailable(BuildContext context) {
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(ZSpacing.emptyState),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(ZSymbols.cloud_off, size: 44, color: ZInk.ghost(context)),
-            const SizedBox(height: 16),
-            Text(
-              tr(context, 'auto.unavailable.title'),
-              style: ZType.heading.copyWith(color: ZInk.solid(context)),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              tr(context, 'auto.unavailable.body'),
-              textAlign: TextAlign.center,
-              style: ZType.body.copyWith(color: ZInk.faint(context)),
-            ),
-            const SizedBox(height: 20),
-            FilledButton(
-              onPressed: widget.onRetry ?? _load,
-              child: Text(tr(context, 'tasks.retry')),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _errorView(BuildContext context) {
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(ZSpacing.emptyState),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              trP(context, 'auto.loadFailed', [_error!]),
-              textAlign: TextAlign.center,
-              style: ZType.body.copyWith(color: ZInk.faint(context)),
-            ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: _load,
-              child: Text(tr(context, 'tasks.retry')),
-            ),
-          ],
-        ),
-      ),
+    return ZEmptyState(
+      icon: ZSymbols.cloud_off,
+      title: tr(context, 'auto.unavailable.title'),
+      hint: tr(context, 'auto.unavailable.body'),
+      actionLabel: tr(context, 'tasks.retry'),
+      onAction: widget.onRetry ?? _load,
     );
   }
 

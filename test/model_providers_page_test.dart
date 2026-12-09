@@ -105,4 +105,29 @@ void main() {
     expect(find.textContaining('加载失败'), findsNothing);
     expect(find.byType(RefreshIndicator), findsOneWidget);
   });
+
+  testWidgets('refresh and row delete buttons carry tooltips',
+      (WidgetTester tester) async {
+    final session = FakeDeviceSession(
+      deviceId: 'd1',
+      params: paramsOf(),
+      channelHandler: (channel, method, args) async => [
+        {
+          'id': 'p1',
+          'name': 'Provider One',
+          'apiFormat': 'anthropic-messages',
+          'enabled': true,
+          'models': ['m1'],
+          'endpoints': {'baseURL': 'https://api.example.com'},
+        },
+      ],
+    );
+    addTearDown(() => session.dispose());
+    await tester.pumpWidget(wrap(ModelProvidersPage(session: session)));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Provider One'), findsOneWidget);
+    expect(find.byTooltip('刷新'), findsOneWidget);
+    expect(find.byTooltip('删除'), findsOneWidget);
+  });
 }

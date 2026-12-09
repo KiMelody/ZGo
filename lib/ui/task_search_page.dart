@@ -12,6 +12,10 @@ import 'slash_items.dart';
 import 'task_ordering.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
+import 'widgets/page_frame.dart';
+import 'widgets/pressable.dart';
+import 'widgets/section_status.dart';
+import 'widgets/settings_group.dart';
 
 /// Which tab the search page opens on (design D6: the desktop sidebar's
 /// Ctrl+K entry lands on actions, the mobile header button on all).
@@ -198,72 +202,72 @@ class _TaskSearchPageState extends State<TaskSearchPage>
   @override
   Widget build(BuildContext context) {
     final filesTab = _filesReachable == true;
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 4, 16, 0),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: MaterialLocalizations.of(context)
-                        .backButtonTooltip,
-                    icon: const Icon(ZSymbols.arrow_back, size: 20),
-                    color: ZInk.muted(context),
-                    onPressed: () => Navigator.of(context).maybePop(),
-                  ),
-                  Expanded(
-                    child: TextField(
-                      controller: _query,
-                      autofocus: true,
-                      onChanged: _onQueryChanged,
-                      decoration: InputDecoration(
-                        hintText: tr(context, 'search.hint'),
-                        prefixIcon:
-                            const Icon(ZSymbols.search, size: 20),
-                        isDense: true,
-                      ),
+    // No AppBar: the self-drawn search row + tabs ride the frame's header
+    // slot (width-capped, outside the page padding), so the top safe area
+    // stays the frame's job. The search row keeps its 4/16 insets.
+    return ZPageFrame(
+      appBar: null,
+      header: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 4, 16, 0),
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: MaterialLocalizations.of(context)
+                      .backButtonTooltip,
+                  icon: const Icon(ZSymbols.arrow_back, size: 20),
+                  color: ZInk.muted(context),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                ),
+                Expanded(
+                  child: TextField(
+                    controller: _query,
+                    autofocus: true,
+                    onChanged: _onQueryChanged,
+                    decoration: InputDecoration(
+                      hintText: tr(context, 'search.hint'),
+                      prefixIcon:
+                          const Icon(ZSymbols.search, size: 20),
+                      isDense: true,
                     ),
                   ),
-                ],
-              ),
-            ),
-            TabBar(
-              // Keyed by the count: growing past the probe swaps the
-              // controller, and an in-place TabBar update would read the
-              // disposed controller's animation — remount instead.
-              key: ValueKey<int>(_tabs.length),
-              controller: _tabs,
-              onTap: (_) => setState(() {}),
-              tabs: [
-                Tab(text: tr(context, 'search.tab.all')),
-                Tab(text: tr(context, 'search.tab.actions')),
-                Tab(text: tr(context, 'search.tab.tasks')),
-                if (filesTab) Tab(text: tr(context, 'search.tab.files')),
+                ),
               ],
             ),
-            Expanded(
-              child: AnimatedBuilder(
-                animation: Listenable.merge([widget.session]),
-                builder: (context, _) {
-                  final tasks = _filteredTasks();
-                  return TabBarView(
-                    key: ValueKey<int>(_tabs.length),
-                    controller: _tabs,
-                    children: [
-                      _allView(tasks),
-                      _actionsView(),
-                      _tasksView(tasks),
-                      if (filesTab) _filesView(),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
+          ),
+          TabBar(
+            // Keyed by the count: growing past the probe swaps the
+            // controller, and an in-place TabBar update would read the
+            // disposed controller's animation — remount instead.
+            key: ValueKey<int>(_tabs.length),
+            controller: _tabs,
+            onTap: (_) => setState(() {}),
+            tabs: [
+              Tab(text: tr(context, 'search.tab.all')),
+              Tab(text: tr(context, 'search.tab.actions')),
+              Tab(text: tr(context, 'search.tab.tasks')),
+              if (filesTab) Tab(text: tr(context, 'search.tab.files')),
+            ],
+          ),
+        ],
+      ),
+      child: AnimatedBuilder(
+        animation: Listenable.merge([widget.session]),
+        builder: (context, _) {
+          final tasks = _filteredTasks();
+          return TabBarView(
+            key: ValueKey<int>(_tabs.length),
+            controller: _tabs,
+            children: [
+              _allView(tasks),
+              _actionsView(),
+              _tasksView(tasks),
+              if (filesTab) _filesView(),
+            ],
+          );
+        },
       ),
     );
   }
@@ -305,28 +309,31 @@ class _TaskSearchPageState extends State<TaskSearchPage>
     final sections = <Widget>[];
     if (tasks.isNotEmpty) {
       sections
-        ..add(_sectionHeader(tr(context, 'search.tab.tasks')))
+        ..add(ZSectionLabel(text: tr(context, 'search.tab.tasks')))
         ..addAll(_taskRows(tasks.take(_sectionCap).toList()));
     }
     final actions = _filteredActions();
     if (actions.isNotEmpty) {
       sections
-        ..add(_sectionHeader(tr(context, 'search.tab.actions')))
+        ..add(ZSectionLabel(text: tr(context, 'search.tab.actions')))
         ..addAll(_actionRows(actions.take(_sectionCap).toList()));
     }
     if (_filesReachable == true && _fileHits.isNotEmpty) {
       sections
-        ..add(_sectionHeader(tr(context, 'search.tab.files')))
+        ..add(ZSectionLabel(text: tr(context, 'search.tab.files')))
         ..addAll(_fileRows(_fileHits.take(_sectionCap).toList()));
     }
     if (sections.isEmpty) return _emptyNote(tr(context, 'search.empty'));
-    return ListView(children: sections);
+    return ListView(padding: EdgeInsets.zero, children: sections);
   }
 
   Widget _actionsView() {
     final filtered = _filteredActions();
     if (filtered.isEmpty) return _emptyNote(tr(context, 'search.empty'));
-    return ListView(children: _actionRows(filtered));
+    return ListView(
+      padding: EdgeInsets.zero,
+      children: _actionRows(filtered),
+    );
   }
 
   Widget _tasksView(List<(SessionEntry, String?)> tasks) {
@@ -337,7 +344,7 @@ class _TaskSearchPageState extends State<TaskSearchPage>
               : tr(context, 'search.tasks.empty'),
       );
     }
-    return ListView(children: _taskRows(tasks));
+    return ListView(padding: EdgeInsets.zero, children: _taskRows(tasks));
   }
 
   Widget _filesView() {
@@ -345,49 +352,77 @@ class _TaskSearchPageState extends State<TaskSearchPage>
       return _emptyNote(tr(context, 'search.files.hint'));
     }
     if (_filesLoading) {
-      return const Center(
-        child: CircularProgressIndicator(strokeWidth: 2),
-      );
+      return const ZSectionStatus.loading();
     }
     if (_fileError != null || _fileHits.isEmpty) {
       return _emptyNote(tr(context, 'search.empty'));
     }
-    return ListView(children: _fileRows(_fileHits));
+    return ListView(padding: EdgeInsets.zero, children: _fileRows(_fileHits));
   }
 
   // --------------------------------------------------------------- rows
 
-  Widget _sectionHeader(String label) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-        child: Text(
-          label,
-          style: ZType.bodyStrong.copyWith(
-            fontWeight: FontWeight.w500,
-            color: ZInk.ghost(context),
-          ),
-        ),
+  Widget _emptyNote(String text) => ListView(
+        padding: EdgeInsets.zero,
+        children: [ZSectionStatus.empty(message: text)],
       );
 
-  Widget _emptyNote(String text) => Center(
+  /// Custom result row: [ZPressRow] press tint over the shared [ZListRow]
+  /// geometry (12/10 inset, two-line 60 / single-line 44 floor, 20 icon in a
+  /// 24 slot). Titles stay widgets so the tasks tab keeps its RichText
+  /// highlight and the file/action rows their monospace face; directory rows
+  /// pass no [onTap] and stay inert.
+  Widget _resultRow({
+    IconData? icon,
+    required Widget title,
+    Widget? subtitle,
+    VoidCallback? onTap,
+  }) {
+    return ZPressRow(
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: subtitle != null
+              ? ZListRow.twoLineHeight
+              : ZListRow.singleLineHeight,
+        ),
         child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(
-            text,
-            textAlign: TextAlign.center,
-            style: ZType.body.copyWith(color: ZInk.faint(context)),
+          padding: ZListRow.padding,
+          child: Row(
+            children: [
+              SizedBox(
+                width: ZSettingsRow.iconSlot,
+                height: ZSettingsRow.iconSlot,
+                child: icon == null
+                    ? null
+                    : Icon(
+                        icon,
+                        size: ZListRow.leadingIcon,
+                        color: ZInk.iconNeutral(context),
+                      ),
+              ),
+              const SizedBox(width: ZSettingsRow.iconGap),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    title,
+                    if (subtitle != null) subtitle,
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
-      );
+      ),
+    );
+  }
 
   List<Widget> _actionRows(List<SlashItem> items) => [
         for (final item in items)
-          ListTile(
-            dense: true,
-            leading: Icon(
-              item.isSkill ? ZSymbols.extension : ZSymbols.terminal,
-              size: 16,
-              color: ZInk.iconNeutral(context),
-            ),
+          _resultRow(
+            icon: item.isSkill ? ZSymbols.extension : ZSymbols.terminal,
             title: Text(
               item.isSkill ? '\$${item.name}' : '/${item.name}',
               style: ZType.body.copyWith(fontFamily: 'monospace'),
@@ -410,8 +445,7 @@ class _TaskSearchPageState extends State<TaskSearchPage>
     final needle = _query.text.trim().toLowerCase();
     return [
       for (final (entry, key) in tasks)
-        ListTile(
-          dense: true,
+        _resultRow(
           title: RichText(
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -474,15 +508,8 @@ class _TaskSearchPageState extends State<TaskSearchPage>
   /// dispatch would pass it and the read would land on an absurd error.
   List<Widget> _fileRows(List<WorkspaceFileEntry> files) => [
         for (final f in files)
-          ListTile(
-            dense: true,
-            leading: Icon(
-              f.isDirectory
-                  ? ZSymbols.folder
-                  : ZSymbols.description,
-              size: 16,
-              color: ZInk.iconNeutral(context),
-            ),
+          _resultRow(
+            icon: f.isDirectory ? ZSymbols.folder : ZSymbols.description,
             title: Text(
               f.relativePath,
               maxLines: 1,

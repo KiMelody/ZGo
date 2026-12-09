@@ -7,7 +7,10 @@ import '../protocol/provider_settings.dart';
 import '../state/device_session.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
+import 'widgets/page_frame.dart';
 import 'widgets/pressable.dart';
+import 'widgets/section_status.dart';
+import 'widgets/settings_group.dart';
 import 'widgets/sheet_scaffold.dart';
 
 /// Display name of a provider row: the desktop names both 智谱 families'
@@ -154,15 +157,18 @@ class _ProviderSettingsPageState extends State<ProviderSettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return ZPageFrame(
       appBar: AppBar(
         title: Text(tr(context, 'providers.title')),
         actions: [
           IconButton(icon: const Icon(ZSymbols.add), tooltip: tr(context, 'providers.addProvider'), onPressed: _openAdd),
-          IconButton(icon: const Icon(ZSymbols.refresh), onPressed: _load),
+          IconButton(
+              icon: const Icon(ZSymbols.refresh),
+              tooltip: tr(context, 'common.refresh'),
+              onPressed: _load),
         ],
       ),
-      body: _loading
+      child: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
               ? Center(
@@ -188,61 +194,38 @@ class _ProviderSettingsPageState extends State<ProviderSettingsPage> {
                     ),
                   ),
                 )
-              : Center(
-                  child: ConstrainedBox(
-                    constraints:
-                        const BoxConstraints(maxWidth: zContentMaxWidth),
-                    child: RefreshIndicator(
-                      onRefresh: _load,
-                      child: ListView(
-                        padding:
-                            zScreenPadding(context, bottom: ZSpacing.screen),
-                        children: [
-                          if (_view!.accountProviders.isNotEmpty) ...[
-                            _sectionLabel(context, 'providers.sectionZhipu'),
-                            Card(
-                              clipBehavior: Clip.antiAlias,
-                              child: Column(
-                                children: [
-                                  for (final (i, p)
-                                      in _view!.accountProviders.indexed) ...[
-                                    if (i > 0)
-                                      Divider(
-                                          height: 1,
-                                          indent: ZListRow.padding.horizontal,
-                                          color: ZInk.divider(context)),
-                                    _providerRow(context, p),
-                                  ],
-                                ],
-                              ),
-                            ),
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: ListView(
+                    padding: EdgeInsets.zero,
+                    children: [
+                      if (_view!.accountProviders.isNotEmpty)
+                        ZSettingsGroup(
+                          title: tr(context, 'providers.sectionZhipu'),
+                          children: [
+                            for (final p in _view!.accountProviders)
+                              _providerRow(context, p),
                           ],
-                          _sectionLabel(context, 'providers.sectionCustom'),
-                          Card(
-                            clipBehavior: Clip.antiAlias,
-                            child: _view!.customProviders.isEmpty
-                                ? Padding(
-                                    padding: ZListRow.padding,
-                                    child: Text(tr(context, 'providers.empty'),
-                                        style: ZType.sub
-                                            .copyWith(color: ZInk.faint(context))),
-                                  )
-                                : ReorderableListView.builder(
-                                    shrinkWrap: true,
-                                    buildDefaultDragHandles: false,
-                                    physics: const NeverScrollableScrollPhysics(),
-                                    onReorderItem: _reorderProviders,
-                                    itemCount: _view!.customProviders.length,
-                                    itemBuilder: (context, index) =>
-                                        _providerTile(
-                                            context,
-                                            _view!.customProviders[index],
-                                            index),
-                                  ),
-                          ),
+                        ),
+                      ZSettingsGroup(
+                        title: tr(context, 'providers.sectionCustom'),
+                        children: [
+                          if (_view!.customProviders.isEmpty)
+                            ZSectionStatus.empty(
+                                message: tr(context, 'providers.empty'))
+                          else
+                            ReorderableListView.builder(
+                              shrinkWrap: true,
+                              buildDefaultDragHandles: false,
+                              physics: const NeverScrollableScrollPhysics(),
+                              onReorderItem: _reorderProviders,
+                              itemCount: _view!.customProviders.length,
+                              itemBuilder: (context, index) => _providerTile(
+                                  context, _view!.customProviders[index], index),
+                            ),
                         ],
                       ),
-                    ),
+                    ],
                   ),
                 ),
     );
@@ -255,25 +238,13 @@ class _ProviderSettingsPageState extends State<ProviderSettingsPage> {
     await _load();
   }
 
-  Widget _sectionLabel(BuildContext context, String key) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, ZSpacing.cardGap, 4, 8),
-      child: Text(tr(context, key),
-          style: ZType.sub.copyWith(color: ZInk.muted(context))),
-    );
-  }
-
   /// Reorderable custom-provider row: drag handle + the shared provider
   /// row (divider rides inside the tile so it moves with the row).
   Widget _providerTile(BuildContext context, ProviderEntry p, int index) {
     return Column(
       key: ValueKey('provider-${p.providerId}'),
       children: [
-        if (index > 0)
-          Divider(
-              height: 1,
-              indent: ZListRow.padding.horizontal,
-              color: ZInk.divider(context)),
+        if (index > 0) const Divider(height: 1),
         Row(
           children: [
             ReorderableDragStartListener(
@@ -445,9 +416,9 @@ class _AddProviderPageState extends State<_AddProviderPage> {
       for (final t in _templates)
         if (!t.isZhipuFamily) t,
     ];
-    return Scaffold(
+    return ZPageFrame(
       appBar: AppBar(title: Text(tr(context, 'providers.addProvider'))),
-      body: _loading
+      child: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
               ? Center(
@@ -466,100 +437,74 @@ class _AddProviderPageState extends State<_AddProviderPage> {
                     ],
                   ),
                 )
-              : Center(
-                  child: ConstrainedBox(
-                    constraints:
-                        const BoxConstraints(maxWidth: zContentMaxWidth),
-                    child: ListView(
-                      padding:
-                          zScreenPadding(context, bottom: ZSpacing.screen),
-                      children: [
-                        if (zhipu.isNotEmpty) ...[
-                          _label(context, 'providers.sectionZhipu'),
-                          _templateCard(zhipu),
-                        ],
-                        _label(context, 'providers.sectionOther'),
-                        _templateCard(others),
-                        ZPressableCard(
-                          onTap: _createCustom,
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(
-                                minHeight: ZListRow.singleLineHeight),
-                            child: Padding(
-                              padding: ZListRow.padding,
-                              child: Row(
-                                children: [
-                                  Icon(ZSymbols.add,
-                                      size: 18, color: ZInk.accent(context)),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                        tr(context, 'providers.addCustom'),
-                                        style: ZType.body.copyWith(
-                                            color: ZInk.accent(context))),
-                                  ),
-                                ],
+              : ListView(
+                  padding: EdgeInsets.zero,
+                  children: [
+                    if (zhipu.isNotEmpty)
+                      _templateCard('providers.sectionZhipu', zhipu),
+                    _templateCard('providers.sectionOther', others),
+                    const SizedBox(height: ZSpacing.cardGap),
+                    ZPressableCard(
+                      onTap: _createCustom,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                            minHeight: ZListRow.singleLineHeight),
+                        child: Padding(
+                          padding: ZListRow.padding,
+                          child: Row(
+                            children: [
+                              Icon(ZSymbols.add,
+                                  size: 18, color: ZInk.accent(context)),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                    tr(context, 'providers.addCustom'),
+                                    style: ZType.body.copyWith(
+                                        color: ZInk.accent(context))),
                               ),
-                            ),
+                            ],
                           ),
                         ),
-                      ],
+                      ),
                     ),
-                  ),
+                  ],
                 ),
     );
   }
 
-  Widget _label(BuildContext context, String key) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, ZSpacing.cardGap, 4, 8),
-      child: Text(tr(context, key),
-          style: ZType.sub.copyWith(color: ZInk.muted(context))),
-    );
-  }
-
-  Widget _templateCard(List<ProviderTemplateEntry> templates) {
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          for (final (i, t) in templates.indexed) ...[
-            if (i > 0)
-              Divider(
-                  height: 1,
-                  indent: ZListRow.padding.horizontal,
-                  color: ZInk.divider(context)),
-            ZPressRow(
-              onTap: () => _createFromTemplate(t),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                    minHeight: ZListRow.singleLineHeight),
-                child: Padding(
-                  padding: ZListRow.padding,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(t.name(_locale),
-                            style: ZType.body
-                                .copyWith(color: ZInk.solid(context))),
-                      ),
-                      if (_busyTemplate == t.templateId)
-                        const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2))
-                      else
-                        Icon(ZSymbols.chevron_right,
-                            size: 18, color: ZInk.ghost(context)),
-                    ],
-                  ),
+  Widget _templateCard(String titleKey, List<ProviderTemplateEntry> templates) {
+    return ZSettingsGroup(
+      title: tr(context, titleKey),
+      children: [
+        for (final t in templates)
+          ZPressRow(
+            onTap: () => _createFromTemplate(t),
+            child: ConstrainedBox(
+              constraints:
+                  const BoxConstraints(minHeight: ZListRow.singleLineHeight),
+              child: Padding(
+                padding: ZListRow.padding,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(t.name(_locale),
+                          style:
+                              ZType.body.copyWith(color: ZInk.solid(context))),
+                    ),
+                    if (_busyTemplate == t.templateId)
+                      const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2))
+                    else
+                      Icon(ZSymbols.chevron_right,
+                          size: 18, color: ZInk.ghost(context)),
+                  ],
                 ),
               ),
             ),
-          ],
-        ],
-      ),
+          ),
+      ],
     );
   }
 }
@@ -985,7 +930,7 @@ class _ProviderDetailPageState extends State<_ProviderDetailPage> {
     final name = entry != null
         ? _accountDisplayName(entry)
         : widget.providerId;
-    return Scaffold(
+    return ZPageFrame(
       appBar: AppBar(
         title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
@@ -1008,7 +953,7 @@ class _ProviderDetailPageState extends State<_ProviderDetailPage> {
             ),
         ],
       ),
-      body: _loading
+      child: _loading
           ? const Center(child: CircularProgressIndicator())
           : entry == null
               ? Center(
@@ -1017,26 +962,20 @@ class _ProviderDetailPageState extends State<_ProviderDetailPage> {
                       textAlign: TextAlign.center,
                       style:
                           ZType.body.copyWith(color: ZInk.faint(context))))
-              : Center(
-                  child: ConstrainedBox(
-                    constraints:
-                        const BoxConstraints(maxWidth: zContentMaxWidth),
-                    child: RefreshIndicator(
-                      onRefresh: _load,
-                      child: ListView(
-                        padding:
-                            zScreenPadding(context, bottom: ZSpacing.screen),
-                        children: [
-                          if (entry.isAccount)
-                            _accountCard(context, entry)
-                          else ...[
-                            _personalFormCard(context, entry),
-                            const SizedBox(height: ZSpacing.cardGap),
-                          ],
-                          _modelsCard(context, entry),
-                        ],
-                      ),
-                    ),
+              : RefreshIndicator(
+                  onRefresh: _load,
+                  child: ListView(
+                    padding: EdgeInsets.zero,
+                    children: [
+                      if (entry.isAccount) ...[
+                        _accountCard(context, entry),
+                        const SizedBox(height: ZSpacing.cardGap),
+                      ] else ...[
+                        _personalFormCard(context, entry),
+                        const SizedBox(height: ZSpacing.cardGap),
+                      ],
+                      _modelsCard(context, entry),
+                    ],
                   ),
                 ),
     );
@@ -1092,79 +1031,77 @@ class _ProviderDetailPageState extends State<_ProviderDetailPage> {
       };
 
   Widget _personalFormCard(BuildContext context, ProviderEntry entry) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(ZSpacing.card),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(tr(context, 'providers.enableProvider'),
-                      style: ZType.bodyStrong),
-                ),
-                Switch(
-                  value: entry.enabled,
-                  onChanged: _toggleEnabled,
-                ),
-              ],
+    return ZSettingsCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(tr(context, 'providers.enableProvider'),
+                    style: ZType.bodyStrong),
+              ),
+              Switch(
+                value: entry.enabled,
+                onChanged: _toggleEnabled,
+              ),
+            ],
+          ),
+          const SizedBox(height: ZSpacing.card),
+          TextField(
+            controller: _baseUrlController,
+            decoration: InputDecoration(
+              labelText: tr(context, 'providers.baseUrl'),
+              hintText: 'https://api.example.com/v1',
             ),
-            const SizedBox(height: ZSpacing.card),
-            TextField(
-              controller: _baseUrlController,
-              decoration: InputDecoration(
-                labelText: tr(context, 'providers.baseUrl'),
-                hintText: 'https://api.example.com/v1',
+          ),
+          const SizedBox(height: 10),
+          _ApiFormatField(
+            value: _apiType,
+            onChanged: (v) => setState(() => _apiType = v),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _apiKeyController,
+            obscureText: _obscureApiKey,
+            decoration: InputDecoration(
+              labelText: tr(context, 'providers.apiKeyField'),
+              suffixIcon: IconButton(
+                tooltip: tr(context, _obscureApiKey
+                    ? 'providers.apiKeyShow'
+                    : 'providers.apiKeyHide'),
+                icon: Icon(_obscureApiKey
+                    ? ZSymbols.visibility_off
+                    : ZSymbols.visibility),
+                onPressed: () =>
+                    setState(() => _obscureApiKey = !_obscureApiKey),
               ),
             ),
-            const SizedBox(height: 10),
-            _ApiFormatField(
-              value: _apiType,
-              onChanged: (v) => setState(() => _apiType = v),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: _apiKeyController,
-              obscureText: _obscureApiKey,
-              decoration: InputDecoration(
-                labelText: tr(context, 'providers.apiKeyField'),
-                suffixIcon: IconButton(
-                  icon: Icon(_obscureApiKey
-                      ? ZSymbols.visibility_off
-                      : ZSymbols.visibility),
-                  onPressed: () =>
-                      setState(() => _obscureApiKey = !_obscureApiKey),
-                ),
+          ),
+          if (_templateApiKeyUrl(entry) != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => _openApiKeyUrl(_templateApiKeyUrl(entry)!),
+                child: Text(tr(context, 'providers.getApiKey'),
+                    style: ZType.sub.copyWith(color: ZInk.accent(context))),
               ),
             ),
-            if (_templateApiKeyUrl(entry) != null)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: () => _openApiKeyUrl(_templateApiKeyUrl(entry)!),
-                  child: Text(tr(context, 'providers.getApiKey'),
-                      style: ZType.sub
-                          .copyWith(color: ZInk.accent(context))),
-                ),
-              ),
-            for (final issue in entry.issues)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(issue.message,
-                    style: ZType.caption
-                        .copyWith(color: ZInk.warningTone(context))),
-              ),
-            const SizedBox(height: ZSpacing.card),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: _saving ? null : _saveForm,
-                child: Text(tr(context, 'devices.rename.save')),
-              ),
+          for (final issue in entry.issues)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(issue.message,
+                  style: ZType.caption.copyWith(color: ZInk.warningTone(context))),
             ),
-          ],
-        ),
+          const SizedBox(height: ZSpacing.card),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(
+              onPressed: _saving ? null : _saveForm,
+              child: Text(tr(context, 'devices.rename.save')),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1955,6 +1892,7 @@ class _FetchModelsSheetState extends State<_FetchModelsSheet> {
                         style: ZType.heading),
                   ),
                   IconButton(
+                      tooltip: tr(context, 'common.refresh'),
                       onPressed: _fetch, icon: const Icon(ZSymbols.refresh)),
                 ],
               ),

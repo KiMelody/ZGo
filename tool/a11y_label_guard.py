@@ -54,21 +54,16 @@ WINDOW = 10
 ICON_BUTTON_RE = re.compile(r"(?<![\w$.])IconButton(?:\.(?!styleFrom)\w+)?\s*\(")
 LABEL_RE = re.compile(r"tooltip\s*:|semanticLabel\s*:")
 
-# Measured 2026-11-07 (HEAD=bd44cde + this task's three label fixes): 13
-# unlabeled IconButton constructions. HEAD alone measured 15; the diff is the
-# two assistant-feedback buttons (_FeedbackButton / _CopyFeedbackButton) that
-# took `chat.copyCode` / `chat.feedback.*` tooltips. The thirteen pre-existing
-# hits are out of this task's scope and are held by this baseline, so a NEW
-# unlabeled button is what trips the warning.
+# Measured 2026-12-09 (HEAD=554d7a3 + the subpage-composition waves): 4
+# remaining unlabeled IconButton constructions — chat_page.dart, two in
+# mention_sheet.dart and the pre-existing refresh button in remote_page.dart;
+# all four sit outside the migrated sub-pages. The 2026-11-07 baseline was 13;
+# it is lowered here so any new unlabeled button trips the warning again.
 #
-# Note (artifact drift, measured not assumed): an earlier plan expected
-# "12 → 9" from a start-of-line-only rule. That rule cannot see `return
-# IconButton(` at all, so it never counted the two timeline buttons this task
-# fixed, and it counted `remote_page.dart:216` — which is the pre-existing
-# refresh button, not child 04's new "back to native" one (that one sits at
-# :208 and already carries `remote.backToNative`). The baseline below is the
-# real post-fix count.
-BASELINE = 13
+# Rule note: the regex matches `IconButton(` anywhere in a line (not anchored
+# to line start, so `return IconButton(` counts) and skips `.styleFrom(`,
+# scanning the following WINDOW lines for `tooltip:` / `semanticLabel:`.
+BASELINE = 4
 
 
 def unlabeled(path: Path) -> list[int]:

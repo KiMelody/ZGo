@@ -6,6 +6,8 @@ import 'package:zgo/protocol/connection_params.dart';
 import 'package:zgo/ui/provider_settings_page.dart';
 import 'package:zgo/ui/theme.dart';
 import 'package:zgo/ui/ui_settings.dart';
+import 'package:zgo/ui/widgets/section_status.dart';
+import 'package:zgo/ui/widgets/settings_group.dart';
 
 import 'bundled_fonts.dart';
 import '../helpers/fake_device_session.dart';
@@ -26,8 +28,16 @@ void main() {
   Widget wrap(Widget child) => MaterialApp(
         theme: buildLightTheme(),
         darkTheme: buildDarkTheme(),
-        builder: (context, child) =>
-            UiSettingsProvider(settings: UiSettings(), child: child!),
+        builder: (context, child) => UiSettingsProvider(
+          settings: UiSettings(),
+          // Production shape (main.dart): card visuals ride a CardTheme in
+          // the builder, not ThemeData.cardTheme — the page geometry depends
+          // on the theme's zero card margin.
+          child: CardTheme(
+            data: zCardTheme(Theme.of(context).brightness),
+            child: child!,
+          ),
+        ),
         home: child,
       );
 
@@ -141,6 +151,80 @@ void main() {
     );
   });
 
+  // ------------------------------------------------------- shared groups
+
+  testWidgets('custom group empty state shows ZSectionStatus with empty copy',
+      (WidgetTester tester) async {
+    final view =
+        viewOf([accountProvider('account:bigmodel-start-plan', 'Start Plan')]);
+    final session = sessionOf(view);
+    addTearDown(() => session.dispose());
+    await tester.pumpWidget(wrap(ProviderSettingsPage(session: session)));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ZSectionStatus), findsOneWidget);
+    expect(find.text('暂无自定义供应商'), findsOneWidget);
+  });
+
+  testWidgets('refresh action carries the common.refresh tooltip',
+      (WidgetTester tester) async {
+    final view =
+        viewOf([accountProvider('account:bigmodel-start-plan', 'Start Plan')]);
+    final session = sessionOf(view);
+    addTearDown(() => session.dispose());
+    await tester.pumpWidget(wrap(ProviderSettingsPage(session: session)));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('刷新'), findsOneWidget);
+  });
+
+  testWidgets('account and custom providers render two ZSettingsGroups',
+      (WidgetTester tester) async {
+    final view = viewOf([
+      accountProvider('account:bigmodel-start-plan', 'Start Plan'),
+      personalProvider('custom-x', '幻城'),
+    ]);
+    final session = sessionOf(view);
+    addTearDown(() => session.dispose());
+    await tester.pumpWidget(wrap(ProviderSettingsPage(session: session)));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ZSettingsGroup), findsNWidgets(2));
+  });
+
+  testWidgets('group labels align with their cards at 360dp',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final view = viewOf([
+      accountProvider('account:zai-start-plan', 'Start Plan'),
+      personalProvider('custom-x', '幻城'),
+    ]);
+    final session = sessionOf(view);
+    addTearDown(() => session.dispose());
+    await tester.pumpWidget(wrap(ProviderSettingsPage(session: session)));
+    await tester.pumpAndSettle();
+
+    // Both labels sit at the page frame's 16 inset, and each group card
+    // starts on the same x — the label left edge and the card left edge
+    // are the same column (design 4.6: label edge tightened 20 -> 16).
+    void expectAligned(String label, int groupIndex) {
+      final group = find.byType(ZSettingsGroup).at(groupIndex);
+      final labelDx = tester.getTopLeft(find.text(label)).dx;
+      final cardDx = tester
+          .getTopLeft(find.descendant(of: group, matching: find.byType(Card)))
+          .dx;
+      expect(labelDx, equals(cardDx));
+      expect(labelDx, closeTo(16.0, 0.01));
+    }
+
+    expectAligned('智谱', 0);
+    expectAligned('自定义供应商', 1);
+    expect(tester.takeException(), isNull);
+  });
+
   // ------------------------------------------------------ keyboard / focus
 
   /// Keyboard regression net beyond the chat page (task 11-06 IM-D-03): the
@@ -214,5 +298,39 @@ void main() {
     expect(FocusManager.instance.primaryFocus, same(focusedBefore));
     expect(nodeOf().hasFocus, isTrue);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('API key visibility toggle carries show/hide tooltips',
+      (WidgetTester tester) async {
+    final view = viewOf([personalProvider('custom-x', '幻城')]);
+    final session = sessionOf(view);
+    addTearDown(() => session.dispose());
+    await tester.pumpWidget(wrap(ProviderSettingsPage(session: session)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('幻城'));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('显示 API Key'), findsOneWidget);
+    await tester.tap(find.byTooltip('显示 API Key'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('隐藏 API Key'), findsOneWidget);
+  });
+
+  testWidgets('fetch-models sheet refresh carries the refresh tooltip',
+      (WidgetTester tester) async {
+    final view = viewOf([personalProvider('custom-x', '幻城')]);
+    final session = sessionOf(view);
+    addTearDown(() => session.dispose());
+    await tester.pumpWidget(wrap(ProviderSettingsPage(session: session)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('幻城'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('从端点拉取模型'));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('刷新'), findsOneWidget);
   });
 }
