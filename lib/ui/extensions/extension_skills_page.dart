@@ -7,8 +7,11 @@ import '../../protocol/extension_catalog.dart';
 import '../../state/device_session.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
+import '../widgets/page_frame.dart';
 import '../widgets/search_field.dart';
-import 'extension_page_shell.dart';
+import '../widgets/section_status.dart';
+import '../widgets/settings_group.dart';
+import 'extension_scope.dart';
 import 'extension_search.dart';
 
 /// Project-scope skill page. Project and user skills are toggleable; plugin
@@ -196,43 +199,55 @@ class _ExtensionSkillsPageState extends State<ExtensionSkillsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final unavailable = extensionScopeUnavailable(
+      context,
+      sessionReady: widget.host.sessionReady,
+      hasScope: _scope != null,
+      disconnectedIcon: ZSymbols.cloud_off,
+    );
+    final hasData =
+        !_loading && !_failed && !_unsupported && _skills.isNotEmpty;
+    final enabled = _skills.where((skill) => skill.enabled).length;
+    final userCount = _skills.where((skill) => skill.scope == 'user').length;
+    return ZPageFrame(
       appBar: AppBar(title: Text(tr(context, 'extensions.skills'))),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: zContentMaxWidth),
-          child: _body(context),
-        ),
-      ),
+      description: unavailable == null
+          ? ExtensionScopeHeader(
+              scope: ExtensionScopeKind.projectUser,
+              title: extensionProjectTitle(context, widget.project),
+              countText: hasData
+                  ? trP(context, 'extensions.skillsSummary', [
+                      '${_skills.length}',
+                      '$enabled',
+                      '$userCount',
+                    ])
+                  : null,
+              note: tr(context, 'extensions.skillsPageNote'),
+            )
+          : null,
+      header: unavailable == null && hasData
+          ? Padding(
+              padding: const EdgeInsets.fromLTRB(ZSpacing.screen, 8,
+                  ZSpacing.screen, 0),
+              child: SearchField(
+                controller: _searchCtrl,
+                hintText: tr(context, 'extensions.skills.searchHint'),
+                clearLabel: tr(context, 'extensions.search.clear'),
+                onChanged: (value) => setState(() => _query = value),
+                onClear: () => setState(() => _query = ''),
+              ),
+            )
+          : null,
+      child: unavailable ?? _body(context, hasData),
     );
   }
 
-  Widget _body(BuildContext context) {
-    final host = widget.host;
-    if (!host.sessionReady) {
-      return ExtensionEmptyState(
-        icon: ZSymbols.cloud_off,
-        title: tr(context, 'extensions.notConnected'),
-        hint: tr(context, 'extensions.notConnectedHint'),
-      );
-    }
-    final scope = _scope;
-    if (scope == null) {
-      return ExtensionEmptyState(
-        icon: ZSymbols.folder_off,
-        title: tr(context, 'extensions.noWorkspaceContext'),
-        hint: tr(context, 'extensions.noWorkspaceContextHint'),
-      );
-    }
-    final loaded = !_loading && !_failed && !_unsupported;
-    final hasData = loaded && _skills.isNotEmpty;
+  Widget _body(BuildContext context, bool hasData) {
     final query = _query.trim();
     final filtered = query.isEmpty
         ? _skills
         : _skills.where((skill) => skillMatchesQuery(skill, query)).toList();
     final noMatches = hasData && query.isNotEmpty && filtered.isEmpty;
-    final enabled = _skills.where((skill) => skill.enabled).length;
-    final userCount = _skills.where((skill) => skill.scope == 'user').length;
     final projectSkills =
         filtered.where((skill) => skill.scope == 'workspace').toList();
     final pluginSkills =
@@ -241,57 +256,30 @@ class _ExtensionSkillsPageState extends State<ExtensionSkillsPage> {
         .where((skill) => skill.scope != 'workspace' && skill.scope != 'plugin')
         .toList();
     return ListView(
-      padding: zScreenPadding(context, top: 8, bottom: 24),
+      padding: EdgeInsets.zero,
       children: [
-        ExtensionScopeCard(
-          scope: ExtensionScopeKind.projectUser,
-          title: extensionProjectTitle(context, widget.project),
-          countText: hasData
-              ? trP(context, 'extensions.skillsSummary', [
-                  '${_skills.length}',
-                  '$enabled',
-                  '$userCount',
-                ])
-              : null,
-          description: tr(context, 'extensions.skillsPageNote'),
-        ),
-        if (hasData) ...[
-          const SizedBox(height: ZSpacing.cardGap),
-          SearchField(
-            controller: _searchCtrl,
-            hintText: tr(context, 'extensions.skills.searchHint'),
-            clearLabel: tr(context, 'extensions.search.clear'),
-            onChanged: (value) => setState(() => _query = value),
-            onClear: () => setState(() => _query = ''),
-          ),
-        ],
-        const SizedBox(height: ZSpacing.cardGap),
-        if (!hasData)
-          ExtensionSection(
-            label: tr(context, 'extensions.skills'),
-            rows: [
-              ExtensionAsyncBody(
+        if (!hasData) ...[
+          ZSectionLabel(text: tr(context, 'extensions.skills')),
+          ZSettingsGroup(
+            children: [
+              extensionSectionStatus(
+                context,
                 loading: _loading,
                 failed: _failed,
                 unsupported: _unsupported,
-                empty: loaded,
                 onRetry: _retry,
               ),
             ],
-          )
-        else if (noMatches)
-          ExtensionSearchEmpty(
-            label: tr(context, 'extensions.skills.searchEmpty'),
+          ),
+        ] else if (noMatches)
+          ZSectionStatus.empty(
+            message: tr(context, 'extensions.skills.searchEmpty'),
           )
         else ...[
-          if (projectSkills.isNotEmpty) ...[
+          if (projectSkills.isNotEmpty)
             _group(context, 'extensions.projectSkills', projectSkills),
-            const SizedBox(height: ZSpacing.cardGap),
-          ],
-          if (userSkills.isNotEmpty) ...[
+          if (userSkills.isNotEmpty)
             _group(context, 'extensions.userSkills', userSkills),
-            const SizedBox(height: ZSpacing.cardGap),
-          ],
           if (pluginSkills.isNotEmpty)
             _group(context, 'extensions.pluginSkills', pluginSkills),
         ],
@@ -304,11 +292,20 @@ class _ExtensionSkillsPageState extends State<ExtensionSkillsPage> {
     String labelKey,
     List<SkillEntry> skills,
   ) {
-    return ExtensionSection(
-      label: tr(context, labelKey),
-      note: trP(context, 'extensions.count', ['${skills.length}']),
-      rows: [
-        for (final skill in skills) _skillRow(context, skill),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ZSectionLabel(
+          text: tr(context, labelKey),
+          trailing: Text(
+            trP(context, 'extensions.count', ['${skills.length}']),
+          ),
+        ),
+        ZSettingsGroup(
+          children: [
+            for (final skill in skills) _skillRow(context, skill),
+          ],
+        ),
       ],
     );
   }
@@ -338,11 +335,10 @@ class _ExtensionSkillsPageState extends State<ExtensionSkillsPage> {
           ? description
           : tr(context, 'extensions.noDescription');
     }
-    return ExtensionRow(
+    return ZSettingsRow(
       icon: ZSymbols.psychology_alt,
       title: skill.name.isEmpty ? skill.id : skill.name,
       subtitle: subtitle,
-      showChevron: false,
       trailing: trailing,
     );
   }

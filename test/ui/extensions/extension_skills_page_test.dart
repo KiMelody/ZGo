@@ -120,6 +120,30 @@ void main() {
     expect(payload.containsKey('label'), isFalse);
   });
 
+  testWidgets('rows and section labels share one axis with the card',
+      (tester) async {
+    useTall(tester);
+    final desktop = FakeDesktop();
+    _install(desktop, _fixture);
+    final host = FakeHost(desktop: desktop);
+    addTearDown(host.dispose);
+
+    await tester.pumpWidget(
+      wrap(ExtensionSkillsPage(host: host, project: _project)),
+    );
+    await tester.pumpAndSettle();
+
+    final first = tester.getTopLeft(find.text('code-review')).dx;
+    expect(tester.getTopLeft(find.text('release-notes')).dx, first);
+    final card = find
+        .ancestor(of: find.text('code-review'), matching: find.byType(Card))
+        .first;
+    expect(
+      tester.getTopLeft(find.text('项目技能')).dx,
+      tester.getTopLeft(card).dx,
+    );
+  });
+
   testWidgets('writes a project skill with the workspace scope',
       (tester) async {
     useTall(tester);

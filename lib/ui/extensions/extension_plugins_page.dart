@@ -6,7 +6,9 @@ import '../../protocol/extension_catalog.dart';
 import '../../state/device_session.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
-import 'extension_page_shell.dart';
+import '../widgets/page_frame.dart';
+import '../widgets/settings_group.dart';
+import 'extension_scope.dart';
 
 /// Global plugin page of one connected desktop. Both the list and the switch
 /// use the user scope (`configScope` / `scope: 'user'`); the workspace payload
@@ -199,63 +201,53 @@ class _ExtensionPluginsPageState extends State<ExtensionPluginsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(tr(context, 'extensions.plugins'))),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: zContentMaxWidth),
-          child: _body(context),
-        ),
-      ),
+    final unavailable = extensionScopeUnavailable(
+      context,
+      sessionReady: widget.host.sessionReady,
+      hasScope: _workspace != null,
+      disconnectedIcon: ZSymbols.extension,
     );
-  }
-
-  Widget _body(BuildContext context) {
-    if (!widget.host.sessionReady) {
-      return ExtensionEmptyState(
-        icon: ZSymbols.extension,
-        title: tr(context, 'extensions.notConnected'),
-        hint: tr(context, 'extensions.notConnectedHint'),
-      );
-    }
-    if (_workspace == null) {
-      return ExtensionEmptyState(
-        icon: ZSymbols.folder_off,
-        title: tr(context, 'extensions.noWorkspaceContext'),
-        hint: tr(context, 'extensions.noWorkspaceContextHint'),
-      );
-    }
     final hasData =
         !_loading && !_failed && !_unsupported && _plugins.isNotEmpty;
     final enabled = _plugins.where((plugin) => plugin.enabled).length;
+    return ZPageFrame(
+      appBar: AppBar(title: Text(tr(context, 'extensions.plugins'))),
+      description: unavailable == null
+          ? ExtensionScopeHeader(
+              scope: ExtensionScopeKind.global,
+              title: tr(context, 'extensions.globalNote'),
+              countText: hasData
+                  ? trP(context, 'extensions.pluginsSummary',
+                      ['${_plugins.length}', '$enabled'])
+                  : null,
+              note: tr(context, 'extensions.pluginsPageNote'),
+            )
+          : null,
+      child: unavailable ?? _body(context, hasData),
+    );
+  }
+
+  Widget _body(BuildContext context, bool hasData) {
     return ListView(
-      padding: zScreenPadding(context, top: 8, bottom: 24),
+      padding: EdgeInsets.zero,
       children: [
-        ExtensionScopeCard(
-          scope: ExtensionScopeKind.global,
-          title: tr(context, 'extensions.globalNote'),
-          countText: hasData
-              ? trP(context, 'extensions.pluginsSummary',
-                  ['${_plugins.length}', '$enabled'])
+        ZSectionLabel(
+          text: tr(context, 'extensions.installed'),
+          trailing: hasData
+              ? Text(trP(context, 'extensions.count', ['${_plugins.length}']))
               : null,
-          description: tr(context, 'extensions.pluginsPageNote'),
         ),
-        const SizedBox(height: ZSpacing.cardGap),
-        ExtensionSection(
-          label: tr(context, 'extensions.installed'),
-          note: hasData
-              ? trP(context, 'extensions.count', ['${_plugins.length}'])
-              : null,
-          rows: hasData
+        ZSettingsGroup(
+          children: hasData
               ? [
                   for (final plugin in _plugins) _pluginRow(context, plugin),
                 ]
               : [
-                  ExtensionAsyncBody(
+                  extensionSectionStatus(
+                    context,
                     loading: _loading,
                     failed: _failed,
                     unsupported: _unsupported,
-                    empty: !_loading && !_failed && !_unsupported,
                     onRetry: _retry,
                   ),
                 ],
@@ -275,11 +267,10 @@ class _ExtensionPluginsPageState extends State<ExtensionPluginsPage> {
       if (plugin.version.isNotEmpty) plugin.version,
       tr(context, _pluginSourceKey(plugin.enabledSource)),
     ].join(' · ');
-    return ExtensionRow(
+    return ZSettingsRow(
       icon: ZSymbols.extension,
       title: plugin.name.isEmpty ? plugin.id : plugin.name,
       subtitle: caption,
-      showChevron: false,
       trailing: Switch(
         value: plugin.enabled,
         onChanged: pending ? null : (value) => _toggle(plugin, value),

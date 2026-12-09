@@ -6,7 +6,9 @@ import '../../protocol/extension_catalog.dart';
 import '../../state/device_session.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
-import 'extension_page_shell.dart';
+import '../widgets/page_frame.dart';
+import '../widgets/settings_group.dart';
+import 'extension_scope.dart';
 
 /// Project-scope MCP page. The only write is the trust switch; server
 /// configuration and enablement stay on the desktop. User-level entries,
@@ -243,73 +245,61 @@ class _ExtensionMcpPageState extends State<ExtensionMcpPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(tr(context, 'extensions.mcp'))),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: zContentMaxWidth),
-          child: _body(context),
-        ),
-      ),
+    final unavailable = extensionScopeUnavailable(
+      context,
+      sessionReady: widget.host.sessionReady,
+      hasScope: _scope != null,
+      disconnectedIcon: ZSymbols.cloud_off,
     );
-  }
-
-  Widget _body(BuildContext context) {
-    final host = widget.host;
-    if (!host.sessionReady) {
-      return ExtensionEmptyState(
-        icon: ZSymbols.cloud_off,
-        title: tr(context, 'extensions.notConnected'),
-        hint: tr(context, 'extensions.notConnectedHint'),
-      );
-    }
-    final scope = _scope;
-    if (scope == null) {
-      return ExtensionEmptyState(
-        icon: ZSymbols.folder_off,
-        title: tr(context, 'extensions.noWorkspaceContext'),
-        hint: tr(context, 'extensions.noWorkspaceContextHint'),
-      );
-    }
-    final loaded = !_loading && !_failed && !_unsupported;
-    final hasData = loaded && _servers.isNotEmpty;
+    final hasData =
+        !_loading && !_failed && !_unsupported && _servers.isNotEmpty;
     final connected = _servers.where((s) => s.status == 'connected').length;
     final pending = _servers
         .where((s) =>
             mcpTrustActionable(s, widget.project) &&
             s.workspaceTrust?.trusted != true)
         .length;
+    return ZPageFrame(
+      appBar: AppBar(title: Text(tr(context, 'extensions.mcp'))),
+      description: unavailable == null
+          ? ExtensionScopeHeader(
+              scope: ExtensionScopeKind.project,
+              title: extensionProjectTitle(context, widget.project),
+              countText: hasData
+                  ? trP(context, 'extensions.mcpSummary', [
+                      '${_servers.length}',
+                      '$connected',
+                      '$pending',
+                    ])
+                  : null,
+              note: tr(context, 'extensions.mcpPageNote'),
+            )
+          : null,
+      child: unavailable ?? _body(context, hasData),
+    );
+  }
+
+  Widget _body(BuildContext context, bool hasData) {
     return ListView(
-      padding: zScreenPadding(context, top: 8, bottom: 24),
+      padding: EdgeInsets.zero,
       children: [
-        ExtensionScopeCard(
-          scope: ExtensionScopeKind.project,
-          title: extensionProjectTitle(context, widget.project),
-          countText: hasData
-              ? trP(context, 'extensions.mcpSummary', [
-                  '${_servers.length}',
-                  '$connected',
-                  '$pending',
-                ])
+        ZSectionLabel(
+          text: tr(context, 'extensions.mcp'),
+          trailing: hasData
+              ? Text(trP(context, 'extensions.count', ['${_servers.length}']))
               : null,
-          description: tr(context, 'extensions.mcpPageNote'),
         ),
-        const SizedBox(height: ZSpacing.cardGap),
-        ExtensionSection(
-          label: tr(context, 'extensions.mcp'),
-          note: hasData
-              ? trP(context, 'extensions.count', ['${_servers.length}'])
-              : null,
-          rows: hasData
+        ZSettingsGroup(
+          children: hasData
               ? [
                   for (final server in _servers) _serverRow(context, server),
                 ]
               : [
-                  ExtensionAsyncBody(
+                  extensionSectionStatus(
+                    context,
                     loading: _loading,
                     failed: _failed,
                     unsupported: _unsupported,
-                    empty: loaded,
                     onRetry: _retry,
                   ),
                 ],
@@ -339,11 +329,10 @@ class _ExtensionMcpPageState extends State<ExtensionMcpPage> {
         onChanged: pending ? null : (value) => _toggleTrust(item, value),
       );
     }
-    return ExtensionRow(
+    return ZSettingsRow(
       icon: ZSymbols.cloud,
       title: item.name,
       subtitle: _subtitle(context, item),
-      showChevron: false,
       trailing: trailing,
     );
   }

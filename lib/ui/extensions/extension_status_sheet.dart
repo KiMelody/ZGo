@@ -7,7 +7,8 @@ import '../../protocol/extension_catalog.dart';
 import '../../state/device_session.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
-import 'extension_page_shell.dart';
+import '../widgets/settings_group.dart';
+import 'extension_scope.dart';
 
 /// Read-only extension status of the active workspace, opened from the chat
 /// overflow menu. It issues only the three read RPCs and never writes.
@@ -294,7 +295,7 @@ class _ExtensionStatusSheetState extends State<ExtensionStatusSheet> {
       clipBehavior: Clip.antiAlias,
       child: Column(
         children: [
-          ExtensionRow(
+          ZSettingsRow(
             icon: ZSymbols.cloud,
             title: tr(context, 'extensions.mcp'),
             subtitle: _summary(
@@ -306,10 +307,9 @@ class _ExtensionStatusSheetState extends State<ExtensionStatusSheet> {
                 '$mcpPending',
               ]),
             ),
-            showChevron: false,
           ),
           const Divider(height: 1),
-          ExtensionRow(
+          ZSettingsRow(
             icon: ZSymbols.psychology_alt,
             title: tr(context, 'extensions.skills'),
             subtitle: _summary(
@@ -320,10 +320,9 @@ class _ExtensionStatusSheetState extends State<ExtensionStatusSheet> {
                 '$skillsEnabled',
               ]),
             ),
-            showChevron: false,
           ),
           const Divider(height: 1),
-          ExtensionRow(
+          ZSettingsRow(
             icon: ZSymbols.bolt,
             title: tr(context, 'extensions.hooks'),
             subtitle: _summary(
@@ -334,7 +333,6 @@ class _ExtensionStatusSheetState extends State<ExtensionStatusSheet> {
                 '$hooksPending',
               ]),
             ),
-            showChevron: false,
           ),
         ],
       ),

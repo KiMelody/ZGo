@@ -19,6 +19,7 @@ import 'package:zgo/ui/settings_page.dart';
 import 'package:zgo/ui/task_list_page.dart';
 import 'package:zgo/ui/theme.dart';
 import 'package:zgo/ui/ui_settings.dart';
+import 'package:zgo/ui/widgets/device_bar.dart';
 
 import '../helpers/fake_device_session.dart';
 
@@ -211,9 +212,12 @@ void _installDefaultHandlers(FakeDesktop desktop) {
 Widget wrap(Widget child, {String locale = 'zh-CN'}) => MaterialApp(
       theme: buildLightTheme(),
       darkTheme: buildDarkTheme(),
-      builder: (context, child) => UiSettingsProvider(
-        settings: UiSettings()..locale = locale,
-        child: child!,
+      builder: (context, child) => CardTheme(
+        data: zCardTheme(Theme.of(context).brightness),
+        child: UiSettingsProvider(
+          settings: UiSettings()..locale = locale,
+          child: child!,
+        ),
       ),
       home: child,
     );
@@ -329,6 +333,29 @@ void main() {
       expect(host.desktop.countOf(Channels.skills), 1);
       expect(host.desktop.countOf(Channels.hooks), 1);
       expect(host.desktop.countOf(Channels.outputStyle), 1);
+    });
+
+    testWidgets('device bar and group labels share one axis with the cards',
+        (tester) async {
+      _tall(tester);
+      final host = await _host();
+      addTearDown(host.dispose);
+
+      await tester.pumpWidget(
+          wrap(ExtensionPanelsPage(host: host, deviceLabel: 'Desk')));
+      await tester.pumpAndSettle();
+
+      final deviceBar = find.byType(ZDeviceBar);
+      final pluginRow = find.text('插件');
+      final pluginCard =
+          find.ancestor(of: pluginRow, matching: find.byType(Card)).first;
+      final cardLeft = tester.getTopLeft(pluginCard).dx;
+      expect(tester.getTopLeft(deviceBar).dx, cardLeft);
+      expect(tester.getTopRight(deviceBar).dx,
+          tester.getTopRight(pluginCard).dx);
+      expect(tester.getTopLeft(find.text('全局').first).dx, cardLeft);
+      expect(tester.getTopLeft(find.text('输出风格')).dx,
+          tester.getTopLeft(pluginRow).dx);
     });
 
     testWidgets(

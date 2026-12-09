@@ -68,9 +68,12 @@ class FakeHost extends ChangeNotifier implements ExtensionCatalogHost {
 Widget wrap(Widget child, {String locale = 'zh-CN'}) => MaterialApp(
       theme: buildLightTheme(),
       darkTheme: buildDarkTheme(),
-      builder: (context, child) => UiSettingsProvider(
-        settings: UiSettings()..locale = locale,
-        child: child!,
+      builder: (context, child) => CardTheme(
+        data: zCardTheme(Theme.of(context).brightness),
+        child: UiSettingsProvider(
+          settings: UiSettings()..locale = locale,
+          child: child!,
+        ),
       ),
       home: child,
     );

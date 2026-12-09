@@ -6,9 +6,12 @@ import '../../protocol/extension_catalog.dart';
 import '../../state/device_session.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
+import '../widgets/page_frame.dart';
 import '../widgets/search_field.dart';
+import '../widgets/section_status.dart';
+import '../widgets/settings_group.dart';
 import '../widgets/sheet_scaffold.dart';
-import 'extension_page_shell.dart';
+import 'extension_scope.dart';
 import 'extension_search.dart';
 
 /// Project-scope Hooks page. The only writes are the full-snapshot
@@ -311,50 +314,18 @@ class _ExtensionHooksPageState extends State<ExtensionHooksPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(tr(context, 'extensions.hooks'))),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: zContentMaxWidth),
-          child: _body(context),
-        ),
-      ),
+    final unavailable = extensionScopeUnavailable(
+      context,
+      sessionReady: widget.host.sessionReady,
+      hasScope: _scope != null,
+      disconnectedIcon: ZSymbols.cloud_off,
     );
-  }
-
-  Widget _body(BuildContext context) {
-    final host = widget.host;
-    if (!host.sessionReady) {
-      return ExtensionEmptyState(
-        icon: ZSymbols.cloud_off,
-        title: tr(context, 'extensions.notConnected'),
-        hint: tr(context, 'extensions.notConnectedHint'),
-      );
-    }
-    final scope = _scope;
-    if (scope == null) {
-      return ExtensionEmptyState(
-        icon: ZSymbols.folder_off,
-        title: tr(context, 'extensions.noWorkspaceContext'),
-        hint: tr(context, 'extensions.noWorkspaceContextHint'),
-      );
-    }
     final loaded = !_loading && !_failed && !_unsupported;
     final hasData = loaded && _snapshot.hooks.isNotEmpty;
-    final query = _query.trim();
-    final filtered = query.isEmpty
-        ? _snapshot.hooks
-        : _snapshot.hooks
-            .where((hook) => hookMatchesQuery(hook, query))
-            .toList();
-    final noMatches = hasData && query.isNotEmpty && filtered.isEmpty;
     final enabled = _snapshot.hooks.where((hook) => hook.enabled).length;
     final pendingTrust =
         _snapshot.hooks.where((hook) => hook.needsTrust).length;
-    final projectHooks =
-        filtered.where((hook) => hook.isProject).toList();
-    final userHooks = filtered.where((hook) => !hook.isProject).toList();
-    final description = [
+    final note = [
       tr(context, 'extensions.hooksPageNote'),
       if (loaded && _snapshot.hooksEnabled != null && !_readFailed)
         tr(
@@ -364,67 +335,96 @@ class _ExtensionHooksPageState extends State<ExtensionHooksPage> {
               : 'extensions.hooksEnabledOff',
         ),
     ].join('\n');
+    return ZPageFrame(
+      appBar: AppBar(title: Text(tr(context, 'extensions.hooks'))),
+      description: unavailable == null
+          ? ExtensionScopeHeader(
+              scope: ExtensionScopeKind.projectUser,
+              title: extensionProjectTitle(context, widget.project),
+              countText: hasData
+                  ? trP(context, 'extensions.hooksSummary', [
+                      '${_snapshot.hooks.length}',
+                      '$enabled',
+                      '$pendingTrust',
+                    ])
+                  : null,
+              note: note,
+            )
+          : null,
+      header: unavailable == null && hasData
+          ? Padding(
+              padding: const EdgeInsets.fromLTRB(ZSpacing.screen, 8,
+                  ZSpacing.screen, 0),
+              child: SearchField(
+                controller: _searchCtrl,
+                hintText: tr(context, 'extensions.hooks.searchHint'),
+                clearLabel: tr(context, 'extensions.search.clear'),
+                onChanged: (value) => setState(() => _query = value),
+                onClear: () => setState(() => _query = ''),
+              ),
+            )
+          : null,
+      child: unavailable ??
+          _body(
+            context,
+            loaded: loaded,
+            hasData: hasData,
+          ),
+    );
+  }
+
+  Widget _body(
+    BuildContext context, {
+    required bool loaded,
+    required bool hasData,
+  }) {
+    final query = _query.trim();
+    final filtered = query.isEmpty
+        ? _snapshot.hooks
+        : _snapshot.hooks
+            .where((hook) => hookMatchesQuery(hook, query))
+            .toList();
+    final noMatches = hasData && query.isNotEmpty && filtered.isEmpty;
+    final projectHooks = filtered.where((hook) => hook.isProject).toList();
+    final userHooks = filtered.where((hook) => !hook.isProject).toList();
+    final showIncomplete = loaded && (!_snapshot.complete || _readFailed);
     return ListView(
-      padding: zScreenPadding(context, top: 8, bottom: 24),
+      padding: EdgeInsets.zero,
       children: [
-        ExtensionScopeCard(
-          scope: ExtensionScopeKind.projectUser,
-          title: extensionProjectTitle(context, widget.project),
-          countText: hasData
-              ? trP(context, 'extensions.hooksSummary', [
-                  '${_snapshot.hooks.length}',
-                  '$enabled',
-                  '$pendingTrust',
-                ])
-              : null,
-          description: description,
-        ),
-        if (hasData) ...[
+        if (showIncomplete) ...[
           const SizedBox(height: ZSpacing.cardGap),
-          SearchField(
-            controller: _searchCtrl,
-            hintText: tr(context, 'extensions.hooks.searchHint'),
-            clearLabel: tr(context, 'extensions.search.clear'),
-            onChanged: (value) => setState(() => _query = value),
-            onClear: () => setState(() => _query = ''),
+          ZSettingsGroup(
+            children: [
+              ZSettingsRow(
+                icon: ZSymbols.warning_amber,
+                title: tr(context, 'extensions.hooksIncomplete'),
+              ),
+            ],
           ),
-        ],
-        if (loaded && (!_snapshot.complete || _readFailed)) ...[
           const SizedBox(height: ZSpacing.cardGap),
-          Card(
-            child: ExtensionRow(
-              icon: ZSymbols.warning_amber,
-              title: tr(context, 'extensions.hooksIncomplete'),
-              subtitle: '',
-              showChevron: false,
-            ),
-          ),
         ],
-        const SizedBox(height: ZSpacing.cardGap),
-        if (!hasData)
-          ExtensionSection(
-            label: tr(context, 'extensions.hooks'),
-            rows: [
-              ExtensionAsyncBody(
+        if (!hasData) ...[
+          ZSectionLabel(text: tr(context, 'extensions.hooks')),
+          ZSettingsGroup(
+            children: [
+              extensionSectionStatus(
+                context,
                 loading: _loading,
                 failed: _failed,
                 unsupported: _unsupported,
-                empty: loaded,
                 onRetry: _retry,
               ),
             ],
-          )
-        else if (noMatches)
-          ExtensionSearchEmpty(
-            label: tr(context, 'extensions.hooks.searchEmpty'),
+          ),
+        ] else if (noMatches)
+          ZSectionStatus.empty(
+            message: tr(context, 'extensions.hooks.searchEmpty'),
           )
         else ...[
-          if (projectHooks.isNotEmpty) ...[
-            _group(context, 'extensions.projectHooks', projectHooks, scope),
-            const SizedBox(height: ZSpacing.cardGap),
-          ],
+          if (projectHooks.isNotEmpty)
+            _group(context, 'extensions.projectHooks', projectHooks, _scope!),
           if (userHooks.isNotEmpty)
-            _group(context, 'extensions.userHooks', userHooks, scope),
+            _group(context, 'extensions.userHooks', userHooks, _scope!),
         ],
       ],
     );
@@ -436,11 +436,20 @@ class _ExtensionHooksPageState extends State<ExtensionHooksPage> {
     List<HookEntry> hooks,
     Map<String, dynamic> scope,
   ) {
-    return ExtensionSection(
-      label: tr(context, labelKey),
-      note: trP(context, 'extensions.count', ['${hooks.length}']),
-      rows: [
-        for (final hook in hooks) _hookRow(context, hook, scope),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ZSectionLabel(
+          text: tr(context, labelKey),
+          trailing: Text(
+            trP(context, 'extensions.count', ['${hooks.length}']),
+          ),
+        ),
+        ZSettingsGroup(
+          children: [
+            for (final hook in hooks) _hookRow(context, hook, scope),
+          ],
+        ),
       ],
     );
   }
@@ -450,11 +459,10 @@ class _ExtensionHooksPageState extends State<ExtensionHooksPage> {
     HookEntry hook,
     Map<String, dynamic> scope,
   ) {
-    return ExtensionRow(
+    return ZSettingsRow(
       icon: ZSymbols.bolt,
       title: hook.event.isEmpty ? hook.id : hook.event,
       subtitle: _subtitle(context, hook),
-      showChevron: false,
       trailing: _trailing(context, hook, scope),
     );
   }

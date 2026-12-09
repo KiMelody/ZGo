@@ -4,9 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:zgo/protocol/channel_client.dart';
-import 'package:zgo/ui/extensions/extension_page_shell.dart';
 import 'package:zgo/ui/extensions/extension_styles_page.dart';
 import 'package:zgo/ui/theme.dart';
+import 'package:zgo/ui/widgets/settings_group.dart';
 
 import 'extension_page_fakes.dart';
 
@@ -107,7 +107,7 @@ void main() {
 
     final row = find.ancestor(
       of: find.text('Explanatory'),
-      matching: find.byType(ExtensionRow),
+      matching: find.byType(ZSettingsRow),
     );
     expect(
       find.descendant(of: row, matching: find.byIcon(ZSymbols.check)),
@@ -176,7 +176,7 @@ void main() {
     await tester.pumpAndSettle();
     final row = find.ancestor(
       of: find.text('Explanatory'),
-      matching: find.byType(ExtensionRow),
+      matching: find.byType(ZSettingsRow),
     );
     expect(
       find.descendant(of: row, matching: find.byIcon(ZSymbols.check)),
@@ -204,7 +204,7 @@ void main() {
     expect(find.text('3 个 · 当前 Default'), findsOneWidget);
     final row = find.ancestor(
       of: find.text('Default'),
-      matching: find.byType(ExtensionRow),
+      matching: find.byType(ZSettingsRow),
     );
     expect(
       find.descendant(of: row, matching: find.byIcon(ZSymbols.check)),

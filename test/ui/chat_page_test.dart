@@ -6894,6 +6894,153 @@ void main() {
     expect(tf.controller!.text, '@explore ');
   });
 
+  testWidgets('slash bar groups commands, skills and subagents in the '
+      'official order', (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(390, 1200);
+    addTearDown(tester.view.reset);
+    final gateway = _ManySkillsGateway([
+      SkillEntry({
+        'id': 'skill-demo',
+        'name': 'demo',
+        'scope': 'workspace',
+        'enabled': true,
+        'description': '示例技能',
+      }),
+    ])..mentionSubagentsResult = [
+        {'name': 'explore', 'description': '调研代码'},
+      ];
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot(const [
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '/');
+    await tester.pump();
+
+    final popup = find.ancestor(
+      of: find.text('/compact'),
+      matching: find.byType(ListView),
+    );
+    expect(popup, findsOneWidget);
+    // The popup scrolls beyond its 260 cap, so the later sections sit in the
+    // list's cache extent: assert the built tree, not only the onstage slice.
+    Finder inPopup(String text) => find.descendant(
+          of: popup,
+          matching: find.text(text, skipOffstage: false),
+          skipOffstage: false,
+        );
+
+    final commandsTitle = inPopup(chatLabel('chat.slash.commands.title'));
+    final skillsTitle = inPopup(chatLabel('chat.slash.skills.title'));
+    final subagentsTitle = inPopup(chatLabel('chat.slash.subagents.title'));
+    expect(commandsTitle, findsOneWidget);
+    expect(skillsTitle, findsOneWidget);
+    expect(subagentsTitle, findsOneWidget);
+
+    // Fixed order: commands → skills → subagents, header above its entries.
+    expect(
+      tester.getTopLeft(commandsTitle).dy,
+      lessThan(tester.getTopLeft(skillsTitle).dy),
+    );
+    expect(
+      tester.getTopLeft(skillsTitle).dy,
+      lessThan(tester.getTopLeft(subagentsTitle).dy),
+    );
+    expect(
+      tester.getTopLeft(inPopup('/compact')).dy,
+      lessThan(tester.getTopLeft(skillsTitle).dy),
+    );
+    expect(
+      tester.getTopLeft(inPopup(r'$demo')).dy,
+      lessThan(tester.getTopLeft(subagentsTitle).dy),
+    );
+    expect(inPopup('@explore'), findsOneWidget);
+  });
+
+  testWidgets('slash bar keeps empty section headers and copies after '
+      'filtering', (tester) async {
+    final gateway = FakeChatGateway()
+      ..mentionSubagentsResult = [
+        {'name': 'explore', 'description': '调研代码'},
+      ];
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot(const [
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '/exp');
+    await tester.pump();
+
+    final popup = find.ancestor(
+      of: find.text('@explore'),
+      matching: find.byType(ListView),
+    );
+    expect(popup, findsOneWidget);
+    Finder inPopup(String text) =>
+        find.descendant(of: popup, matching: find.text(text));
+
+    // Empty sections keep their header plus one status row; the subagent
+    // entry stays under its own header.
+    expect(inPopup(chatLabel('chat.slash.commands.title')), findsOneWidget);
+    expect(inPopup(chatLabel('chat.slash.skills.title')), findsOneWidget);
+    expect(inPopup(chatLabel('chat.slash.subagents.title')), findsOneWidget);
+    expect(inPopup(chatLabel('chat.slash.emptyResults')), findsOneWidget);
+    expect(inPopup(chatLabel('chat.slash.emptyUnavailable')), findsNothing);
+    expect(inPopup(chatLabel('chat.slash.skills.empty')), findsOneWidget);
+    expect(inPopup(chatLabel('chat.slash.subagents.empty')), findsNothing);
+    expect(inPopup('@explore'), findsOneWidget);
+  });
+
+  testWidgets('slash bar commands section reports the no-broadcast copy when '
+      'the session has none', (tester) async {
+    // A draft has no builtin `/side` `/btw` aliases and this prep broadcasts
+    // no commands, so the commands section total is zero.
+    final gateway = _PrepGateway(barePrep());
+    await tester.pumpWidget(wrap(ChatPage(host: gateway, title: '新任务')));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '/');
+    await tester.pump();
+
+    expect(
+      find.text(chatLabel('chat.slash.emptyUnavailable')),
+      findsOneWidget,
+    );
+    expect(find.text(chatLabel('chat.slash.emptyResults')), findsNothing);
+
+    // Zero entries in every section: each header still renders and each
+    // section keeps its own empty copy (official `Vln` never hides a
+    // header; a session with no subagents takes the same path). Offstage is
+    // allowed because the popup may scroll by a few pixels on the default
+    // 800x600 surface.
+    for (final titleKey in const [
+      'chat.slash.commands.title',
+      'chat.slash.skills.title',
+      'chat.slash.subagents.title',
+    ]) {
+      expect(
+        find.text(chatLabel(titleKey), skipOffstage: false),
+        findsOneWidget,
+        reason: titleKey,
+      );
+    }
+    expect(
+      find.text(chatLabel('chat.slash.skills.empty'), skipOffstage: false),
+      findsOneWidget,
+    );
+    expect(
+      find.text(chatLabel('chat.slash.subagents.empty'), skipOffstage: false),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('a replayed running subagent inside the hysteresis window '
       'never revives the pill', (tester) async {
     final gateway = FakeChatGateway();

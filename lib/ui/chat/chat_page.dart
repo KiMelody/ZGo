@@ -10202,25 +10202,29 @@ class _SlashCommandBar extends StatelessWidget {
     final q = query.startsWith('/') || query.startsWith('\$')
         ? query.substring(1)
         : query;
-    final filtered = q.isEmpty
+    final matches = q.isEmpty
         ? items
-        : items
-              .where((c) => c.name.toLowerCase().startsWith(q.toLowerCase()))
-              .toList();
-    if (filtered.isEmpty) {
-      return Container(
-        margin: const EdgeInsets.fromLTRB(14, 4, 14, 0),
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: ZInk.card(context),
-          borderRadius: BorderRadius.circular(ZRadius.tile),
-        ),
-        child: Text(
-          tr(context, 'chat.slash.empty'),
-          style: ZType.sub.copyWith(color: ZInk.faint(context)),
-        ),
-      );
+        : items.where(
+            (c) => c.name.toLowerCase().startsWith(q.toLowerCase()),
+          );
+    // Official `/` panel order (4.2.0 `Gln`): commands → skills → subagents.
+    // Subagents carry `@`, skills `$`, everything else is a command (the
+    // builtin aliases included). Sections never hide: an empty one keeps its
+    // header and takes one status row (official `Vln` empty branch).
+    final commands = <SlashItem>[];
+    final skills = <SlashItem>[];
+    final subagents = <SlashItem>[];
+    for (final item in matches) {
+      if (item.isSubagent) {
+        subagents.add(item);
+      } else if (item.isSkill) {
+        skills.add(item);
+      } else {
+        commands.add(item);
+      }
     }
+    final commandsTotal =
+        items.where((c) => !c.isSkill && !c.isSubagent).length;
     // The fixed four-item cap overflows a keyboard-shrunk body (the popup
     // sits above the composer); scale it to the body the layout actually
     // gave us and let the ListView scroll the rest.
@@ -10242,39 +10246,88 @@ class _SlashCommandBar extends StatelessWidget {
         child: ListView(
           shrinkWrap: true,
           children: [
-            for (final command in filtered)
-              ListTile(
-                dense: true,
-                leading: Icon(
-                  command.isSubagent
-                      ? ZSymbols.smart_toy
-                      : command.isSkill
-                          ? ZSymbols.extension
-                          : ZSymbols.terminal,
-                  size: 16,
-                  color: ZInk.iconNeutral(context),
-                ),
-                title: Text(
-                  command.isSubagent
-                      ? '@${command.name}'
-                      : command.isSkill
-                          ? '\$${command.name}'
-                          : '/${command.name}',
-                  style: ZType.body.copyWith(fontFamily: 'monospace'),
-                ),
-                subtitle: Text(
-                  command.description,
-                  style: ZType.caption.copyWith(color: ZInk.faint(context)),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                onTap: () => onSelect(command),
-              ),
+            _sectionHeader(context, 'chat.slash.commands.title'),
+            if (commands.isEmpty)
+              _sectionStatus(
+                context,
+                commandsTotal == 0
+                    ? 'chat.slash.emptyUnavailable'
+                    : 'chat.slash.emptyResults',
+              )
+            else
+              for (final command in commands) _entry(context, command),
+            _sectionHeader(context, 'chat.slash.skills.title'),
+            if (skills.isEmpty)
+              _sectionStatus(context, 'chat.slash.skills.empty')
+            else
+              for (final command in skills) _entry(context, command),
+            _sectionHeader(context, 'chat.slash.subagents.title'),
+            if (subagents.isEmpty)
+              _sectionStatus(context, 'chat.slash.subagents.empty')
+            else
+              for (final command in subagents) _entry(context, command),
           ],
         ),
       ),
     );
   }
+
+  /// Section header: 32 high, 16 horizontal (aligned with the entry tiles'
+  /// left edge), caption weight 600, tracking 0.6. The official panel
+  /// uppercases only Latin copy; ZGo applies no extra transform.
+  Widget _sectionHeader(BuildContext context, String titleKey) => Container(
+        height: 32,
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Text(
+          tr(context, titleKey),
+          style: ZType.caption.copyWith(
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0.6,
+            color: ZInk.muted(context),
+          ),
+        ),
+      );
+
+  /// One-line status row under a section header (official `Rln`): min
+  /// height 40, 16/8 padding, secondary-sub style.
+  Widget _sectionStatus(BuildContext context, String textKey) => Container(
+        constraints: const BoxConstraints(minHeight: 40),
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Text(
+          tr(context, textKey),
+          style: ZType.sub.copyWith(color: ZInk.faint(context)),
+        ),
+      );
+
+  Widget _entry(BuildContext context, SlashItem command) => ListTile(
+        dense: true,
+        leading: Icon(
+          command.isSubagent
+              ? ZSymbols.smart_toy
+              : command.isSkill
+                  ? ZSymbols.extension
+                  : ZSymbols.terminal,
+          size: 16,
+          color: ZInk.iconNeutral(context),
+        ),
+        title: Text(
+          command.isSubagent
+              ? '@${command.name}'
+              : command.isSkill
+                  ? '\$${command.name}'
+                  : '/${command.name}',
+          style: ZType.body.copyWith(fontFamily: 'monospace'),
+        ),
+        subtitle: Text(
+          command.description,
+          style: ZType.caption.copyWith(color: ZInk.faint(context)),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        onTap: () => onSelect(command),
+      );
 }
 
 class _SkillsPickerSheet extends StatelessWidget {

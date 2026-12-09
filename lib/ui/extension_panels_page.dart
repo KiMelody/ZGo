@@ -7,13 +7,17 @@ import '../protocol/extension_catalog.dart';
 import '../state/device_session.dart';
 import 'extensions/extension_hooks_page.dart';
 import 'extensions/extension_mcp_page.dart';
-import 'extensions/extension_page_shell.dart';
 import 'extensions/extension_plugins_page.dart';
+import 'extensions/extension_scope.dart';
 import 'extensions/extension_skills_page.dart';
 import 'extensions/extension_styles_page.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
+import 'widgets/device_bar.dart';
 import 'widgets/device_name.dart';
+import 'widgets/page_frame.dart';
+import 'widgets/section_status.dart';
+import 'widgets/settings_group.dart';
 import 'widgets/sheet_scaffold.dart';
 
 /// Extension management overview of one connected desktop: the device bar,
@@ -442,45 +446,42 @@ class _ExtensionPanelsPageState extends State<ExtensionPanelsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final ready = widget.host.sessionReady;
+    return ZPageFrame(
       appBar: AppBar(title: Text(tr(context, 'extensions.title'))),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: zContentMaxWidth),
-          child: _body(context),
-        ),
-      ),
+      deviceBar: ready ? _deviceBar(context) : null,
+      child: ready
+          ? _body(context)
+          : ZEmptyState(
+              icon: ZSymbols.extension,
+              title: tr(context, 'extensions.notConnected'),
+              hint: tr(context, 'extensions.notConnectedHint'),
+            ),
     );
   }
 
   Widget _body(BuildContext context) {
-    final host = widget.host;
-    if (!host.sessionReady) {
-      return ExtensionEmptyState(
-        icon: ZSymbols.extension,
-        title: tr(context, 'extensions.notConnected'),
-        hint: tr(context, 'extensions.notConnectedHint'),
-      );
-    }
+    final project = _selectedProject;
     return ListView(
-      padding: zScreenPadding(context, top: 8, bottom: 24),
+      padding: EdgeInsets.zero,
       children: [
-        _deviceBar(context),
-        const SizedBox(height: ZSpacing.cardGap),
-        ExtensionSection(
-          label: tr(context, 'extensions.global'),
-          note: tr(context, 'extensions.globalNote'),
-          rows: [
-            _pluginRow(context),
-            _styleRow(context),
-          ],
+        ZSectionLabel(
+          text: tr(context, 'extensions.global'),
+          trailing: Text(tr(context, 'extensions.globalNote')),
         ),
-        const SizedBox(height: ZSpacing.cardGap),
-        _projectHeader(context),
-        const SizedBox(height: 6),
-        _projectBar(context),
-        const SizedBox(height: ZSpacing.cardGap),
-        _projectRows(context),
+        ZSettingsGroup(children: [
+          _pluginRow(context),
+          _styleRow(context),
+        ]),
+        ZSectionLabel(
+          text: tr(context, 'extensions.project'),
+          trailing: Text(tr(context, 'extensions.projectNote')),
+        ),
+        ZSettingsGroup(children: [_projectBar(context)]),
+        if (project != null) ...[
+          const SizedBox(height: ZSpacing.cardGap),
+          _projectRows(context),
+        ],
         const SizedBox(height: ZSpacing.cardGap),
         Text(
           tr(context, 'extensions.footer'),
@@ -498,15 +499,29 @@ class _ExtensionPanelsPageState extends State<ExtensionPanelsPage> {
   }
 
   Widget _deviceBar(BuildContext context) {
-    return Card(
-      child: ExtensionRow(
-        icon: ZSymbols.desktop_windows,
-        title: _deviceTitle(context),
-        subtitle: widget.host.sessionReady
-            ? tr(context, 'extensions.connected')
-            : tr(context, 'extensions.disconnected'),
-        showChevron: false,
-      ),
+    return ZDeviceBar(
+      devices: [
+        ZDeviceChoice(
+          id: 'device',
+          label: _deviceTitle(context),
+          statusLabel: tr(context, 'extensions.connected'),
+          statusTone: ZInk.successTone(context),
+        ),
+      ],
+      selectedId: 'device',
+      onChanged: null,
+      emptyLabel: tr(context, 'extensions.currentDevice'),
+    );
+  }
+
+  Widget _scopeTrailing(BuildContext context, ExtensionScopeKind scope) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ExtensionScopePill(scope: scope),
+        const SizedBox(width: 8),
+        ZSettingsRow.tailIcon(context, ZSymbols.chevron_right),
+      ],
     );
   }
 
@@ -521,11 +536,11 @@ class _ExtensionPanelsPageState extends State<ExtensionPanelsPage> {
           : trP(context, 'extensions.pluginsSummary',
               ['$_pluginCount', '$_pluginEnabled']),
     );
-    return ExtensionRow(
+    return ZSettingsRow(
       icon: ZSymbols.extension,
       title: tr(context, 'extensions.plugins'),
       subtitle: subtitle,
-      trailing: const ExtensionScopePill(scope: ExtensionScopeKind.global),
+      trailing: _scopeTrailing(context, ExtensionScopeKind.global),
       onTap: _openPlugins,
     );
   }
@@ -544,11 +559,11 @@ class _ExtensionPanelsPageState extends State<ExtensionPanelsPage> {
         ]);
       },
     );
-    return ExtensionRow(
+    return ZSettingsRow(
       icon: ZSymbols.palette,
       title: tr(context, 'extensions.styles'),
       subtitle: subtitle,
-      trailing: const ExtensionScopePill(scope: ExtensionScopeKind.global),
+      trailing: _scopeTrailing(context, ExtensionScopeKind.global),
       onTap: _openStyles,
     );
   }
@@ -560,48 +575,21 @@ class _ExtensionPanelsPageState extends State<ExtensionPanelsPage> {
     return _styles.first.name.isEmpty ? _styles.first.id : _styles.first.name;
   }
 
-  Widget _projectHeader(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 0, 4, 0),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              tr(context, 'extensions.project'),
-              style: ZType.sub.copyWith(
-                fontWeight: FontWeight.w600,
-                color: ZInk.soft(context),
-              ),
-            ),
-          ),
-          Text(
-            tr(context, 'extensions.projectNote'),
-            style: ZType.caption.copyWith(color: ZInk.faint(context)),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _projectBar(BuildContext context) {
     final project = _selectedProject;
     if (project == null) {
-      return Card(
-        child: ExtensionRow(
-          icon: ZSymbols.folder_off,
-          title: tr(context, 'extensions.projectUnavailable'),
-          subtitle: tr(context, 'extensions.projectUnavailableHint'),
-          showChevron: false,
-        ),
+      return ZSettingsRow(
+        icon: ZSymbols.folder_off,
+        title: tr(context, 'extensions.projectUnavailable'),
+        subtitle: tr(context, 'extensions.projectUnavailableHint'),
       );
     }
-    return Card(
-      child: ExtensionRow(
-        icon: ZSymbols.folder,
-        title: extensionProjectTitle(context, project),
-        subtitle: '${project['workspacePath'] ?? ''}',
-        onTap: _showProjectPicker,
-      ),
+    return ZSettingsRow(
+      icon: ZSymbols.folder,
+      title: extensionProjectTitle(context, project),
+      subtitle: '${project['workspacePath'] ?? ''}',
+      trailing: ZSettingsRow.tailIcon(context, ZSymbols.chevron_right),
+      onTap: _showProjectPicker,
     );
   }
 
@@ -662,39 +650,29 @@ class _ExtensionPanelsPageState extends State<ExtensionPanelsPage> {
         ]);
       },
     );
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          ExtensionRow(
-            icon: ZSymbols.cloud,
-            title: tr(context, 'extensions.mcp'),
-            subtitle: mcpSubtitle,
-            trailing:
-                const ExtensionScopePill(scope: ExtensionScopeKind.project),
-            onTap: _openMcp,
-          ),
-          const Divider(height: 1),
-          ExtensionRow(
-            icon: ZSymbols.auto_awesome,
-            title: tr(context, 'extensions.skills'),
-            subtitle: skillsSubtitle,
-            trailing:
-                const ExtensionScopePill(scope: ExtensionScopeKind.projectUser),
-            onTap: _openSkills,
-          ),
-          const Divider(height: 1),
-          ExtensionRow(
-            icon: ZSymbols.bolt,
-            title: tr(context, 'extensions.hooks'),
-            subtitle: hooksSubtitle,
-            trailing:
-                const ExtensionScopePill(scope: ExtensionScopeKind.projectUser),
-            onTap: _openHooks,
-          ),
-        ],
+    return ZSettingsGroup(children: [
+      ZSettingsRow(
+        icon: ZSymbols.cloud,
+        title: tr(context, 'extensions.mcp'),
+        subtitle: mcpSubtitle,
+        trailing: _scopeTrailing(context, ExtensionScopeKind.project),
+        onTap: _openMcp,
       ),
-    );
+      ZSettingsRow(
+        icon: ZSymbols.auto_awesome,
+        title: tr(context, 'extensions.skills'),
+        subtitle: skillsSubtitle,
+        trailing: _scopeTrailing(context, ExtensionScopeKind.projectUser),
+        onTap: _openSkills,
+      ),
+      ZSettingsRow(
+        icon: ZSymbols.bolt,
+        title: tr(context, 'extensions.hooks'),
+        subtitle: hooksSubtitle,
+        trailing: _scopeTrailing(context, ExtensionScopeKind.projectUser),
+        onTap: _openHooks,
+      ),
+    ]);
   }
 
   String _summary({

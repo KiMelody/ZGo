@@ -6,7 +6,10 @@ import '../../protocol/extension_catalog.dart';
 import '../../state/device_session.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
-import 'extension_page_shell.dart';
+import '../widgets/page_frame.dart';
+import '../widgets/section_status.dart';
+import '../widgets/settings_group.dart';
+import 'extension_scope.dart';
 
 /// Global output-style page. The list has no arguments on the wire; selecting
 /// a non-current row writes only its `styleId` to the desktop user
@@ -189,60 +192,62 @@ class _ExtensionStylesPageState extends State<ExtensionStylesPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(tr(context, 'extensions.styles'))),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: zContentMaxWidth),
-          child: _body(context),
-        ),
-      ),
-    );
-  }
-
-  Widget _body(BuildContext context) {
-    if (!widget.host.sessionReady) {
-      return ExtensionEmptyState(
-        icon: ZSymbols.palette,
-        title: tr(context, 'extensions.notConnected'),
-        hint: tr(context, 'extensions.notConnectedHint'),
-      );
-    }
+    final unavailable = widget.host.sessionReady
+        ? null
+        : ZEmptyState(
+            icon: ZSymbols.palette,
+            title: tr(context, 'extensions.notConnected'),
+            hint: tr(context, 'extensions.notConnectedHint'),
+          );
     final hasData =
         !_loading && !_failed && !_unsupported && _styles.isNotEmpty;
     final current = _currentName;
-    final currentId = _currentId;
+    return ZPageFrame(
+      appBar: AppBar(title: Text(tr(context, 'extensions.styles'))),
+      description: unavailable == null
+          ? ExtensionScopeHeader(
+              scope: ExtensionScopeKind.global,
+              title: tr(context, 'extensions.globalNote'),
+              countText: hasData
+                  ? current == null
+                      ? trP(context, 'extensions.count', ['${_styles.length}'])
+                      : trP(context, 'extensions.stylesPageSummary',
+                          ['${_styles.length}', current])
+                  : null,
+              note: tr(context, 'extensions.stylesPageNote'),
+            )
+          : null,
+      child: unavailable ??
+          _body(context, hasData: hasData, currentId: _currentId),
+    );
+  }
+
+  Widget _body(
+    BuildContext context, {
+    required bool hasData,
+    required String? currentId,
+  }) {
     return ListView(
-      padding: zScreenPadding(context, top: 8, bottom: 24),
+      padding: EdgeInsets.zero,
       children: [
-        ExtensionScopeCard(
-          scope: ExtensionScopeKind.global,
-          title: tr(context, 'extensions.globalNote'),
-          countText: hasData
-              ? current == null
-                  ? trP(context, 'extensions.count', ['${_styles.length}'])
-                  : trP(context, 'extensions.stylesPageSummary',
-                      ['${_styles.length}', current])
+        ZSectionLabel(
+          text: tr(context, 'extensions.availableStyles'),
+          trailing: hasData
+              ? Text(trP(context, 'extensions.count', ['${_styles.length}']))
               : null,
-          description: tr(context, 'extensions.stylesPageNote'),
         ),
-        const SizedBox(height: ZSpacing.cardGap),
-        ExtensionSection(
-          label: tr(context, 'extensions.availableStyles'),
-          note: hasData
-              ? trP(context, 'extensions.count', ['${_styles.length}'])
-              : null,
-          rows: hasData
+        ZSettingsGroup(
+          children: hasData
               ? [
                   for (final style in _styles)
                     _styleRow(context, style, currentId),
                 ]
               : [
-                  ExtensionAsyncBody(
+                  extensionSectionStatus(
+                    context,
                     loading: _loading,
                     failed: _failed,
                     unsupported: _unsupported,
-                    empty: !_loading && !_failed && !_unsupported,
                     onRetry: _retry,
                   ),
                 ],
@@ -261,13 +266,16 @@ class _ExtensionStylesPageState extends State<ExtensionStylesPage> {
         ? style.description
         : tr(context,
             style.isBuiltIn ? 'extensions.builtIn' : 'extensions.custom');
-    return ExtensionRow(
+    return ZSettingsRow(
       icon: ZSymbols.palette,
       title: style.name.isEmpty ? style.id : style.name,
       subtitle: subtitle,
-      showChevron: false,
       trailing: current
-          ? Icon(ZSymbols.check, size: 20, color: ZInk.accent(context))
+          ? Icon(
+              ZSymbols.check,
+              size: ZSettingsRow.trailingIconSize,
+              color: ZInk.accent(context),
+            )
           : null,
       onTap: _pending || current ? null : () => _select(style),
     );
