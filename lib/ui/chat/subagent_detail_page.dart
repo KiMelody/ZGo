@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
+import '../../protocol/channel_client.dart';
 import '../../protocol/conversation.dart';
+import '../../protocol/method_probe.dart';
 import '../../state/device_session.dart';
 import '../theme.dart';
 import '../ui_settings.dart';
@@ -50,6 +52,11 @@ class SubagentDetailPage extends StatefulWidget {
   final String? workId;
   final bool running;
 
+  /// Running entry's strict `stopControl` pair (`taskId`/`executionId`,
+  /// normalized by `subagentStopControlOf`). Null keeps the legacy
+  /// `cancelBackgroundWork` fallback (design §5).
+  final Map<String, dynamic>? stopControl;
+
   /// Terminal-footer confirm window for the shared timeline render (D3
   /// pre-wiring): entry points that know the chat page's
   /// `turnFooterConfirmWindow` pass it through; everything else leaves it
@@ -70,6 +77,7 @@ class SubagentDetailPage extends StatefulWidget {
     this.parentSessionId,
     this.workId,
     this.running = false,
+    this.stopControl,
     this.confirmWindow,
   });
 
@@ -135,7 +143,8 @@ class _SubagentDetailPageState extends State<SubagentDetailPage> {
             workId,
             parentSessionId,
             running = false,
-            confirmWindow}) =>
+            confirmWindow,
+            stopControl}) =>
         openSubagentDetail(
       context,
       widget.host,
@@ -147,6 +156,7 @@ class _SubagentDetailPageState extends State<SubagentDetailPage> {
       parentSessionId: parentSessionId,
       running: running,
       confirmWindow: confirmWindow,
+      stopControl: stopControl,
     ),
   );
 
@@ -319,20 +329,67 @@ class _SubagentDetailPageState extends State<SubagentDetailPage> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
     final parent = widget.parentSessionId ?? '';
-    final workId = widget.workId ?? '';
-    if (parent.isEmpty || workId.isEmpty) return;
-    try {
-      await widget.host.conversationCommands.cancelBackgroundWork(parent, workId);
-    } catch (e) {
-      if (!mounted) return;
-      _toast(
-        e is CommandSuspendedException
-            ? tr(context, 'chat.suspend.pending')
-            : '$e',
-      );
+    if (parent.isEmpty) return;
+    final stop = widget.stopControl;
+    if (stop == null) {
+      await _fallbackCancel(parent);
+      return;
     }
+    final taskId = '${stop['taskId'] ?? ''}';
+    final executionId = '${stop['executionId'] ?? ''}';
+    if (taskId.isEmpty || executionId.isEmpty) return;
+    try {
+      final ack = await widget.host.conversationCommands.stopSubagent(
+        parent,
+        taskId: taskId,
+        executionId: executionId,
+      );
+      if (isCapabilityUnsupportedAck(ack)) {
+        await _fallbackCancel(parent);
+        return;
+      }
+      if (ackRejected(ack)) _stopFailed();
+    } on ChannelRpcError catch (e) {
+      if (MethodProbe.missingMethod(e.message)) {
+        await _fallbackCancel(parent);
+        return;
+      }
+      _stopFailed();
+    } on CommandSuspendedException {
+      // The connection dropped mid-flight; the ledger settles it later.
+      // Do NOT fall back — that would fire a second stop on the desktop.
+      if (mounted) _toast(tr(context, 'chat.suspend.pending'));
+    } catch (_) {
+      _stopFailed();
+    }
+  }
+
+  /// Legacy stop (`cancelBackgroundWork {workId}`) used without a
+  /// `stopControl` pair and as the capability / missing-method fallback.
+  /// Its own ack is classified the same way; without a work id there is no
+  /// fallback path left, so the failure copy is shown directly.
+  Future<void> _fallbackCancel(String parent) async {
+    final workId = widget.workId ?? '';
+    if (workId.isEmpty) {
+      _stopFailed();
+      return;
+    }
+    try {
+      final ack = await widget.host.conversationCommands
+          .cancelBackgroundWork(parent, workId);
+      if (ackRejected(ack)) _stopFailed();
+    } on CommandSuspendedException {
+      if (mounted) _toast(tr(context, 'chat.suspend.pending'));
+    } catch (_) {
+      _stopFailed();
+    }
+  }
+
+  void _stopFailed() {
+    if (!mounted) return;
+    _toast(tr(context, 'chat.summaryPanel.stopSubagentFailed'));
   }
 
   // ------------------------------------------------------------ ui

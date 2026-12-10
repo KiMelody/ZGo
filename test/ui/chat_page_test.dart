@@ -630,7 +630,11 @@ Finder messageList() => find.byType(ListView).first;
 /// plain bash work. The activity pill counts all three kinds, so the
 /// auto-close/destroy gates (aggregate running count) must not be fed the
 /// bash work unless a test wants it.
-Map<String, dynamic> _subagentWorkSnapshot({bool withBash = false}) => {
+Map<String, dynamic> _subagentWorkSnapshot({
+  bool withBash = false,
+  Map<String, dynamic>? stopControl,
+}) =>
+    {
       'subagents': {
         'revision': 1,
         'childSessionIds': ['sess_child_1'],
@@ -643,6 +647,7 @@ Map<String, dynamic> _subagentWorkSnapshot({bool withBash = false}) => {
             'title': '实现加固',
             'status': 'running',
             'startedAt': 1789279676224,
+            if (stopControl != null) 'stopControl': stopControl,
           },
         ],
       },
@@ -675,6 +680,17 @@ FakeChatGateway _gatewayWithSubagentWork() =>
 /// reaches zero once the subagent goes terminal.
 FakeChatGateway _gatewayWithSubagentOnlyWork() =>
     FakeChatGateway()..snapshotExtra = _subagentWorkSnapshot();
+
+/// Running entry that carries a stopControl map with an extra raw key — the
+/// detail stop chain must send only the strict pair.
+FakeChatGateway _gatewayWithSubagentStopControl() => FakeChatGateway()
+  ..snapshotExtra = _subagentWorkSnapshot(
+    stopControl: const {
+      'taskId': 'task-1',
+      'executionId': 'exec-1',
+      'rawExtra': 'drop me',
+    },
+  );
 
 Future<void> _pumpWithRunningSubagent(
   WidgetTester tester,
@@ -5698,6 +5714,38 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byType(SubagentDetailPage), findsOneWidget);
+  });
+
+  testWidgets('the running-row entry carries only the strict stop pair into '
+      'the detail stop command', (tester) async {
+    final gateway = _gatewayWithSubagentStopControl();
+    await _pumpWithRunningSubagent(tester, gateway);
+
+    await openSubagentSheet(tester);
+    await tester.tap(find.text('实现加固'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(SubagentDetailPage), findsOneWidget);
+
+    await tester.tap(find.byTooltip('停止'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.widgetWithText(FilledButton, '停止'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(gateway.conversation.stopSubagentCalls, hasLength(1));
+    final (session, payload) =
+        gateway.conversation.stopSubagentCalls.single;
+    expect(session, 's1');
+    expect(payload, {'taskId': 'task-1', 'executionId': 'exec-1'});
+    expect(payload.keys.toSet(), {'taskId', 'executionId'});
+    expect(
+      gateway.calls.where((call) => call.$1 == 'cancelBackgroundWork'),
+      isEmpty,
+      reason: 'a usable stopControl never falls back',
+    );
   });
 
   testWidgets('sheet stop confirms then cancels the parent background work', (

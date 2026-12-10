@@ -68,6 +68,11 @@ void main() {
         'saveHooks',
         'grantWorkspaceHookTrust',
         'setActiveStyle',
+        'setBuiltInModelOverride',
+        'setPluginAgentModelOverride',
+        'createAgent',
+        'updateAgent',
+        'deleteAgent',
         // Historical / invented names that must never reappear.
         'setHookEnabled',
         'setStyleEnabled',
@@ -87,6 +92,12 @@ void main() {
         'saveHooks',
         'grantHookTrust',
         'setOutputStyle',
+        'setAgentEnabled',
+        'setBuiltInAgentModel',
+        'setPluginAgentModel',
+        'createSubagent',
+        'updateSubagent',
+        'deleteSubagent',
       ]);
       for (final op in ExtensionCatalogPort.writeOps) {
         final candidates = ExtensionCatalogPort.opCandidates[op]!;
@@ -122,6 +133,17 @@ void main() {
           Channels.outputStyle);
       expect(ExtensionCatalogPort.opChannels['setOutputStyle'],
           Channels.outputStyle);
+      for (final op in const [
+        'subagents',
+        'setAgentEnabled',
+        'setBuiltInAgentModel',
+        'setPluginAgentModel',
+        'createSubagent',
+        'updateSubagent',
+        'deleteSubagent',
+      ]) {
+        expect(ExtensionCatalogPort.opChannels[op], Channels.subagents);
+      }
     });
 
     test('the removed memory surface is not part of the port', () {
@@ -144,7 +166,9 @@ void main() {
             ((m, a) => {'plugins': [], 'diagnostics': []})
         ..handlers[Channels.skills] = ((m, a) => {'skills': <Object>[]})
         ..handlers[Channels.hooks] = ((m, a) => {'hooks': <Object>[]})
-        ..handlers[Channels.outputStyle] = ((m, a) => {'styles': <Object>[]});
+        ..handlers[Channels.outputStyle] = ((m, a) => {'styles': <Object>[]})
+        ..handlers[Channels.subagents] =
+            ((m, a) => {'agents': <Object>[], 'capability': <String, dynamic>{}});
       final port = ExtensionCatalogPort(fake.call);
 
       final runs = <String, Future<dynamic> Function()>{
@@ -153,6 +177,7 @@ void main() {
         'skills': () => port.skills(workspace: _scope),
         'hooks': () => port.hooks(workspace: _scope),
         'outputStyles': port.outputStyles,
+        'subagents': () => port.subagents(workspace: _scope),
       };
       for (final entry in runs.entries) {
         fake.calls.clear();
@@ -173,7 +198,8 @@ void main() {
         ..handlers[Channels.pluginManagement] = ((m, a) => {'enabled': true})
         ..handlers[Channels.skills] = ((m, a) => null)
         ..handlers[Channels.hooks] = ((m, a) => null)
-        ..handlers[Channels.outputStyle] = ((m, a) => null);
+        ..handlers[Channels.outputStyle] = ((m, a) => null)
+        ..handlers[Channels.subagents] = ((m, a) => null);
       final port = ExtensionCatalogPort(fake.call);
       final snapshot = HooksSnapshot(
         hooks: [
@@ -211,6 +237,27 @@ void main() {
               hookDeclarationDigest: 'h',
             ),
         'setOutputStyle': () => port.setActiveStyle(styleId: 'default'),
+        'setAgentEnabled': () =>
+            port.setAgentEnabled(agentId: 'u1', enabled: true),
+        'setBuiltInAgentModel': () => port.setBuiltInAgentModel(
+              agentName: 'general-purpose',
+              modelSelection: null,
+            ),
+        'setPluginAgentModel': () => port.setPluginAgentModel(
+              agentId: 'plugin:reviewer',
+              modelSelection: null,
+            ),
+        'createSubagent': () =>
+            port.createSubagent(config: const {'name': 'code-reviewer'}),
+        'updateSubagent': () => port.updateSubagent(
+              agentId: 'u1',
+              config: const {'name': 'code-reviewer'},
+              oldFilePath: '/agents/code-reviewer.md',
+            ),
+        'deleteSubagent': () => port.deleteSubagent(
+              agentId: 'u1',
+              filePath: '/agents/code-reviewer.md',
+            ),
       };
       for (final entry in runs.entries) {
         fake.calls.clear();
@@ -1189,6 +1236,330 @@ void main() {
         (Channels.mcpSync, 'listWorkspaceMcpServerStatuses'),
         (Channels.pluginManagement, 'listPlugins'),
       ]);
+    });
+  });
+
+  group('subagents (official 4.2.0 management surface)', () {
+    test('list sends one workspace object plus mode and parses every field',
+        () async {
+      final fake = FakeDesktop();
+      fake.handlers[Channels.subagents] = (method, args) {
+        expect(method, 'list');
+        expect(args.single, {
+          'workspacePath': '/repo',
+          'workspaceIdentity': 'repo-id',
+          'mode': 'allRuntimeScopes',
+        });
+        return {
+          'agents': [
+            {
+              'id': 'built-in:general-purpose',
+              'name': 'general-purpose',
+              'description': 'General-purpose agent',
+              'scope': 'built-in',
+              'source': 'built-in',
+              'enabled': true,
+              'readOnly': true,
+              'path': 'built-in:general-purpose',
+              'modelSelection': {
+                'providerId': 'glm',
+                'modelId': 'glm-5.2',
+                'options': {'reasoningLevel': 'high', 'extra': 1},
+              },
+              'modelSelectionOverride': null,
+              'inheritParentModel': true,
+              'systemPrompt': '',
+              'tools': ['*', 7],
+              'color': 'blue',
+              'injectAgentsMd': true,
+            },
+            {
+              'id': 'plugin:reviewer',
+              'name': 'reviewer',
+              'scope': 'plugin',
+              'source': 'plugin',
+              'enabled': true,
+              'readOnly': true,
+              'path': 'plugin:reviewer',
+              'modelSelectionOverride': {
+                'providerId': 'kimi',
+                'modelId': 'moonshot-v2',
+              },
+              'injectAgentsMd': 'yes',
+              'tools': 'not-a-list',
+            },
+          ],
+          'capability': {
+            'userScopeAvailable': false,
+            'userScopeReason': 'desktop_only',
+          },
+          'diagnostics': [
+            {
+              'code': 'agent_read_failed',
+              'message': 'migration failed',
+              'path': '/agents',
+            },
+          ],
+        };
+      };
+      final port = ExtensionCatalogPort(fake.call);
+
+      final view = await port.subagents(workspace: _scope);
+
+      expect(view.agents, hasLength(2));
+      final builtIn = view.agents.first;
+      expect(builtIn.id, 'built-in:general-purpose');
+      expect(builtIn.scope, 'built-in');
+      expect(builtIn.group, 'built-in');
+      expect(builtIn.enabled, isTrue);
+      expect(builtIn.readOnly, isTrue);
+      expect(builtIn.path, 'built-in:general-purpose');
+      expect(builtIn.inheritParentModel, isTrue);
+      expect(builtIn.modelSelection!.composite, 'glm/glm-5.2');
+      expect(builtIn.modelSelection!.reasoningLevel, 'high');
+      expect(builtIn.explicitModelSelection!.composite, 'glm/glm-5.2');
+      expect(builtIn.tools, ['*']);
+      expect(builtIn.color, 'blue');
+      expect(builtIn.injectAgentsMd, isTrue);
+      expect(builtIn.raw['description'], 'General-purpose agent');
+      final plugin = view.agents.last;
+      expect(plugin.group, 'plugin');
+      expect(plugin.modelSelection, isNull);
+      expect(plugin.explicitModelSelection!.composite, 'kimi/moonshot-v2');
+      expect(plugin.injectAgentsMd, isNull,
+          reason: 'a non-bool value degrades to null');
+      expect(plugin.tools, isNull, reason: 'a non-list value degrades to null');
+      expect(view.userScopeAvailable, isFalse);
+      expect(view.userScopeReason, 'desktop_only');
+      expect(view.diagnostics.single.code, 'agent_read_failed');
+      expect(view.diagnostics.single.message, 'migration failed');
+      expect(view.diagnostics.single.path, '/agents');
+      expect(fake.calls.single.$3.single, isA<Map>());
+    });
+
+    test('capability defaults to available when missing or malformed',
+        () async {
+      for (final capability in <Object?>[
+        null,
+        'desktop',
+        {'userScopeAvailable': 'yes', 'userScopeReason': 7},
+      ]) {
+        final fake = FakeDesktop();
+        fake.handlers[Channels.subagents] = (method, args) => {
+              'agents': <Object>[],
+              if (capability != null) 'capability': capability,
+            };
+        final port = ExtensionCatalogPort(fake.call);
+
+        final view = await port.subagents(workspace: _scope);
+
+        expect(view.userScopeAvailable, isTrue,
+            reason: 'missing / malformed capability reads as available');
+        expect(view.agents, isEmpty);
+      }
+    });
+
+    test('setAgentEnabled sends exactly {agentId, enabled}', () async {
+      final fake = FakeDesktop();
+      fake.handlers[Channels.subagents] = (method, args) => null;
+      final port = ExtensionCatalogPort(fake.call);
+
+      await port.setAgentEnabled(agentId: 'u1', enabled: false);
+
+      final call = fake.calls.single;
+      expect(call.$1, Channels.subagents);
+      expect(call.$2, 'setEnabled');
+      final payload = call.$3.single as Map<String, dynamic>;
+      expect(payload, {'agentId': 'u1', 'enabled': false});
+      // Negative assertions: no scope / name / config bleed into setEnabled.
+      expect(payload.keys.toSet(), {'agentId', 'enabled'});
+      expect(payload.containsKey('scope'), isFalse);
+      expect(payload.containsKey('name'), isFalse);
+      expect(payload.containsKey('config'), isFalse);
+    });
+
+    test('setBuiltInAgentModel sends {agentName, modelSelection, '
+        'inheritParentModel}', () async {
+      final fake = FakeDesktop();
+      fake.handlers[Channels.subagents] = (method, args) => null;
+      final port = ExtensionCatalogPort(fake.call);
+
+      await port.setBuiltInAgentModel(agentName: 'general-purpose');
+      await port.setBuiltInAgentModel(
+        agentName: 'Explore',
+        modelSelection: {
+          'providerId': 'glm',
+          'modelId': 'glm-5.2',
+          'options': {'reasoningLevel': 'high'},
+        },
+      );
+      await port.setBuiltInAgentModel(
+        agentName: 'Explore',
+        inheritParentModel: true,
+      );
+
+      expect(fake.calls.map((c) => c.$2).toSet(), {'setBuiltInModelOverride'});
+      final clear = fake.calls[0].$3.single as Map<String, dynamic>;
+      expect(clear, {
+        'agentName': 'general-purpose',
+        'modelSelection': null,
+        'inheritParentModel': false,
+      });
+      final set = fake.calls[1].$3.single as Map<String, dynamic>;
+      expect(set['modelSelection'], {
+        'providerId': 'glm',
+        'modelId': 'glm-5.2',
+        'options': {'reasoningLevel': 'high'},
+      });
+      final follow = fake.calls[2].$3.single as Map<String, dynamic>;
+      expect(follow, {
+        'agentName': 'Explore',
+        'modelSelection': null,
+        'inheritParentModel': true,
+      });
+      for (final call in fake.calls) {
+        final payload = call.$3.single as Map<String, dynamic>;
+        expect(payload.keys.toSet(),
+            {'agentName', 'modelSelection', 'inheritParentModel'});
+        expect(payload.containsKey('agentId'), isFalse);
+        expect(payload.containsKey('scope'), isFalse);
+      }
+    });
+
+    test('setPluginAgentModel sends {agentId, modelSelection}', () async {
+      final fake = FakeDesktop();
+      fake.handlers[Channels.subagents] = (method, args) => null;
+      final port = ExtensionCatalogPort(fake.call);
+
+      await port.setPluginAgentModel(agentId: 'plugin:reviewer');
+      await port.setPluginAgentModel(
+        agentId: 'plugin:reviewer',
+        modelSelection: {'providerId': 'glm', 'modelId': 'glm-5.2'},
+      );
+
+      final first = fake.calls[0].$3.single as Map<String, dynamic>;
+      expect(first, {'agentId': 'plugin:reviewer', 'modelSelection': null});
+      final second = fake.calls[1].$3.single as Map<String, dynamic>;
+      expect(second['modelSelection'],
+          {'providerId': 'glm', 'modelId': 'glm-5.2'});
+      for (final call in fake.calls) {
+        expect(call.$2, 'setPluginAgentModelOverride');
+        final payload = call.$3.single as Map<String, dynamic>;
+        expect(payload.keys.toSet(), {'agentId', 'modelSelection'});
+        expect(payload.containsKey('agentName'), isFalse);
+        expect(payload.containsKey('inheritParentModel'), isFalse);
+      }
+    });
+
+    test('createSubagent sends {config, scope} without a file path', () async {
+      final fake = FakeDesktop();
+      fake.handlers[Channels.subagents] = (method, args) => null;
+      final port = ExtensionCatalogPort(fake.call);
+      const config = {
+        'name': 'code-reviewer',
+        'description': 'reviews code',
+        'systemPrompt': 'be strict',
+        'tools': ['*'],
+        'color': 'blue',
+        'injectAgentsMd': true,
+      };
+
+      await port.createSubagent(config: config);
+
+      final call = fake.calls.single;
+      expect(call.$2, 'createAgent');
+      final payload = call.$3.single as Map<String, dynamic>;
+      expect(payload, {'config': config, 'scope': 'user'});
+      expect(payload.keys.toSet(), {'config', 'scope'});
+      expect(payload.containsKey('oldFilePath'), isFalse);
+      expect(payload.containsKey('agentId'), isFalse);
+      expect(payload.containsKey('workspacePath'), isFalse);
+    });
+
+    test('updateSubagent sends {agentId, config, oldFilePath}', () async {
+      final fake = FakeDesktop();
+      fake.handlers[Channels.subagents] = (method, args) => null;
+      final port = ExtensionCatalogPort(fake.call);
+      const config = {'name': 'code-reviewer', 'systemPrompt': 'updated'};
+
+      await port.updateSubagent(
+        agentId: 'u1',
+        config: config,
+        oldFilePath: '/agents/code-reviewer.md',
+      );
+
+      final call = fake.calls.single;
+      expect(call.$2, 'updateAgent');
+      final payload = call.$3.single as Map<String, dynamic>;
+      expect(payload, {
+        'agentId': 'u1',
+        'config': config,
+        'oldFilePath': '/agents/code-reviewer.md',
+      });
+      expect(payload.keys.toSet(), {'agentId', 'config', 'oldFilePath'});
+      expect(payload.containsKey('scope'), isFalse);
+      expect(payload.containsKey('workspacePath'), isFalse);
+    });
+
+    test('updateSubagent omits an absent or empty oldFilePath', () async {
+      final fake = FakeDesktop();
+      fake.handlers[Channels.subagents] = (method, args) => null;
+      final port = ExtensionCatalogPort(fake.call);
+      const config = {'name': 'code-reviewer', 'systemPrompt': 'updated'};
+
+      await port.updateSubagent(agentId: 'u1', config: config);
+      await port.updateSubagent(
+        agentId: 'u2',
+        config: config,
+        oldFilePath: '',
+      );
+
+      expect(fake.calls, hasLength(2));
+      for (final call in fake.calls) {
+        final payload = call.$3.single as Map<String, dynamic>;
+        expect(payload.keys.toSet(), {'agentId', 'config'},
+            reason: 'oldFilePath is wire-optional');
+        expect(payload.containsKey('oldFilePath'), isFalse);
+        expect(payload.containsKey('scope'), isFalse);
+        expect(payload.containsKey('workspacePath'), isFalse);
+      }
+    });
+
+    test('deleteSubagent sends {agentId, filePath} without config', () async {
+      final fake = FakeDesktop();
+      fake.handlers[Channels.subagents] = (method, args) => null;
+      final port = ExtensionCatalogPort(fake.call);
+
+      await port.deleteSubagent(
+        agentId: 'u1',
+        filePath: '/agents/code-reviewer.md',
+      );
+
+      final call = fake.calls.single;
+      expect(call.$2, 'deleteAgent');
+      final payload = call.$3.single as Map<String, dynamic>;
+      expect(payload, {
+        'agentId': 'u1',
+        'filePath': '/agents/code-reviewer.md',
+      });
+      expect(payload.keys.toSet(), {'agentId', 'filePath'});
+      expect(payload.containsKey('config'), isFalse);
+      expect(payload.containsKey('oldFilePath'), isFalse);
+    });
+
+    test('a missing list method reads as the unsupported classification',
+        () async {
+      final fake = FakeDesktop();
+      fake.handlers[Channels.subagents] = (method, args) =>
+          throw missing('list');
+      final port = ExtensionCatalogPort(fake.call);
+
+      await expectLater(
+        port.subagents(workspace: _scope),
+        throwsA(isA<ExtensionUnsupportedException>()
+            .having((e) => e.op, 'op', 'subagents')
+            .having((e) => e.channel, 'channel', Channels.subagents)),
+      );
     });
   });
 }

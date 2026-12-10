@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:zgo/protocol/conversation.dart';
 import 'package:zgo/protocol/extension_catalog.dart';
 import 'package:zgo/state/device_session.dart';
 import 'package:zgo/ui/theme.dart';
@@ -47,6 +48,20 @@ class FakeHost extends ChangeNotifier implements ExtensionCatalogHost {
 
   @override
   bool get sessionReady => ready;
+
+  /// Model selector source for the subagent sheet / form tests; cases that
+  /// need real options assign [prep] before pumping.
+  WorkspacePrep prep = WorkspacePrep.fromMap({});
+
+  /// Thrown by [prepareWorkspace] when set (sheet / form degradation tests).
+  Object? prepError;
+
+  @override
+  Future<WorkspacePrep> prepareWorkspace() async {
+    final error = prepError;
+    if (error != null) throw error;
+    return prep;
+  }
 
   @override
   List<Map<String, dynamic>> get extensionProjects => projects;

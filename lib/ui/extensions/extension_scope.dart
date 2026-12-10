@@ -147,12 +147,21 @@ class ExtensionScopeHeader extends StatelessWidget {
         Row(
           children: [
             ExtensionScopePill(scope: scope),
-            const Spacer(),
-            if (countText != null)
-              Text(
-                countText!,
-                style: ZType.caption.copyWith(color: ZInk.muted(context)),
-              ),
+            const SizedBox(width: 12),
+            // The summary is the only shrinkable part: on a 360dp viewport
+            // at a raised text scale it ellipsizes instead of overflowing
+            // the row (the pill keeps its intrinsic width).
+            Expanded(
+              child: countText == null
+                  ? const SizedBox.shrink()
+                  : Text(
+                      countText!,
+                      textAlign: TextAlign.end,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: ZType.caption.copyWith(color: ZInk.muted(context)),
+                    ),
+            ),
           ],
         ),
         const SizedBox(height: 8),

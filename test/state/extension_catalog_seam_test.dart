@@ -176,6 +176,24 @@ void main() {
     await session.dispose();
   });
 
+  test('ExtensionCatalogHost exposes the workspace prep the subagent pages '
+      'load once per page', () async {
+    final fake = FakeDeviceSession(
+      deviceId: 'd1',
+      params: _params(),
+      workspaces: const [
+        {'workspacePath': '/repo', 'workspaceIdentity': 'repo-id'},
+      ],
+    );
+
+    final ExtensionCatalogHost host = fake;
+    final prep = await host.prepareWorkspace();
+
+    expect(prep.option('model')?.options, hasLength(2),
+        reason: 'the host contract delegates to the existing loader');
+    await fake.dispose();
+  });
+
   test('extensionScope projects exactly workspacePath + workspaceIdentity',
       () async {
     final fake = FakeDeviceSession(

@@ -89,4 +89,47 @@ void main() {
     expect(feed.effectiveStatus('c1', 'running'), 'running');
     feed.dispose();
   });
+
+  test('subagentStopControlOf keeps exactly the two non-empty string keys',
+      () {
+    final pair = subagentStopControlOf(const {
+      'stopControl': {
+        'taskId': 'task-1',
+        'executionId': 'exec-1',
+        'rawExtra': 'must not ride the strict payload',
+      },
+    });
+
+    expect(pair, {'taskId': 'task-1', 'executionId': 'exec-1'});
+    expect(pair!.keys.toSet(), {'taskId', 'executionId'});
+  });
+
+  test('subagentStopControlOf drops incomplete or mistyped pairs', () {
+    expect(subagentStopControlOf(const {}), isNull);
+    expect(subagentStopControlOf(const {'stopControl': 'pair'}), isNull);
+    expect(
+      subagentStopControlOf(const {
+        'stopControl': {'taskId': 'task-1'},
+      }),
+      isNull,
+    );
+    expect(
+      subagentStopControlOf(const {
+        'stopControl': {'taskId': '', 'executionId': 'exec-1'},
+      }),
+      isNull,
+    );
+    expect(
+      subagentStopControlOf(const {
+        'stopControl': {'taskId': 42, 'executionId': 'exec-1'},
+      }),
+      isNull,
+    );
+    expect(
+      subagentStopControlOf(const {
+        'stopControl': {'taskId': 'task-1', 'executionId': 43},
+      }),
+      isNull,
+    );
+  });
 }

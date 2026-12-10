@@ -40,6 +40,20 @@ List<Map<String, dynamic>> subagentsRunningView(
   }).toList();
 }
 
+/// Normalizes a running entry's `stopControl` to the strict `stopSubagent`
+/// pair: only `{taskId, executionId}`, both non-empty strings, or null.
+/// The raw map may carry extra keys; none of them may reach the strict
+/// command payload (design §5).
+Map<String, dynamic>? subagentStopControlOf(Map<String, dynamic> entry) {
+  final raw = entry['stopControl'];
+  if (raw is! Map) return null;
+  final taskId = raw['taskId'];
+  final executionId = raw['executionId'];
+  if (taskId is! String || taskId.isEmpty) return null;
+  if (executionId is! String || executionId.isEmpty) return null;
+  return {'taskId': taskId, 'executionId': executionId};
+}
+
 class _ChildEntry {
   int refs = 0;
   bool subscribing = false;

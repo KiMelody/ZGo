@@ -120,6 +120,19 @@ ConfigOptionValue? modelOptionOf(WorkspacePrep? prep, String composite) {
   return null;
 }
 
+/// Display name for a thought level (design 11-09 §4): the desktop's option
+/// name when the prep still knows the value, else the raw value. Lives here
+/// with [modelOptionOf] so both the chat config sheet and the subagent
+/// management pages share one mapping without importing the chat page.
+String thoughtLevelLabel(WorkspacePrep? prep, String value) {
+  for (final o
+      in prep?.option('thought_level')?.options ??
+          const <ConfigOptionValue>[]) {
+    if (o.value == value) return o.name;
+  }
+  return value;
+}
+
 /// The target model's table for a config the assembly already resolved:
 /// nothing when the model was dropped (follow-the-desktop seeds) — the
 /// session then runs the desktop's own model and the original chain applies.

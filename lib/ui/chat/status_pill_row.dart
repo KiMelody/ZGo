@@ -851,6 +851,7 @@ class _ChatStatusPillsState extends State<ChatStatusPills> {
           workId: agent['agentId'] as String?,
           parentSessionId: widget.state.snapshot?['sessionId'] as String?,
           running: true,
+          stopControl: subagentStopControlOf(agent),
         );
   }
 }

@@ -1,5 +1,14 @@
 import '../../protocol/conversation_state.dart' show SkillEntry;
-import '../../protocol/extension_catalog.dart' show HookEntry;
+import '../../protocol/extension_catalog.dart' show HookEntry, SubagentAgent;
+
+/// Case-insensitive substring match used by the subagent list. Empty or
+/// whitespace-only queries match everything. Fields: name and description
+/// (the two the management page searches).
+bool subagentMatchesQuery(SubagentAgent agent, String query) {
+  final needle = query.trim().toLowerCase();
+  if (needle.isEmpty) return true;
+  return _matches(agent.name, needle) || _matches(agent.description, needle);
+}
 
 /// Case-insensitive substring match used by the skills list. Empty or
 /// whitespace-only queries match everything. Fields: name, description and

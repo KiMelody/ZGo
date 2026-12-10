@@ -111,6 +111,13 @@ class ExtensionCatalogPort {
     'grantHookTrust': Channels.hooks,
     'outputStyles': Channels.outputStyle,
     'setOutputStyle': Channels.outputStyle,
+    'subagents': Channels.subagents,
+    'setAgentEnabled': Channels.subagents,
+    'setBuiltInAgentModel': Channels.subagents,
+    'setPluginAgentModel': Channels.subagents,
+    'createSubagent': Channels.subagents,
+    'updateSubagent': Channels.subagents,
+    'deleteSubagent': Channels.subagents,
   };
 
   /// Operation → candidate method names (live-confirmed name first). Read
@@ -128,6 +135,13 @@ class ExtensionCatalogPort {
     'grantHookTrust': ['grantWorkspaceHookTrust'],
     'outputStyles': ['listStyles'],
     'setOutputStyle': ['setActiveStyle'],
+    'subagents': ['list'],
+    'setAgentEnabled': ['setEnabled'],
+    'setBuiltInAgentModel': ['setBuiltInModelOverride'],
+    'setPluginAgentModel': ['setPluginAgentModelOverride'],
+    'createSubagent': ['createAgent'],
+    'updateSubagent': ['updateAgent'],
+    'deleteSubagent': ['deleteAgent'],
   };
 
   /// Read-only operations (their candidate tables must stay write-free).
@@ -137,6 +151,7 @@ class ExtensionCatalogPort {
     'skills',
     'hooks',
     'outputStyles',
+    'subagents',
   ];
 
   /// Write operations of this port.
@@ -147,6 +162,12 @@ class ExtensionCatalogPort {
     'saveHooks',
     'grantHookTrust',
     'setOutputStyle',
+    'setAgentEnabled',
+    'setBuiltInAgentModel',
+    'setPluginAgentModel',
+    'createSubagent',
+    'updateSubagent',
+    'deleteSubagent',
   ];
 
   late final Map<String, MethodProbe> _probes = {
@@ -416,6 +437,93 @@ class ExtensionCatalogPort {
   Future<void> setActiveStyle({required String styleId}) async {
     await _run('setOutputStyle', {'styleId': styleId});
   }
+
+  // -------------------------------------------------------------- subagents
+
+  /// Subagent management list (desktop 4.2.0 `subagents.list`): one
+  /// argument object, `mode: 'allRuntimeScopes'` for the four runtime
+  /// scopes. The answer is `{agents, capability, diagnostics}`.
+  Future<SubagentsView> subagents({
+    required Map<String, dynamic> workspace,
+  }) async {
+    final res = await _run('subagents', {
+      ...workspace,
+      'mode': 'allRuntimeScopes',
+    });
+    if (res is! Map) return const SubagentsView();
+    return SubagentsView.fromMap(Map<String, dynamic>.from(res));
+  }
+
+  /// Enables / disables one user-scope subagent (`setEnabled`). The desktop
+  /// only applies the disabled set to `scope == 'user'` entries.
+  Future<void> setAgentEnabled({
+    required String agentId,
+    required bool enabled,
+  }) async {
+    await _run('setAgentEnabled', {'agentId': agentId, 'enabled': enabled});
+  }
+
+  /// Sets / clears one built-in subagent's model override
+  /// (`setBuiltInModelOverride`). A null [modelSelection] clears the
+  /// override; [inheritParentModel] records "follow the main model".
+  Future<void> setBuiltInAgentModel({
+    required String agentName,
+    Map<String, dynamic>? modelSelection,
+    bool inheritParentModel = false,
+  }) async {
+    await _run('setBuiltInAgentModel', {
+      'agentName': agentName,
+      'modelSelection': modelSelection,
+      'inheritParentModel': inheritParentModel,
+    });
+  }
+
+  /// Sets / clears one plugin subagent's model override
+  /// (`setPluginAgentModelOverride`). The desktop rejects ids without the
+  /// `plugin:` prefix; the page gates the entry on that prefix.
+  Future<void> setPluginAgentModel({
+    required String agentId,
+    Map<String, dynamic>? modelSelection,
+  }) async {
+    await _run('setPluginAgentModel', {
+      'agentId': agentId,
+      'modelSelection': modelSelection,
+    });
+  }
+
+  /// Creates one user-scope subagent (`createAgent`); [config] is the
+  /// official user-agent config object.
+  Future<void> createSubagent({
+    required Map<String, dynamic> config,
+    String scope = 'user',
+  }) async {
+    await _run('createSubagent', {'config': config, 'scope': scope});
+  }
+
+  /// Updates one user-scope subagent (`updateAgent`); [oldFilePath] is the
+  /// list-reported [SubagentAgent.path] — wire-optional, so a row without a
+  /// path omits the key instead of blocking the save.
+  Future<void> updateSubagent({
+    required String agentId,
+    required Map<String, dynamic> config,
+    String? oldFilePath,
+  }) async {
+    await _run('updateSubagent', {
+      'agentId': agentId,
+      'config': config,
+      if (oldFilePath != null && oldFilePath.isNotEmpty)
+        'oldFilePath': oldFilePath,
+    });
+  }
+
+  /// Deletes one subagent (`deleteAgent`); [filePath] is the list-reported
+  /// [SubagentAgent.path].
+  Future<void> deleteSubagent({
+    required String agentId,
+    required String filePath,
+  }) async {
+    await _run('deleteSubagent', {'agentId': agentId, 'filePath': filePath});
+  }
 }
 
 /// The desktop does not expose one of the methods this port needs: the
@@ -430,6 +538,255 @@ class ExtensionUnsupportedException implements Exception {
 
   @override
   String toString() => 'ExtensionUnsupportedException: $channel.$op: $message';
+}
+
+/// One model selection of a subagent (`{providerId, modelId,
+/// options?:{reasoningLevel}}`). Both ids are required on the wire; a
+/// malformed value degrades to null at the caller.
+class SubagentModelSelection {
+  final String providerId;
+  final String modelId;
+  final String? reasoningLevel;
+
+  const SubagentModelSelection({
+    required this.providerId,
+    required this.modelId,
+    this.reasoningLevel,
+  });
+
+  /// Composite `provider/model` value — the `model` config option's value.
+  String get composite => '$providerId/$modelId';
+
+  /// Wire shape; `options` is omitted when no level was picked (the
+  /// desktop's normalize step also drops an empty options object).
+  Map<String, dynamic> toJson() => {
+        'providerId': providerId,
+        'modelId': modelId,
+        if (reasoningLevel != null)
+          'options': {'reasoningLevel': reasoningLevel},
+      };
+
+  static SubagentModelSelection? fromMap(Object? raw) {
+    if (raw is! Map) return null;
+    final providerId = raw['providerId'];
+    final modelId = raw['modelId'];
+    if (providerId is! String || providerId.isEmpty) return null;
+    if (modelId is! String || modelId.isEmpty) return null;
+    final options = raw['options'];
+    final level = options is Map ? options['reasoningLevel'] : null;
+    return SubagentModelSelection(
+      providerId: providerId,
+      modelId: modelId,
+      reasoningLevel: level is String && level.isNotEmpty ? level : null,
+    );
+  }
+}
+
+/// One subagent of `subagents.list`. Everything except [id]/[name] is
+/// wire-optional and parsed defensively (the drift policy of the other
+/// extension parsers); [raw] keeps the original map for the edit form.
+class SubagentAgent {
+  final String id;
+  final String name;
+  final String? description;
+  final String scope;
+  final String? source;
+  final bool enabled;
+  final bool readOnly;
+  final String? path;
+
+  /// Model fields: the semantics between the effective selection and the
+  /// explicit override are unverified (design §2.1). [explicitModelSelection]
+  /// prefers the override and falls back to the effective field; a real
+  /// device may flip that preference.
+  final SubagentModelSelection? modelSelection;
+  final SubagentModelSelection? modelSelectionOverride;
+  final bool inheritParentModel;
+  final String? systemPrompt;
+  final List<String>? tools;
+  final String? color;
+  final bool? injectAgentsMd;
+  final Map<String, dynamic> raw;
+
+  const SubagentAgent({
+    required this.id,
+    required this.name,
+    this.description,
+    this.scope = '',
+    this.source,
+    this.enabled = true,
+    this.readOnly = false,
+    this.path,
+    this.modelSelection,
+    this.modelSelectionOverride,
+    this.inheritParentModel = false,
+    this.systemPrompt,
+    this.tools,
+    this.color,
+    this.injectAgentsMd,
+    this.raw = const {},
+  });
+
+  /// Explicit override as the row summary / sheet pre-selection read it:
+  /// the override field first, the effective field as the unverified
+  /// fallback (design §2.1).
+  SubagentModelSelection? get explicitModelSelection =>
+      modelSelectionOverride ?? modelSelection;
+
+  /// Scope group of the management page; an unrecognized scope reads as
+  /// the user group, and [hasKnownScope] marks it read-only.
+  String get group {
+    if (scope == 'workspace') return 'workspace';
+    if (scope == 'plugin' || source == 'plugin') return 'plugin';
+    if (scope == 'built-in') return 'built-in';
+    return 'user';
+  }
+
+  bool get hasKnownScope =>
+      scope == 'user' ||
+      scope == 'workspace' ||
+      scope == 'plugin' ||
+      scope == 'built-in';
+
+  factory SubagentAgent.fromMap(Map<String, dynamic> raw) {
+    final tools = raw['tools'];
+    final inject = raw['injectAgentsMd'];
+    return SubagentAgent(
+      id: '${raw['id'] ?? ''}',
+      name: '${raw['name'] ?? raw['id'] ?? ''}',
+      description: _text(raw['description']),
+      scope: '${raw['scope'] ?? ''}',
+      source: _text(raw['source']),
+      enabled: raw['enabled'] != false,
+      readOnly: raw['readOnly'] == true,
+      path: _text(raw['path']),
+      modelSelection: SubagentModelSelection.fromMap(raw['modelSelection']),
+      modelSelectionOverride:
+          SubagentModelSelection.fromMap(raw['modelSelectionOverride']),
+      inheritParentModel: raw['inheritParentModel'] == true,
+      systemPrompt: _text(raw['systemPrompt']),
+      tools: tools is List
+          ? [
+              for (final tool in tools)
+                if (tool is String && tool.isNotEmpty) tool,
+            ]
+          : null,
+      color: _text(raw['color']),
+      injectAgentsMd: inject is bool ? inject : null,
+      raw: Map<String, dynamic>.from(raw),
+    );
+  }
+
+  /// Local echo of one successful `setEnabled` write.
+  SubagentAgent withEnabled(bool value) => SubagentAgent(
+        id: id,
+        name: name,
+        description: description,
+        scope: scope,
+        source: source,
+        enabled: value,
+        readOnly: readOnly,
+        path: path,
+        modelSelection: modelSelection,
+        modelSelectionOverride: modelSelectionOverride,
+        inheritParentModel: inheritParentModel,
+        systemPrompt: systemPrompt,
+        tools: tools,
+        color: color,
+        injectAgentsMd: injectAgentsMd,
+        raw: raw,
+      );
+
+  /// Local echo of one successful model-override write. Both model fields
+  /// collapse to the submitted selection so the row summary reflects the
+  /// write even though the effective/override split is unverified.
+  SubagentAgent withModelOverride(
+    SubagentModelSelection? selection, {
+    required bool inheritParentModel,
+  }) =>
+      SubagentAgent(
+        id: id,
+        name: name,
+        description: description,
+        scope: scope,
+        source: source,
+        enabled: enabled,
+        readOnly: readOnly,
+        path: path,
+        modelSelection: selection,
+        modelSelectionOverride: selection,
+        inheritParentModel: inheritParentModel,
+        systemPrompt: systemPrompt,
+        tools: tools,
+        color: color,
+        injectAgentsMd: injectAgentsMd,
+        raw: raw,
+      );
+}
+
+/// One `diagnostics` entry of `subagents.list`.
+class SubagentDiagnostic {
+  final String code;
+  final String message;
+  final String? path;
+
+  const SubagentDiagnostic({this.code = '', this.message = '', this.path});
+
+  factory SubagentDiagnostic.fromMap(Map<String, dynamic> raw) =>
+      SubagentDiagnostic(
+        code: '${raw['code'] ?? ''}',
+        message: '${raw['message'] ?? ''}',
+        path: _text(raw['path']),
+      );
+}
+
+/// The `{agents, capability, diagnostics}` envelope of `subagents.list`.
+/// `userScopeAvailable` is a runtime verdict of the desktop (not a version
+/// gate); a missing / malformed field reads as available (design §1).
+class SubagentsView {
+  final List<SubagentAgent> agents;
+  final bool userScopeAvailable;
+  final String? userScopeReason;
+  final List<SubagentDiagnostic> diagnostics;
+
+  const SubagentsView({
+    this.agents = const [],
+    this.userScopeAvailable = true,
+    this.userScopeReason,
+    this.diagnostics = const [],
+  });
+
+  factory SubagentsView.fromMap(Map<String, dynamic> raw) {
+    final capability = raw['capability'];
+    var available = true;
+    String? reason;
+    if (capability is Map) {
+      final flag = capability['userScopeAvailable'];
+      if (flag is bool) available = flag;
+      reason = _text(capability['userScopeReason']);
+    }
+    final list = raw['agents'];
+    final diagnostics = raw['diagnostics'];
+    return SubagentsView(
+      agents: list is List
+          ? [
+              for (final item in list)
+                if (item is Map)
+                  if ('${item['id'] ?? item['name'] ?? ''}'.isNotEmpty)
+                    SubagentAgent.fromMap(Map<String, dynamic>.from(item)),
+            ]
+          : const [],
+      userScopeAvailable: available,
+      userScopeReason: reason,
+      diagnostics: diagnostics is List
+          ? [
+              for (final item in diagnostics)
+                if (item is Map)
+                  SubagentDiagnostic.fromMap(Map<String, dynamic>.from(item)),
+            ]
+          : const [],
+    );
+  }
 }
 
 /// One MCP server entry, normalized from the `statuses` record.

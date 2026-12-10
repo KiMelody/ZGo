@@ -545,7 +545,8 @@ void main() {
             workId,
             parentSessionId,
             running = false,
-            confirmWindow}) {},
+            confirmWindow,
+            stopControl}) {},
       ),
     );
 

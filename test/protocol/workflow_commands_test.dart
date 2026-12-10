@@ -30,6 +30,45 @@ void main() {
       expect(ack['status'], 'accepted');
     });
 
+    test('stopSubagent sends the strict {taskId, executionId} pair', () async {
+      final t = _RecordingTransport();
+
+      final ack = await t.stopSubagent(
+        's1',
+        taskId: 'task-1',
+        executionId: 'exec-1',
+      );
+
+      final call = t.commands.single;
+      expect(call.$1, 'stopSubagent');
+      expect(call.$2, {'taskId': 'task-1', 'executionId': 'exec-1'});
+      // Negative assertions: sessionId / workId never ride the payload (the
+      // official schema is `.strict()` over exactly these two keys).
+      expect(call.$2.keys.toSet(), {'taskId', 'executionId'});
+      expect(call.$2.containsKey('sessionId'), isFalse);
+      expect(call.$2.containsKey('workId'), isFalse);
+      expect(ack['status'], 'accepted');
+    });
+
+    test('stopSubagent answers the raw ack map for caller classification',
+        () async {
+      final t = _RecordingTransport()
+        ..ack = const {
+          'status': 'rejected',
+          'reasonCode': 'fault.command.capabilityUnsupported',
+        };
+
+      final ack = await t.stopSubagent(
+        's1',
+        taskId: 'task-1',
+        executionId: 'exec-1',
+      );
+
+      expect(ack['status'], 'rejected');
+      expect(ack['reasonCode'], 'fault.command.capabilityUnsupported');
+      expect(t.commands, hasLength(1));
+    });
+
     test('resumeWorkflowRun sends {workId, name}', () async {
       final t = _RecordingTransport();
 

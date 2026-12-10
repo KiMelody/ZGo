@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:zgo/notifications/keepalive_controller.dart';
 import 'package:zgo/protocol/channel_client.dart';
+import 'package:zgo/protocol/conversation.dart';
 import 'package:zgo/protocol/extension_catalog.dart';
 import 'package:zgo/state/device_session.dart';
 import 'package:zgo/state/device_store.dart';
@@ -15,11 +16,13 @@ import 'package:zgo/ui/extensions/extension_mcp_page.dart';
 import 'package:zgo/ui/extensions/extension_plugins_page.dart';
 import 'package:zgo/ui/extensions/extension_skills_page.dart';
 import 'package:zgo/ui/extensions/extension_styles_page.dart';
+import 'package:zgo/ui/extensions/extension_subagents_page.dart';
 import 'package:zgo/ui/settings_page.dart';
 import 'package:zgo/ui/task_list_page.dart';
 import 'package:zgo/ui/theme.dart';
 import 'package:zgo/ui/ui_settings.dart';
 import 'package:zgo/ui/widgets/device_bar.dart';
+import 'package:zgo/ui/widgets/settings_group.dart';
 
 import '../helpers/fake_device_session.dart';
 
@@ -72,6 +75,11 @@ class FakeHost extends ChangeNotifier implements ExtensionCatalogHost {
 
   @override
   bool get sessionReady => ready;
+
+  /// Canned model selector source; the overview never opens the sheet, so
+  /// an empty prep is enough for the host contract.
+  @override
+  Future<WorkspacePrep> prepareWorkspace() async => WorkspacePrep.fromMap({});
 
   @override
   bool get extensionScopeIsProject {
@@ -201,6 +209,26 @@ void _installDefaultHandlers(FakeDesktop desktop) {
         'diagnostics': <Object>[],
       };
   desktop.handlers[Channels.hooks] = (method, args) => _hooksPayload();
+  desktop.handlers[Channels.subagents] = (method, args) => {
+        'agents': [
+          {'id': 'u1', 'name': 'code-reviewer', 'scope': 'user', 'enabled': true},
+          {'id': 'w1', 'name': 'repo-helper', 'scope': 'workspace', 'enabled': true},
+          {
+            'id': 'plugin:pack/reviewer',
+            'name': 'plugin-reviewer',
+            'scope': 'plugin',
+            'enabled': false,
+          },
+          {
+            'id': 'general-purpose',
+            'name': 'general-purpose',
+            'scope': 'built-in',
+            'enabled': true,
+          },
+        ],
+        'capability': {'userScopeAvailable': true},
+        'diagnostics': <Object>[],
+      };
   desktop.handlers[Channels.outputStyle] = (method, args) => {
         'styles': [
           {'id': 'default', 'name': 'Default', 'enabled': true},
@@ -315,22 +343,36 @@ void main() {
       expect(find.text('该桌面的用户级配置'), findsOneWidget);
       expect(find.text('项目'), findsNWidgets(2),
           reason: 'section label + one project pill');
-      expect(find.text('项目 + 用户'), findsNWidgets(2));
+      expect(find.text('项目 + 用户'), findsNWidgets(3));
       expect(find.text('插件'), findsOneWidget);
       expect(find.text('输出风格'), findsOneWidget);
       expect(find.text('MCP 服务器'), findsOneWidget);
       expect(find.text('技能'), findsOneWidget);
+      expect(find.text('子智能体'), findsOneWidget);
       expect(find.text('Hooks'), findsOneWidget);
       expect(find.text('3 个 · 2 已启用'), findsOneWidget);
       expect(find.text('当前 Default · 2 个可选'), findsOneWidget);
       expect(find.text('2 个 · 1 已连接 · 1 待信任'), findsOneWidget);
       expect(find.text('3 个 · 2 已启用 · 用户 1'), findsOneWidget);
+      expect(find.text('4 个子智能体 · 3 个已启用'), findsOneWidget);
       expect(find.text('3 个 · 2 已启用 · 1 待信任'), findsOneWidget);
       expect(find.textContaining('切换项目不会切换桌面当前任务'), findsOneWidget);
       expect(find.textContaining('项目级插件覆盖仍优先'), findsOneWidget);
       expect(host.desktop.countOf(Channels.mcpSync), 1);
       expect(host.desktop.countOf(Channels.pluginManagement), 1);
       expect(host.desktop.countOf(Channels.skills), 1);
+      expect(host.desktop.countOf(Channels.subagents), 1);
+      final subagentsPayload = host.desktop.calls
+          .lastWhere((call) => call.$1 == Channels.subagents)
+          .$3
+          .single as Map;
+      expect(subagentsPayload, {
+        'workspacePath': '/repo/app',
+        'workspaceIdentity': 'app-id',
+        'mode': 'allRuntimeScopes',
+      });
+      expect(subagentsPayload.containsKey('label'), isFalse,
+          reason: 'the display label never reaches the wire');
       expect(host.desktop.countOf(Channels.hooks), 1);
       expect(host.desktop.countOf(Channels.outputStyle), 1);
     });
@@ -391,6 +433,12 @@ void main() {
       expect(host.desktop.countOf(Channels.outputStyle), 1,
           reason: 'switching projects does not reload the global style row');
       expect(host.desktop.countOf(Channels.mcpSync), 2);
+      expect(host.desktop.countOf(Channels.skills), 2);
+      expect(host.desktop.countOf(Channels.subagents), 2,
+          reason: 'switching projects reloads the subagent list too');
+      final lastSubagents = host.desktop.calls
+          .lastWhere((call) => call.$1 == Channels.subagents);
+      expect((lastSubagents.$3.single as Map)['workspacePath'], '/repo/other');
       final lastMcp =
           host.desktop.calls.lastWhere((call) => call.$1 == Channels.mcpSync);
       expect((lastMcp.$3.single as Map)['workspacePath'], '/repo/other');
@@ -423,6 +471,7 @@ void main() {
       expect(find.text('当前 Default · 2 个可选'), findsOneWidget);
       expect(host.desktop.countOf(Channels.mcpSync), 0);
       expect(host.desktop.countOf(Channels.skills), 0);
+      expect(host.desktop.countOf(Channels.subagents), 0);
       expect(host.desktop.countOf(Channels.hooks), 0);
       expect(host.desktop.countOf(Channels.pluginManagement), 1);
       final pluginCall = host.desktop.calls
@@ -617,6 +666,97 @@ void main() {
           reason: 'overview + subpage + overview reload');
     });
 
+    testWidgets('the subagents row opens the real page and reloads counts',
+        (tester) async {
+      _tall(tester);
+      final host = await _host();
+      addTearDown(host.dispose);
+
+      await tester.pumpWidget(wrap(ExtensionPanelsPage(host: host)));
+      await tester.pumpAndSettle();
+      expect(host.desktop.countOf(Channels.subagents), 1);
+      expect(find.text('4 个子智能体 · 3 个已启用'), findsOneWidget);
+
+      await tester.tap(find.text('子智能体'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ExtensionSubagentsPage), findsOneWidget);
+      expect(find.text('已安装'), findsOneWidget);
+      expect(find.text('工作区'), findsOneWidget);
+      expect(find.text('插件子智能体'), findsOneWidget);
+      expect(find.text('内置子智能体'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.text('子智能体'),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(host.desktop.countOf(Channels.subagents), 3,
+          reason: 'overview + subpage + overview reload');
+    });
+
+    testWidgets('the subagents row summary follows loading and failure',
+        (tester) async {
+      _tall(tester);
+      final desktop = FakeDesktop();
+      _installDefaultHandlers(desktop);
+      final read = Completer<dynamic>();
+      desktop.handlers[Channels.subagents] = (_, __) => read.future;
+      final host = FakeHost(desktop: desktop, projects: const [_projectA]);
+      addTearDown(host.dispose);
+
+      await tester.pumpWidget(wrap(ExtensionPanelsPage(host: host)));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        tester
+            .widget<ZSettingsRow>(
+              find.widgetWithText(ZSettingsRow, '子智能体'),
+            )
+            .subtitle,
+        '加载中…',
+      );
+
+      read.completeError(ChannelRpcError('timeout', null));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ZSettingsRow>(
+              find.widgetWithText(ZSettingsRow, '子智能体'),
+            )
+            .subtitle,
+        '无法读取',
+      );
+    });
+
+    testWidgets('the subagents row summary reads unsupported on a missing '
+        'method', (tester) async {
+      _tall(tester);
+      final desktop = FakeDesktop();
+      _installDefaultHandlers(desktop);
+      desktop.handlers[Channels.subagents] =
+          (_, __) => throw ChannelRpcError('Method not found: list', null);
+      final host = FakeHost(desktop: desktop, projects: const [_projectA]);
+      addTearDown(host.dispose);
+
+      await tester.pumpWidget(wrap(ExtensionPanelsPage(host: host)));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester
+            .widget<ZSettingsRow>(
+              find.widgetWithText(ZSettingsRow, '子智能体'),
+            )
+            .subtitle,
+        '当前桌面不支持此扩展分类',
+      );
+    });
+
     testWidgets('renders the English copy and project picker', (tester) async {
       _tall(tester);
       final host = await _host(projects: const [_projectA, _projectB]);
@@ -630,16 +770,18 @@ void main() {
       expect(find.text('Extensions'), findsOneWidget);
       expect(find.text('Global'), findsNWidgets(3));
       expect(find.text('Project'), findsNWidgets(2));
-      expect(find.text('Project + user'), findsNWidgets(2));
+      expect(find.text('Project + user'), findsNWidgets(3));
       expect(find.text('Plugins'), findsOneWidget);
       expect(find.text('Output styles'), findsOneWidget);
       expect(find.text('MCP servers'), findsOneWidget);
       expect(find.text('Skills'), findsOneWidget);
+      expect(find.text('Subagents'), findsOneWidget);
       expect(find.text('Hooks'), findsOneWidget);
       expect(find.text('3 · 2 enabled'), findsOneWidget);
       expect(find.text('Current Default · 2 available'), findsOneWidget);
       expect(find.text('2 · 1 connected · 1 pending trust'), findsOneWidget);
       expect(find.text('3 · 2 enabled · 1 user'), findsOneWidget);
+      expect(find.text('4 subagents · 3 enabled'), findsOneWidget);
       expect(find.text('3 · 2 enabled · 1 pending trust'), findsOneWidget);
 
       await tester.tap(find.text('ZLinker'));
@@ -663,11 +805,13 @@ void main() {
       final mcp = Completer<dynamic>();
       final plugins = Completer<dynamic>();
       final skills = Completer<dynamic>();
+      final subagents = Completer<dynamic>();
       final hooks = Completer<dynamic>();
       final styles = Completer<dynamic>();
       desktop.handlers[Channels.mcpSync] = (_, __) => mcp.future;
       desktop.handlers[Channels.pluginManagement] = (_, __) => plugins.future;
       desktop.handlers[Channels.skills] = (_, __) => skills.future;
+      desktop.handlers[Channels.subagents] = (_, __) => subagents.future;
       desktop.handlers[Channels.hooks] = (_, __) => hooks.future;
       desktop.handlers[Channels.outputStyle] = (_, __) => styles.future;
       final host = FakeHost(desktop: desktop, projects: const [_projectA]);
@@ -677,7 +821,7 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(find.text('加载中…'), findsNWidgets(5));
+      expect(find.text('加载中…'), findsNWidgets(6));
 
       mcp.complete(_mcpStatuses('/repo/app'));
       plugins.complete({
@@ -691,6 +835,11 @@ void main() {
           {'id': 's1', 'scope': 'workspace', 'enabled': true},
         ],
       });
+      subagents.complete({
+        'agents': [
+          {'id': 'u1', 'name': 'code-reviewer', 'scope': 'user', 'enabled': true},
+        ],
+      });
       hooks.complete(_hooksPayload());
       styles.complete({
         'styles': [
@@ -701,6 +850,7 @@ void main() {
 
       expect(find.text('加载中…'), findsNothing);
       expect(find.text('2 个 · 1 已启用'), findsOneWidget);
+      expect(find.text('1 个子智能体 · 1 个已启用'), findsOneWidget);
     });
 
     testWidgets('late answers from the previous project are discarded',

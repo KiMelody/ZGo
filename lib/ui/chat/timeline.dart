@@ -742,6 +742,9 @@ class ChatPageActions {
 
   /// Drill-in to a child-session detail page (Agent tile, subagent row,
   /// goal panel, works sheet) through the page's host + shared feed.
+  /// [stopControl] is the running entry's strict `{taskId, executionId}`
+  /// pair (normalized by [subagentStopControlOf]); null on entries that
+  /// only know the legacy work id (the detail page then falls back).
   final void Function(
     BuildContext context,
     SubagentFeed feed, {
@@ -752,6 +755,7 @@ class ChatPageActions {
     String? parentSessionId,
     bool running,
     Duration? confirmWindow,
+    Map<String, dynamic>? stopControl,
   })? openSubagent;
 
   /// Drill-in to the read-only workflow run page (design 11-03 §6). Read-only
@@ -3012,6 +3016,9 @@ class _ToolCallTileState extends State<_ToolCallTile> {
                 running: '${widget.subagent?['status'] ?? ''}' == 'running' ||
                     status == 'running' ||
                     status == 'pending',
+                stopControl: widget.subagent == null
+                    ? null
+                    : subagentStopControlOf(widget.subagent!),
               ),
               child: Icon(
                 ZSymbols.chevron_right,
@@ -4559,6 +4566,7 @@ class _SubagentTile extends StatelessWidget {
               workId: row['workId'] as String?,
               parentSessionId: sessionId,
               running: status == 'running',
+              stopControl: subagentStopControlOf(row),
             );
     return Padding(
       padding: const EdgeInsets.only(bottom: ZTile.seam),
@@ -4635,6 +4643,7 @@ void openSubagentDetail(
   String? parentSessionId,
   bool running = false,
   Duration? confirmWindow,
+  Map<String, dynamic>? stopControl,
 }) {
   final sid = childSessionId ?? '';
   if (sid.isEmpty) return;
@@ -4650,6 +4659,7 @@ void openSubagentDetail(
         parentSessionId: parentSessionId,
         running: running,
         confirmWindow: confirmWindow,
+        stopControl: stopControl,
       ),
     ),
   );

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:zgo/protocol/channel_client.dart';
 import 'package:zgo/protocol/connection_params.dart';
 import 'package:zgo/protocol/conversation.dart';
 import 'package:zgo/state/device_session.dart';
@@ -53,6 +54,15 @@ class _FakeSubagentGateway extends FakeDeviceSession {
   final List<String> closed = [];
   final List<(String, int?, int)> ranges = [];
   final List<(String, String)> cancelled = [];
+  final List<(String, String, String)> stopped = [];
+
+  /// Programmable `cancelBackgroundWork` answer / failure (fallback path).
+  Map<String, dynamic> cancelAck = const {'status': 'accepted'};
+  Object? cancelError;
+
+  /// Programmable `stopSubagent` answer / failure (stopControl path).
+  Map<String, dynamic> stopAck = const {'status': 'accepted'};
+  Object? stopError;
 
   /// The child-session state handed to the page — tests push delta frames
   /// onto it to simulate streamed rows.
@@ -108,7 +118,20 @@ class _FakeSubagentGateway extends FakeDeviceSession {
 
   Future<dynamic> cancelBackgroundWork(String sessionId, String workId) async {
     cancelled.add((sessionId, workId));
-    return {'status': 'accepted'};
+    final error = cancelError;
+    if (error != null) throw error;
+    return cancelAck;
+  }
+
+  Future<Map<String, dynamic>> stopSubagent(
+    String sessionId, {
+    required String taskId,
+    required String executionId,
+  }) async {
+    stopped.add((sessionId, taskId, executionId));
+    final error = stopError;
+    if (error != null) throw error;
+    return stopAck;
   }
 }
 
@@ -133,6 +156,18 @@ class _FakeChildCommands implements ConversationTransport {
       _gateway.cancelBackgroundWork(sessionId, workId);
 
   @override
+  Future<Map<String, dynamic>> stopSubagent(
+    String sessionId, {
+    required String taskId,
+    required String executionId,
+  }) =>
+      _gateway.stopSubagent(
+        sessionId,
+        taskId: taskId,
+        executionId: executionId,
+      );
+
+  @override
   dynamic noSuchMethod(Invocation invocation) =>
       Future<Map<String, dynamic>>.value(const {'status': 'accepted'});
 }
@@ -144,6 +179,9 @@ Widget wrap(Widget child) => MaterialApp(
       UiSettingsProvider(settings: UiSettings(), child: child!),
   home: child,
 );
+
+/// Running entry's strict stop pair (official `stopSubagent` schema).
+const _stopControl = {'taskId': 'task-1', 'executionId': 'exec-1'};
 
 /// Recorded child-session shape (research/subagents-probe.md).
 const _childRows = [
@@ -557,6 +595,215 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(gateway.cancelled, [('s1', 'agent_1')]);
+  });
+
+  Future<void> pumpStopPage(
+    WidgetTester tester,
+    _FakeSubagentGateway gateway, {
+    Map<String, dynamic>? stopControl,
+    String? workId,
+  }) async {
+    final feed = SubagentFeed(conversation: gateway);
+    await tester.pumpWidget(
+      wrap(
+        SubagentDetailPage(
+          host: gateway,
+          feed: feed,
+          childSessionId: 'sess_child_1',
+          title: '实现加固',
+          parentSessionId: 's1',
+          workId: workId,
+          running: true,
+          stopControl: stopControl,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.byTooltip('停止'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(find.widgetWithText(FilledButton, '停止'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+
+  testWidgets('a stopControl stop goes through stopSubagent with only the '
+      'parent session id (workId not required)', (tester) async {
+    final gateway = _FakeSubagentGateway(rows: _childRows);
+    addTearDown(() => gateway.dispose());
+
+    await pumpStopPage(tester, gateway, stopControl: _stopControl);
+
+    expect(gateway.stopped, [('s1', 'task-1', 'exec-1')]);
+    expect(gateway.cancelled, isEmpty);
+  });
+
+  testWidgets('a capability-unsupported stop ack falls back to '
+      'cancelBackgroundWork', (tester) async {
+    final gateway = _FakeSubagentGateway(rows: _childRows)
+      ..stopAck = const {
+        'status': 'rejected',
+        'reasonCode': 'fault.command.capabilityUnsupported',
+      };
+    addTearDown(() => gateway.dispose());
+
+    await pumpStopPage(
+      tester,
+      gateway,
+      stopControl: _stopControl,
+      workId: 'agent_1',
+    );
+
+    expect(gateway.stopped, [('s1', 'task-1', 'exec-1')]);
+    expect(gateway.cancelled, [('s1', 'agent_1')]);
+    expect(find.text('未能停止智能体，请重试。'), findsNothing);
+  });
+
+  testWidgets('any other rejected stop ack fails without a fallback',
+      (tester) async {
+    final gateway = _FakeSubagentGateway(rows: _childRows)
+      ..stopAck = const {'status': 'rejected', 'reasonCode': 'fault.business'};
+    addTearDown(() => gateway.dispose());
+
+    await pumpStopPage(
+      tester,
+      gateway,
+      stopControl: _stopControl,
+      workId: 'agent_1',
+    );
+
+    expect(gateway.stopped, hasLength(1));
+    expect(gateway.cancelled, isEmpty);
+    expect(find.text('未能停止智能体，请重试。'), findsOneWidget);
+  });
+
+  testWidgets('a missing stopSubagent method falls back to '
+      'cancelBackgroundWork', (tester) async {
+    final gateway = _FakeSubagentGateway(rows: _childRows)
+      ..stopError = ChannelRpcError('no such method stopSubagent', null);
+    addTearDown(() => gateway.dispose());
+
+    await pumpStopPage(
+      tester,
+      gateway,
+      stopControl: _stopControl,
+      workId: 'agent_1',
+    );
+
+    expect(gateway.stopped, hasLength(1));
+    expect(gateway.cancelled, [('s1', 'agent_1')]);
+    expect(find.text('未能停止智能体，请重试。'), findsNothing);
+  });
+
+  testWidgets('a suspended stop only toasts the pending copy (no fallback, '
+      'no failure)', (tester) async {
+    final gateway = _FakeSubagentGateway(rows: _childRows)
+      ..stopError = CommandSuspendedException(commandId: 'cmd-1');
+    addTearDown(() => gateway.dispose());
+
+    await pumpStopPage(
+      tester,
+      gateway,
+      stopControl: _stopControl,
+      workId: 'agent_1',
+    );
+
+    expect(gateway.cancelled, isEmpty);
+    expect(find.text('连接中断，正在确认命令结果'), findsOneWidget);
+    expect(find.text('未能停止智能体，请重试。'), findsNothing);
+  });
+
+  testWidgets('any other stop failure shows the failure copy without a '
+      'fallback', (tester) async {
+    final gateway = _FakeSubagentGateway(rows: _childRows)
+      ..stopError = StateError('bridge blew up');
+    addTearDown(() => gateway.dispose());
+
+    await pumpStopPage(
+      tester,
+      gateway,
+      stopControl: _stopControl,
+      workId: 'agent_1',
+    );
+
+    expect(gateway.cancelled, isEmpty);
+    expect(find.text('未能停止智能体，请重试。'), findsOneWidget);
+  });
+
+  testWidgets('a non-missing-method ChannelRpcError fails without a '
+      'fallback', (tester) async {
+    final gateway = _FakeSubagentGateway(rows: _childRows)
+      ..stopError = ChannelRpcError('bridge refused the command', null);
+    addTearDown(() => gateway.dispose());
+
+    await pumpStopPage(
+      tester,
+      gateway,
+      stopControl: _stopControl,
+      workId: 'agent_1',
+    );
+
+    expect(gateway.cancelled, isEmpty);
+    expect(find.text('未能停止智能体，请重试。'), findsOneWidget);
+  });
+
+  testWidgets('a bare TimeoutException fails without a fallback',
+      (tester) async {
+    final gateway = _FakeSubagentGateway(rows: _childRows)
+      ..stopError = TimeoutException('command timed out');
+    addTearDown(() => gateway.dispose());
+
+    await pumpStopPage(
+      tester,
+      gateway,
+      stopControl: _stopControl,
+      workId: 'agent_1',
+    );
+
+    expect(gateway.cancelled, isEmpty);
+    expect(find.text('未能停止智能体，请重试。'), findsOneWidget);
+  });
+
+  testWidgets('an incomplete stopControl sends nothing and fires no '
+      'fallback', (tester) async {
+    final gateway = _FakeSubagentGateway(rows: _childRows);
+    addTearDown(() => gateway.dispose());
+
+    await pumpStopPage(
+      tester,
+      gateway,
+      stopControl: const {'taskId': 'task-1'},
+      workId: 'agent_1',
+    );
+
+    expect(gateway.stopped, isEmpty);
+    expect(gateway.cancelled, isEmpty);
+  });
+
+  testWidgets('the legacy fallback classifies its own rejected ack',
+      (tester) async {
+    final gateway = _FakeSubagentGateway(rows: _childRows)
+      ..cancelAck = const {'status': 'rejected', 'reasonCode': 'fault.x'};
+    addTearDown(() => gateway.dispose());
+
+    await pumpStopPage(tester, gateway, workId: 'agent_1');
+
+    expect(gateway.cancelled, [('s1', 'agent_1')]);
+    expect(find.text('未能停止智能体，请重试。'), findsOneWidget);
+  });
+
+  testWidgets('the legacy fallback toasts suspension instead of failing',
+      (tester) async {
+    final gateway = _FakeSubagentGateway(rows: _childRows)
+      ..cancelError = CommandSuspendedException(commandId: 'cmd-2');
+    addTearDown(() => gateway.dispose());
+
+    await pumpStopPage(tester, gateway, workId: 'agent_1');
+
+    expect(find.text('连接中断，正在确认命令结果'), findsOneWidget);
+    expect(find.text('未能停止智能体，请重试。'), findsNothing);
   });
 
   testWidgets('stop button flips live with the child session turnHeader '

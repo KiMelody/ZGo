@@ -440,6 +440,12 @@ abstract interface class ExtensionCatalogHost {
   /// "session exists" is implied by a non-null host (the page handles the
   /// null-host branch separately).
   bool get sessionReady;
+
+  /// Model / thought selector source for the subagent management pages
+  /// (same loader the chat config sheet uses). [DeviceSession] already
+  /// implements it for [WorkspaceContextPort]; the extension host exposes
+  /// it so the override sheet and the form load it once per page.
+  Future<WorkspacePrep> prepareWorkspace();
 }
 
 /// A device link the notification hub can observe: live task phases plus

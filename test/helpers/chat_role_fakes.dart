@@ -77,6 +77,26 @@ class RecordingConversationTransport implements ConversationTransport {
   /// copy branches).
   final Map<String, Object> commandErrors = {};
 
+  /// Strict stopSubagent invocations: (sessionId, {taskId, executionId}).
+  /// Kept apart from [calls] because the command carries no positional
+  /// payload; the entry-chain test asserts the normalizer drops every raw
+  /// stopControl key.
+  final List<(String, Map<String, String>)> stopSubagentCalls = [];
+
+  @override
+  Future<Map<String, dynamic>> stopSubagent(
+    String sessionId, {
+    required String taskId,
+    required String executionId,
+  }) async {
+    stopSubagentCalls.add((
+      sessionId,
+      {'taskId': taskId, 'executionId': executionId},
+    ));
+    _accept('stopSubagent', [sessionId, taskId, executionId]);
+    return const {'status': 'accepted'};
+  }
+
   @override
   Future<String> createSession(
     String workspaceId, {
@@ -505,6 +525,10 @@ class FakeConversation extends ChangeNotifier implements ConversationPort {
 
   @override
   ConversationTransport get conversationCommands => _commands;
+
+  /// Recorded strict stopSubagent pairs (entry-chain assertion surface).
+  List<(String, Map<String, String>)> get stopSubagentCalls =>
+      _commands.stopSubagentCalls;
 
   /// Lazy `backgroundBashOutputV4` verdict, mirroring [DeviceSession]:
   /// starts true, flips false after a programmed unsupported answer.

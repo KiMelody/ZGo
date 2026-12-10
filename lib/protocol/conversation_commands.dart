@@ -214,6 +214,16 @@ abstract interface class ConversationCommands {
   /// Cancels a background work item (terminal / subagent banner ✕).
   Future<dynamic> cancelBackgroundWork(String sessionId, String workId);
 
+  /// Stops one running subagent (`stopSubagent`, official 4.2.0): the wire
+  /// schema is strict `{taskId, executionId}`, both taken from the running
+  /// entry's `stopControl`. Answers the raw command ack map so callers can
+  /// classify success / capability / rejection themselves.
+  Future<Map<String, dynamic>> stopSubagent(
+    String sessionId, {
+    required String taskId,
+    required String executionId,
+  });
+
   /// Resumes a stopped workflow run (`resumeWorkflowRun`, official 4.0.0
   /// command; `workId` is the run's `runId`, design 11-24 §2.1). Answers the
   /// raw command ack map so callers classify success / rejection by

@@ -1090,6 +1090,22 @@ class ConversationTransport implements ConversationCommands {
   Future<dynamic> cancelBackgroundWork(String sessionId, String workId) =>
       sendCommand(sessionId, 'cancelBackgroundWork', {'workId': workId});
 
+  /// Stops one running subagent (`stopSubagent`, official 4.2.0, research
+  /// official-subagent-management §6). The wire schema is strict
+  /// `{taskId, executionId}` (both min 1); the answer is the raw command
+  /// ack map, classified by the caller.
+  Future<Map<String, dynamic>> stopSubagent(
+    String sessionId, {
+    required String taskId,
+    required String executionId,
+  }) async {
+    final res = await sendCommand(sessionId, 'stopSubagent', {
+      'taskId': taskId,
+      'executionId': executionId,
+    });
+    return _commandAck(res);
+  }
+
   /// Resumes a stopped workflow run (`resumeWorkflowRun`, official 4.0.0
   /// command; `workId` is the run's `runId`, research
   /// workflow-controls-evidence §R1). Answers the FULL ack map so callers

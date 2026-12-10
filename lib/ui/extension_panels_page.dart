@@ -11,6 +11,7 @@ import 'extensions/extension_plugins_page.dart';
 import 'extensions/extension_scope.dart';
 import 'extensions/extension_skills_page.dart';
 import 'extensions/extension_styles_page.dart';
+import 'extensions/extension_subagents_page.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
 import 'widgets/device_bar.dart';
@@ -82,6 +83,11 @@ class _ExtensionPanelsPageState extends State<ExtensionPanelsPage> {
   bool _hooksFailed = false;
   bool _hooksUnsupported = false;
   HooksSnapshot _hooks = const HooksSnapshot();
+
+  bool _subagentsLoading = false;
+  bool _subagentsFailed = false;
+  bool _subagentsUnsupported = false;
+  SubagentsView _subagents = const SubagentsView();
 
   Listenable? get _hostListenable {
     final host = widget.host;
@@ -232,6 +238,10 @@ class _ExtensionPanelsPageState extends State<ExtensionPanelsPage> {
     _hooksFailed = false;
     _hooksUnsupported = false;
     _hooks = const HooksSnapshot();
+    _subagentsLoading = false;
+    _subagentsFailed = false;
+    _subagentsUnsupported = false;
+    _subagents = const SubagentsView();
   }
 
   bool _stillPlugin(int generation) =>
@@ -250,6 +260,7 @@ class _ExtensionPanelsPageState extends State<ExtensionPanelsPage> {
     _loadMcp(generation, host, project);
     _loadSkills(generation, host, project);
     _loadHooks(generation, host, project);
+    _loadSubagents(generation, host, project);
   }
 
   Future<void> _loadPlugins(
@@ -422,6 +433,43 @@ class _ExtensionPanelsPageState extends State<ExtensionPanelsPage> {
       setState(() {
         _hooksFailed = true;
         _hooksLoading = false;
+      });
+    }
+  }
+
+  Future<void> _loadSubagents(
+    int generation,
+    ExtensionCatalogHost host,
+    Map<String, dynamic> project,
+  ) async {
+    // Request-purity: send the projected scope only (workspacePath +
+    // workspaceIdentity), never the display label.
+    final scope = extensionProjectScope(project);
+    setState(() {
+      _subagentsLoading = scope != null;
+      _subagentsFailed = scope == null;
+      _subagentsUnsupported = false;
+    });
+    if (scope == null) return;
+    try {
+      final view =
+          await host.extensionCatalogPort.subagents(workspace: scope);
+      if (!_stillProject(generation)) return;
+      setState(() {
+        _subagents = view;
+        _subagentsLoading = false;
+      });
+    } on ExtensionUnsupportedException {
+      if (!_stillProject(generation)) return;
+      setState(() {
+        _subagentsUnsupported = true;
+        _subagentsLoading = false;
+      });
+    } catch (_) {
+      if (!_stillProject(generation)) return;
+      setState(() {
+        _subagentsFailed = true;
+        _subagentsLoading = false;
       });
     }
   }
@@ -634,6 +682,21 @@ class _ExtensionPanelsPageState extends State<ExtensionPanelsPage> {
         ]);
       },
     );
+    final subagentsSubtitle = _summary(
+      loading: _subagentsLoading,
+      failed: _subagentsFailed,
+      unsupported: _subagentsUnsupported,
+      noScope: false,
+      data: () {
+        if (_subagents.agents.isEmpty) return tr(context, 'extensions.empty');
+        final enabled =
+            _subagents.agents.where((agent) => agent.enabled).length;
+        return trP(context, 'extensions.subagentsSummary', [
+          '${_subagents.agents.length}',
+          '$enabled',
+        ]);
+      },
+    );
     final hooksSubtitle = _summary(
       loading: _hooksLoading,
       failed: _hooksFailed,
@@ -664,6 +727,13 @@ class _ExtensionPanelsPageState extends State<ExtensionPanelsPage> {
         subtitle: skillsSubtitle,
         trailing: _scopeTrailing(context, ExtensionScopeKind.projectUser),
         onTap: _openSkills,
+      ),
+      ZSettingsRow(
+        icon: ZSymbols.smart_toy,
+        title: tr(context, 'extensions.subagents'),
+        subtitle: subagentsSubtitle,
+        trailing: _scopeTrailing(context, ExtensionScopeKind.projectUser),
+        onTap: _openSubagents,
       ),
       ZSettingsRow(
         icon: ZSymbols.bolt,
@@ -726,6 +796,19 @@ class _ExtensionPanelsPageState extends State<ExtensionPanelsPage> {
     if (project == null) return;
     await Navigator.of(context).push(
       zRoute((_) => ExtensionSkillsPage(
+            host: widget.host,
+            project: project,
+          )),
+    );
+    if (!mounted) return;
+    _reloadAll();
+  }
+
+  Future<void> _openSubagents() async {
+    final project = _selectedProject;
+    if (project == null) return;
+    await Navigator.of(context).push(
+      zRoute((_) => ExtensionSubagentsPage(
             host: widget.host,
             project: project,
           )),

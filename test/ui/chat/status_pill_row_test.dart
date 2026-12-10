@@ -969,7 +969,8 @@ void main() {
             workId,
             parentSessionId,
             running = false,
-            confirmWindow}) {
+            confirmWindow,
+            stopControl}) {
           Navigator.of(context);
           opened.add(childSessionId);
         },

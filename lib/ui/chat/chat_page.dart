@@ -392,7 +392,8 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
             workId,
             parentSessionId,
             running = false,
-            confirmWindow}) =>
+            confirmWindow,
+            stopControl}) =>
         openSubagentDetail(
       context,
       widget.host,
@@ -404,6 +405,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
       parentSessionId: parentSessionId,
       running: running,
       confirmWindow: confirmWindow,
+      stopControl: stopControl,
     ),
     openWorkflowRun: (context, {
       required runId,
@@ -6677,6 +6679,7 @@ class _BackgroundWorksSheetState extends State<_BackgroundWorksSheet> {
                 parentSessionId: _sessionId,
                 running: true,
                 confirmWindow: widget.confirmWindow,
+                stopControl: subagentStopControlOf(agent),
               ),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
@@ -8932,18 +8935,6 @@ List<String> thoughtChoicesOf({
       prep?.option('thought_level')?.options.map((o) => o.value).toList() ??
       const <String>[];
   return fromPrep.isNotEmpty ? fromPrep : configLevels;
-}
-
-/// Display name for a thought level (design 11-09 §4): the desktop's option
-/// name when the prep still knows the value, else the raw value — the same
-/// fallback `_pickThought`'s raw list already shows.
-String thoughtLevelLabel(WorkspacePrep? prep, String value) {
-  for (final o
-      in prep?.option('thought_level')?.options ??
-          const <ConfigOptionValue>[]) {
-    if (o.value == value) return o.name;
-  }
-  return value;
 }
 
 /// Hides model choices whose `account:*` provider group the account is not
