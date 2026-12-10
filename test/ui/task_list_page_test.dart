@@ -17,6 +17,7 @@ import 'package:zgo/state/device_session.dart';
 import 'package:zgo/state/device_store.dart';
 import 'package:zgo/state/task_directory.dart';
 import 'package:zgo/ui/chat/chat_page.dart';
+import 'package:zgo/ui/desktop_settings_page.dart';
 import 'package:zgo/ui/task_list_page.dart';
 import 'package:zgo/ui/task_ordering.dart';
 import 'package:zgo/ui/task_search_page.dart';
@@ -221,6 +222,62 @@ void main() {
     expect(find.text('运行中'), findsOneWidget);
     expect(find.text('已完成'), findsOneWidget);
     expect(find.textContaining('1 个工作区 · 2 个任务'), findsOneWidget);
+  });
+
+  testWidgets('overflow menu exposes the desktop settings entry',
+      (tester) async {
+    usePhone(tester);
+    final (store, device) = await setupDevice();
+    final session = FakeDeviceSession(
+      deviceId: device.id,
+      params: device.params!,
+      workspaces: [
+        {'workspacePath': '/repo/app'},
+      ],
+    );
+    await tester.pumpWidget(wrap(TaskListPage(
+      store: store,
+      hub: DeviceSessionHub(nativeListEnabled: () => false),
+      device: device,
+      sessionOverride: session,
+    )));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+
+    expect(find.text('桌面设置'), findsOneWidget,
+        reason: 'the deskSet case branch needs a reachable menu item');
+    expect(find.text('新任务默认'), findsOneWidget);
+  });
+
+  testWidgets('overflow menu opens the desktop settings page',
+      (tester) async {
+    usePhone(tester);
+    final (store, device) = await setupDevice();
+    final session = FakeDeviceSession(
+      deviceId: device.id,
+      params: device.params!,
+      workspaces: [
+        {'workspacePath': '/repo/app'},
+      ],
+    );
+    await tester.pumpWidget(wrap(TaskListPage(
+      store: store,
+      hub: DeviceSessionHub(nativeListEnabled: () => false),
+      device: device,
+      sessionOverride: session,
+    )));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('桌面设置'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(DesktopSettingsPage), findsOneWidget);
   });
 
   testWidgets(

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -12,6 +14,26 @@ import 'package:zgo/ui/widgets/settings_group.dart';
 import 'bundled_fonts.dart';
 import '../helpers/fake_device_session.dart';
 
+/// Counts [HttpClient] construction. The format-hidden fetch entries must
+/// not issue any request; the tests install this over flutter_test's own
+/// global override, then assert the count is zero. The AC8 control test
+/// taps a present entry to prove the counter observes the fetch path.
+class _CountingHttpOverrides extends HttpOverrides {
+  _CountingHttpOverrides(this.inner);
+
+  final HttpOverrides? inner;
+  int clients = 0;
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    clients++;
+    final wrapped = inner;
+    return wrapped == null
+        ? super.createHttpClient(context)
+        : wrapped.createHttpClient(context);
+  }
+}
+
 /// Family disambiguation on the provider-settings page (PRD requirement 5):
 /// the desktop names both 智谱 families' start-plan entries bare
 /// "Start Plan" (`account:zai-start-plan` and `account:bigmodel-start-plan`),
@@ -25,7 +47,8 @@ void main() {
   // this page's form copy into phantom overflows.
   setUpAll(loadBundledFonts);
 
-  Widget wrap(Widget child) => MaterialApp(
+  Widget wrap(Widget child, {Key? key}) => MaterialApp(
+        key: key,
         theme: buildLightTheme(),
         darkTheme: buildDarkTheme(),
         builder: (context, child) => UiSettingsProvider(
@@ -41,8 +64,9 @@ void main() {
         home: child,
       );
 
-  RemoteConnectionParams paramsOf() => RemoteConnectionParams.parse(
-        'https://zcode.zai/remote/v4?sid=s&hash=h&t=123&mid=m&name=test',
+  RemoteConnectionParams paramsOf({String? version}) => RemoteConnectionParams.parse(
+        'https://zcode.zai/remote/v4?sid=s&hash=h&t=123&mid=m&name=test'
+        '${version == null ? '' : '&app_version=$version'}',
       )!;
 
   Map<String, Object?> accountProvider(String id, String name) => {
@@ -64,16 +88,26 @@ void main() {
         'models': <Object>[],
       };
 
-  Map<String, Object?> personalProvider(String id, String name) => {
+  Map<String, Object?> personalProvider(
+    String id,
+    String name, {
+    Map<String, Object?>? personalApi,
+    Map<String, Object?>? effectiveApi,
+    String? templateId,
+  }) =>
+      {
         'providerId': id,
         'providerName': name,
         'enabled': true,
         'executable': true,
+        if (templateId != null) 'templateId': templateId,
         'personalConfig': {
           'access': {'type': 'api-key'},
+          if (personalApi != null) 'api': personalApi,
         },
         'effectiveConfig': {
           'access': {'type': 'api-key'},
+          if (effectiveApi != null) 'api': effectiveApi,
         },
         'issues': <Object>[],
         'models': <Object>[],
@@ -99,6 +133,109 @@ void main() {
           throw StateError('unexpected $channel.$method');
         },
       );
+
+  /// Detail-page fixture with a recording provider-settings channel:
+  /// every `savePersonalProviderOverlay` overlay lands in `saves`, every
+  /// `addPersonalModel` id in `modelAdds`, and `getView` keeps answering
+  /// the same view.
+  ({FakeDeviceSession session, List<Map<String, Object?>> saves,
+      List<String> modelAdds})
+      recordingSessionOf(
+    Object? view, {
+    String? version,
+    String? liveVersion,
+  }) {
+    final saves = <Map<String, Object?>>[];
+    final modelAdds = <String>[];
+    final session = FakeDeviceSession(
+      deviceId: 'd1',
+      params: paramsOf(version: version),
+      desktopVersionOverride: liveVersion,
+      channelHandler: (channel, method, args) async {
+        if (channel == Channels.providerSettings && method == 'getView') {
+          return view;
+        }
+        if (channel == Channels.providerSettings &&
+            method == 'savePersonalProviderOverlay') {
+          saves.add((args[1] as Map).cast<String, Object?>());
+          return view;
+        }
+        if (channel == Channels.providerSettings &&
+            method == 'addPersonalModel') {
+          modelAdds.add('${args[1]}');
+          return view;
+        }
+        throw StateError('unexpected $channel.$method');
+      },
+    );
+    return (session: session, saves: saves, modelAdds: modelAdds);
+  }
+
+  Future<void> openDetail(
+    WidgetTester tester,
+    FakeDeviceSession session,
+    String name, {
+    Size size = const Size(420, 1200),
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(wrap(
+      ProviderSettingsPage(key: ObjectKey(session), session: session),
+      key: ObjectKey(session),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(name));
+    await tester.pumpAndSettle();
+  }
+
+  Finder sheetList() => find.byType(ListView).last;
+
+  Finder sheetText(String label) =>
+      find.descendant(of: sheetList(), matching: find.text(label));
+
+  Finder sheetTiles() =>
+      find.descendant(of: sheetList(), matching: find.byType(ListTile));
+
+  Future<void> openFormatPicker(
+      WidgetTester tester, String currentLabel) async {
+    await tester.tap(find.text(currentLabel));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> closePicker(WidgetTester tester) async {
+    await tester.tapAt(const Offset(8, 8));
+    await tester.pumpAndSettle();
+    expect(sheetTiles(), findsNothing, reason: 'picker did not close');
+  }
+
+  void expectFormatOrder(WidgetTester tester, List<String> labels) {
+    var previous = double.negativeInfinity;
+    for (final label in labels) {
+      final dy = tester.getTopLeft(sheetText(label)).dy;
+      expect(dy, greaterThan(previous), reason: label);
+      previous = dy;
+    }
+  }
+
+  Future<void> tapSave(WidgetTester tester) async {
+    await tester.ensureVisible(find.text('保存'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> openModelDialog(WidgetTester tester) async {
+    await tester.ensureVisible(find.text('添加模型'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('添加模型'));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> closeModelDialog(WidgetTester tester) async {
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+  }
 
   testWidgets('bigmodel plan rows gain the brand prefix, others stay verbatim',
       (WidgetTester tester) async {
@@ -332,5 +469,548 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byTooltip('刷新'), findsOneWidget);
+  });
+
+  // ------------------------------------------- provider API format form
+
+  String formatLabel(String type) => switch (type) {
+        'anthropic-messages' => 'Anthropic Messages (/v1/messages)',
+        'openai-chat-completions' =>
+          'Chat Completions (/chat/completions)',
+        'openai-responses' => 'Responses (/responses)',
+        'google-interactions' =>
+          'Google Interactions (/interactions)',
+        'google-generative-ai' =>
+          'Google generateContent (/models/{model}:streamGenerateContent)',
+        _ => type,
+      };
+
+  const officialFormatLabels = [
+    'Anthropic Messages (/v1/messages)',
+    'Chat Completions (/chat/completions)',
+    'Responses (/responses)',
+    'Google Interactions (/interactions)',
+    'Google generateContent (/models/{model}:streamGenerateContent)',
+  ];
+
+  // AC5 / R4: the three certified formats prefill, display their copy and
+  // survive an untouched save verbatim.
+  for (final format in const [
+    'anthropic-messages',
+    'openai-chat-completions',
+    'openai-responses',
+  ]) {
+    testWidgets('untouched save keeps the prefilled $format (AC5)',
+        (WidgetTester tester) async {
+      final view = viewOf([
+        personalProvider('custom-x', '幻城', personalApi: {
+          'type': format,
+          'baseUrl': 'https://example.test/v1',
+        }),
+      ]);
+      final fixture = recordingSessionOf(view, version: '4.2.0');
+      addTearDown(() => fixture.session.dispose());
+      await openDetail(tester, fixture.session, '幻城');
+
+      expect(find.text(formatLabel(format)), findsOneWidget);
+
+      await tapSave(tester);
+      final api = fixture.saves.single['api'] as Map;
+      expect(api['type'], format);
+      expect(api['baseUrl'], 'https://example.test/v1');
+    });
+  }
+
+  // AC1 / R1: an unknown api.type displays verbatim, has no selected option
+  // and is submitted unchanged when the user touches nothing.
+  testWidgets('unknown api.type stays verbatim and unselected (AC1)',
+      (WidgetTester tester) async {
+    final view = viewOf([
+      personalProvider('custom-x', '幻城', personalApi: {
+        'type': 'future-format',
+        'baseUrl': 'https://future.test/v1',
+      }),
+    ]);
+    final fixture = recordingSessionOf(view, version: '4.2.0');
+    addTearDown(() => fixture.session.dispose());
+    await openDetail(tester, fixture.session, '幻城');
+
+    expect(find.text('future-format'), findsOneWidget);
+
+    await openFormatPicker(tester, 'future-format');
+    expect(sheetTiles(), findsNWidgets(5));
+    expect(find.byIcon(ZSymbols.radio_button_checked), findsNothing);
+    await closePicker(tester);
+
+    await tapSave(tester);
+    final api = fixture.saves.single['api'] as Map;
+    expect(api['type'], 'future-format');
+    expect(api['baseUrl'], 'https://future.test/v1');
+  });
+
+  // AC2 / R1: editing only the API key leaves api.type (and access.type)
+  // untouched.
+  testWidgets('API-Key-only edit keeps the unknown api.type (AC2)',
+      (WidgetTester tester) async {
+    final view = viewOf([
+      personalProvider('custom-x', '幻城', personalApi: {
+        'type': 'future-format',
+        'baseUrl': 'https://future.test/v1',
+      }),
+    ]);
+    final fixture = recordingSessionOf(view, version: '4.2.0');
+    addTearDown(() => fixture.session.dispose());
+    await openDetail(tester, fixture.session, '幻城');
+
+    await tester.enterText(
+        find.widgetWithText(TextField, 'API Key'), 'sk-next');
+    await tapSave(tester);
+
+    final saved = fixture.saves.single;
+    expect((saved['api'] as Map)['type'], 'future-format');
+    final access = saved['access'] as Map;
+    expect(access['apiKey'], 'sk-next');
+    expect(access['type'], 'api-key');
+  });
+
+  // AC3 / R1: only an explicit pick writes a new format.
+  testWidgets('explicit pick upserts the chosen api.type (AC3)',
+      (WidgetTester tester) async {
+    final view = viewOf([
+      personalProvider('custom-x', '幻城', personalApi: {
+        'type': 'future-format',
+        'baseUrl': 'https://future.test/v1',
+      }),
+    ]);
+    final fixture = recordingSessionOf(view, version: '4.2.0');
+    addTearDown(() => fixture.session.dispose());
+    await openDetail(tester, fixture.session, '幻城');
+
+    await openFormatPicker(tester, 'future-format');
+    await tester.tap(sheetText('Anthropic Messages (/v1/messages)'));
+    await tester.pumpAndSettle();
+    await tapSave(tester);
+
+    final api = fixture.saves.single['api'] as Map;
+    expect(api['type'], 'anthropic-messages');
+  });
+
+  // AC4 / R1: missing type, empty-string type and a missing api block keep
+  // today's defaults (Anthropic copy, default type, no api on save when the
+  // Base URL is empty).
+  testWidgets('missing api.type falls back to anthropic-messages (AC4)',
+      (WidgetTester tester) async {
+    final view = viewOf([
+      personalProvider('custom-x', '幻城', personalApi: {
+        'baseUrl': 'https://example.test/v1',
+      }),
+    ]);
+    final fixture = recordingSessionOf(view, version: '4.2.0');
+    addTearDown(() => fixture.session.dispose());
+    await openDetail(tester, fixture.session, '幻城');
+
+    expect(find.text('Anthropic Messages (/v1/messages)'), findsOneWidget);
+
+    await tapSave(tester);
+    final api = fixture.saves.single['api'] as Map;
+    expect(api['type'], 'anthropic-messages');
+    expect(api['baseUrl'], 'https://example.test/v1');
+  });
+
+  testWidgets('empty-string api.type falls back to anthropic-messages (AC4)',
+      (WidgetTester tester) async {
+    final view = viewOf([
+      personalProvider('custom-x', '幻城', personalApi: {
+        'type': '',
+        'baseUrl': 'https://example.test/v1',
+      }),
+    ]);
+    final fixture = recordingSessionOf(view, version: '4.2.0');
+    addTearDown(() => fixture.session.dispose());
+    await openDetail(tester, fixture.session, '幻城');
+
+    expect(find.text('Anthropic Messages (/v1/messages)'), findsOneWidget);
+
+    await tapSave(tester);
+    final api = fixture.saves.single['api'] as Map;
+    expect(api['type'], 'anthropic-messages');
+    expect(api['baseUrl'], 'https://example.test/v1');
+  });
+
+  testWidgets('empty Base URL saves no api block (AC4)',
+      (WidgetTester tester) async {
+    final view = viewOf([personalProvider('custom-x', '幻城')]);
+    final fixture = recordingSessionOf(view, version: '4.2.0');
+    addTearDown(() => fixture.session.dispose());
+    await openDetail(tester, fixture.session, '幻城');
+
+    expect(find.text('Anthropic Messages (/v1/messages)'), findsOneWidget);
+
+    await tapSave(tester);
+    expect(fixture.saves.single.containsKey('api'), isFalse);
+  });
+
+  // AC6 / R2: both 4.2.0 formats display their official copy, sit in the
+  // five-item picker in official order and survive an untouched save. The
+  // first case is template-derived (no personal api) and runs at 360dp.
+  testWidgets('google-interactions template provider renders at 360dp (AC6)',
+      (WidgetTester tester) async {
+    const templateBase =
+        'https://generativelanguage.googleapis.com/v1beta';
+    final view = viewOf([
+      personalProvider(
+        'custom-g',
+        'Google Gemini',
+        templateId: 'google',
+        effectiveApi: {
+          'type': 'google-interactions',
+          'baseUrl': templateBase,
+        },
+      ),
+    ]);
+    final fixture = recordingSessionOf(view, version: '4.2.0');
+    addTearDown(() => fixture.session.dispose());
+    await openDetail(tester, fixture.session, 'Google Gemini',
+        size: const Size(360, 800));
+
+    expect(find.text('Google Interactions (/interactions)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await openFormatPicker(tester, 'Google Interactions (/interactions)');
+    expect(sheetTiles(), findsNWidgets(5));
+    expectFormatOrder(tester, officialFormatLabels);
+    expect(find.byIcon(ZSymbols.radio_button_checked), findsOneWidget);
+    expect(find.byIcon(ZSymbols.radio_button_unchecked), findsNWidgets(4));
+    expect(tester.takeException(), isNull);
+    await closePicker(tester);
+    expect(tester.takeException(), isNull);
+
+    await tapSave(tester);
+    final api = fixture.saves.single['api'] as Map;
+    expect(api['type'], 'google-interactions');
+    expect(api['baseUrl'], templateBase);
+  });
+
+  testWidgets('google-generative-ai renders and saves untouched (AC6)',
+      (WidgetTester tester) async {
+    final view = viewOf([
+      personalProvider('custom-g', '幻城', personalApi: {
+        'type': 'google-generative-ai',
+        'baseUrl': 'https://generativelanguage.googleapis.com/v1beta',
+      }),
+    ]);
+    final fixture = recordingSessionOf(view, version: '4.2.0');
+    addTearDown(() => fixture.session.dispose());
+    await openDetail(tester, fixture.session, '幻城',
+        size: const Size(360, 800));
+
+    expect(
+        find.text(
+            'Google generateContent (/models/{model}:streamGenerateContent)'),
+        findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await openFormatPicker(tester,
+        'Google generateContent (/models/{model}:streamGenerateContent)');
+    expect(sheetTiles(), findsNWidgets(5));
+    expectFormatOrder(tester, officialFormatLabels);
+    expect(find.byIcon(ZSymbols.radio_button_checked), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await closePicker(tester);
+
+    await tapSave(tester);
+    expect((fixture.saves.single['api'] as Map)['type'],
+        'google-generative-ai');
+  });
+
+  // AC13 / R2: a 4.1.9 link and an unknown-version link both keep the
+  // picker at the original three; the Google values still display and save
+  // verbatim without a selected option.
+  for (final version in <String?>['4.1.9', null]) {
+    testWidgets('version gate stays closed on ${version ?? 'unknown'} (AC13)',
+        (WidgetTester tester) async {
+      final responsesView = viewOf([
+        personalProvider('custom-x', '幻城', personalApi: {
+          'type': 'openai-responses',
+          'baseUrl': 'https://example.test/v1',
+        }),
+      ]);
+      final responsesFixture = recordingSessionOf(responsesView,
+          version: version);
+      addTearDown(() => responsesFixture.session.dispose());
+      await openDetail(tester, responsesFixture.session, '幻城');
+
+      expect(find.text('Responses (/responses)'), findsOneWidget);
+      await openFormatPicker(tester, 'Responses (/responses)');
+      expect(sheetTiles(), findsNWidgets(3));
+      expectFormatOrder(tester,
+          officialFormatLabels.sublist(0, 3));
+      expect(find.text('Google Interactions (/interactions)'), findsNothing);
+      expect(
+          find.text(
+              'Google generateContent (/models/{model}:streamGenerateContent)'),
+          findsNothing);
+      expect(find.byIcon(ZSymbols.radio_button_checked), findsOneWidget);
+      await closePicker(tester);
+
+      final googleView = viewOf([
+        personalProvider('custom-x', '幻城', personalApi: {
+          'type': 'google-interactions',
+          'baseUrl': 'https://example.test/v1',
+        }),
+      ]);
+      final googleFixture = recordingSessionOf(googleView, version: version);
+      addTearDown(() => googleFixture.session.dispose());
+      await openDetail(tester, googleFixture.session, '幻城');
+
+      expect(find.text('Google Interactions (/interactions)'), findsOneWidget);
+      await openFormatPicker(tester, 'Google Interactions (/interactions)');
+      expect(sheetTiles(), findsNWidgets(3));
+      expect(find.byIcon(ZSymbols.radio_button_checked), findsNothing);
+      await closePicker(tester);
+
+      await tapSave(tester);
+      final api = googleFixture.saves.single['api'] as Map;
+      expect(api['type'], 'google-interactions');
+      expect(api['baseUrl'], 'https://example.test/v1');
+    });
+  }
+
+  // AC14 / R2: the live bootstrap version wins over the link snapshot in
+  // both directions.
+  testWidgets('live desktop version wins over the link snapshot (AC14)',
+      (WidgetTester tester) async {
+    final view = viewOf([
+      personalProvider('custom-x', '幻城', personalApi: {
+        'type': 'anthropic-messages',
+        'baseUrl': 'https://example.test/v1',
+      }),
+    ]);
+    final liveNew = recordingSessionOf(view,
+        version: '4.0.0', liveVersion: '4.2.0');
+    addTearDown(() => liveNew.session.dispose());
+    await openDetail(tester, liveNew.session, '幻城');
+    await openFormatPicker(tester, 'Anthropic Messages (/v1/messages)');
+    expect(sheetTiles(), findsNWidgets(5));
+    await closePicker(tester);
+
+    final liveOld = recordingSessionOf(view,
+        version: '4.2.0', liveVersion: '4.1.0');
+    addTearDown(() => liveOld.session.dispose());
+    await openDetail(tester, liveOld.session, '幻城');
+    await openFormatPicker(tester, 'Anthropic Messages (/v1/messages)');
+    expect(sheetTiles(), findsNWidgets(3));
+    await closePicker(tester);
+  });
+
+  // AC14 / R2: the gate is read when the picker opens, so a live version
+  // arriving after the page opened moves the next picker without a rebuild.
+  testWidgets('a live version arriving after open moves the next picker (AC14)',
+      (WidgetTester tester) async {
+    final view = viewOf([
+      personalProvider('custom-x', '幻城', personalApi: {
+        'type': 'anthropic-messages',
+        'baseUrl': 'https://example.test/v1',
+      }),
+    ]);
+    final fixture = recordingSessionOf(view, version: '4.0.0');
+    addTearDown(() => fixture.session.dispose());
+    await openDetail(tester, fixture.session, '幻城');
+
+    await openFormatPicker(tester, 'Anthropic Messages (/v1/messages)');
+    expect(sheetTiles(), findsNWidgets(3));
+    await closePicker(tester);
+
+    // No rebuild: only the session's live version changes.
+    fixture.session.desktopVersionOverride = '4.2.0';
+    await tester.pumpAndSettle();
+
+    await openFormatPicker(tester, 'Anthropic Messages (/v1/messages)');
+    expect(sheetTiles(), findsNWidgets(5));
+  });
+
+  // AC8 / R3: the Google formats and any unknown value hide both fetch
+  // entries (the account-provider shape) while manual add still saves;
+  // nothing issues a network request.
+  testWidgets('google and unknown formats hide both fetch entries (AC8)',
+      (WidgetTester tester) async {
+    final counter = _CountingHttpOverrides(HttpOverrides.current);
+    HttpOverrides.global = counter;
+    addTearDown(() => HttpOverrides.global = counter.inner);
+
+    for (final format in const [
+      'google-interactions',
+      'google-generative-ai',
+      'future-format',
+    ]) {
+      final view = viewOf([
+        personalProvider('custom-x', '幻城', personalApi: {
+          'type': format,
+          'baseUrl': 'https://example.test/v1',
+        }),
+      ]);
+      final fixture = recordingSessionOf(view, version: '4.2.0');
+      addTearDown(() => fixture.session.dispose());
+      await openDetail(tester, fixture.session, '幻城');
+
+      expect(find.text('从端点拉取模型'), findsNothing, reason: format);
+      expect(find.text('添加模型'), findsOneWidget, reason: format);
+
+      await openModelDialog(tester);
+      expect(find.widgetWithText(TextField, '模型 ID'), findsOneWidget,
+          reason: format);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('从端点拉取模型'),
+        ),
+        findsNothing,
+        reason: format,
+      );
+      // Manual fill: typing an id and saving reaches the add-model write.
+      await tester.enterText(
+          find.widgetWithText(TextField, '模型 ID'), 'manual-model');
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(FilledButton, '保存'),
+      ));
+      await tester.pumpAndSettle();
+      expect(fixture.modelAdds, ['manual-model'], reason: format);
+      expect(find.text('从端点拉取模型'), findsNothing, reason: format);
+    }
+
+    expect(counter.clients, 0);
+  });
+
+  // AC8 / R4: the three certified formats keep both fetch entries.
+  for (final format in const [
+    'anthropic-messages',
+    'openai-chat-completions',
+    'openai-responses',
+  ]) {
+    testWidgets('fetch entries stay available for $format (AC8)',
+        (WidgetTester tester) async {
+      final view = viewOf([
+        personalProvider('custom-x', '幻城', personalApi: {
+          'type': format,
+          'baseUrl': 'https://example.test/v1',
+        }),
+      ]);
+      final fixture = recordingSessionOf(view, version: '4.2.0');
+      addTearDown(() => fixture.session.dispose());
+      await openDetail(tester, fixture.session, '幻城');
+
+      expect(find.text('从端点拉取模型'), findsOneWidget, reason: format);
+
+      await openModelDialog(tester);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('从端点拉取模型'),
+        ),
+        findsOneWidget,
+        reason: format,
+      );
+      await closeModelDialog(tester);
+    });
+  }
+
+  // AC8 / R3: the entries follow the form's CURRENT (unsaved) value.
+  testWidgets('fetch entries follow the unsaved format pick (AC8)',
+      (WidgetTester tester) async {
+    final counter = _CountingHttpOverrides(HttpOverrides.current);
+    HttpOverrides.global = counter;
+    addTearDown(() => HttpOverrides.global = counter.inner);
+
+    final view = viewOf([
+      personalProvider('custom-x', '幻城', personalApi: {
+        'type': 'anthropic-messages',
+        'baseUrl': 'https://example.test/v1',
+      }),
+    ]);
+    final fixture = recordingSessionOf(view, version: '4.2.0');
+    addTearDown(() => fixture.session.dispose());
+    await openDetail(tester, fixture.session, '幻城');
+
+    expect(find.text('从端点拉取模型'), findsOneWidget);
+    await openModelDialog(tester);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('从端点拉取模型'),
+      ),
+      findsOneWidget,
+    );
+    await closeModelDialog(tester);
+
+    await openFormatPicker(tester, 'Anthropic Messages (/v1/messages)');
+    await tester.tap(sheetText('Google Interactions (/interactions)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('从端点拉取模型'), findsNothing);
+    await openModelDialog(tester);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('从端点拉取模型'),
+      ),
+      findsNothing,
+    );
+    await closeModelDialog(tester);
+
+    await openFormatPicker(tester, 'Google Interactions (/interactions)');
+    await tester.tap(sheetText('Anthropic Messages (/v1/messages)'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('从端点拉取模型'), findsOneWidget);
+    await openModelDialog(tester);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('从端点拉取模型'),
+      ),
+      findsOneWidget,
+    );
+    expect(counter.clients, 0);
+  });
+
+  // AC8 control: the zero-count assertions only mean something if the
+  // counter observes the fetch path at all. With a certified format both
+  // entries are present, and tapping either one constructs an HttpClient.
+  testWidgets('tapping a present fetch entry is counted (AC8 control)',
+      (WidgetTester tester) async {
+    final counter = _CountingHttpOverrides(HttpOverrides.current);
+    HttpOverrides.global = counter;
+    addTearDown(() => HttpOverrides.global = counter.inner);
+
+    final view = viewOf([
+      personalProvider('custom-x', '幻城', personalApi: {
+        'type': 'anthropic-messages',
+        'baseUrl': 'https://example.test/v1',
+      }),
+    ]);
+    final fixture = recordingSessionOf(view, version: '4.2.0');
+    addTearDown(() => fixture.session.dispose());
+    await openDetail(tester, fixture.session, '幻城');
+
+    // Card header: the sheet fetches as soon as it opens.
+    await tester.tap(find.text('从端点拉取模型'));
+    await tester.pumpAndSettle();
+    expect(counter.clients, greaterThan(0));
+    final afterSheet = counter.clients;
+
+    // Dialog entry. Its failure toast leaves a four-second timer running,
+    // which outlives pumpAndSettle; let it run out before the test ends.
+    await tester.tapAt(const Offset(8, 8));
+    await tester.pumpAndSettle();
+    await openModelDialog(tester);
+    await tester.tap(find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.text('从端点拉取模型'),
+    ));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(counter.clients, greaterThan(afterSheet));
   });
 }

@@ -52,6 +52,15 @@ _RequestShape _shapeOf(String apiType, String? apiKey) {
   });
 }
 
+/// Whether [fetchEndpointModels] has a probe-certified request shape for
+/// [apiType]. The Google formats (and any future `api.type` value) have no
+/// certified `/models` shape — callers hide both fetch entries for them
+/// instead of guessing a path.
+bool supportsEndpointModelFetch(String apiType) =>
+    apiType == 'anthropic-messages' ||
+    apiType == 'openai-chat-completions' ||
+    apiType == 'openai-responses';
+
 Uri _modelsUri(String baseUrl, String pathSuffix) {
   var base = baseUrl.trim();
   while (base.endsWith('/')) {

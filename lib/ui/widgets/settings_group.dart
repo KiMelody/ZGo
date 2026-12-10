@@ -333,6 +333,7 @@ class ZSettingsRadioRow<T> extends StatelessWidget {
     required this.value,
     required this.title,
     this.subtitle,
+    this.footer,
     required this.onChanged,
     this.dense = false,
   });
@@ -345,6 +346,11 @@ class ZSettingsRadioRow<T> extends StatelessWidget {
 
   final String title;
   final String? subtitle;
+
+  /// Multi-line copy below the subtitle (option explanations); same caption
+  /// / faint treatment as [ZSettingsRow.footer].
+  final Widget? footer;
+
   final ValueChanged<T> onChanged;
   final bool dense;
 
@@ -357,6 +363,7 @@ class ZSettingsRadioRow<T> extends StatelessWidget {
         icon: icon,
         title: title,
         subtitle: subtitle,
+        footer: footer,
         dense: dense,
         trailing: Radio<T>(value: value),
         onTap: group == null

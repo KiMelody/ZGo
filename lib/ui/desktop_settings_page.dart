@@ -2,17 +2,18 @@ import 'package:flutter/material.dart';
 
 import '../protocol/channel_client.dart';
 import '../state/device_session.dart';
+import 'settings_behavior_page.dart';
+import 'settings_personalization_page.dart';
 import 'theme.dart';
 import 'ui_settings.dart';
 import 'widgets/page_frame.dart';
+import 'widgets/section_status.dart';
 import 'widgets/settings_group.dart';
 
-/// Desktop settings reachable over the remote bridge
-/// (setting channel `get` / `update`). Only keys confirmed in the web
-/// client source are rendered — mobile-meaningful subset:
-/// 交互行为 (zcodeInteractionBehavior)、任务自动归档
-/// (taskAutoArchiveEnabled / taskAutoArchiveOlderThanDays) and
-/// 显示思考过程 (messageStreamShowReasoning, desktop schema default true).
+/// Desktop settings hub (decision Q4=A). Two navigation rows open the
+/// behavior-and-tools and personalization subpages; the auto-archive keys
+/// (taskAutoArchiveEnabled / taskAutoArchiveOlderThanDays) stay on this page.
+/// The interaction-behavior and reasoning switches moved into the subpage.
 class DesktopSettingsPage extends StatefulWidget {
   final DeviceSession session;
   const DesktopSettingsPage({super.key, required this.session});
@@ -30,7 +31,26 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
   @override
   void initState() {
     super.initState();
-    _load();
+    widget.session.addListener(_onSessionChanged);
+    _loading = widget.session.sessionReady;
+    if (_loading) _load();
+  }
+
+  @override
+  void dispose() {
+    widget.session.removeListener(_onSessionChanged);
+    super.dispose();
+  }
+
+  /// Reconnect auto-load: a page opened while disconnected fetches once the
+  /// link comes back. A successful load (`_data != null`) is never repeated.
+  void _onSessionChanged() {
+    if (!mounted) return;
+    if (widget.session.sessionReady && _data == null && !_loading) {
+      _load();
+    } else {
+      setState(() {});
+    }
   }
 
   Future<dynamic> _call(String method, [List<Object?> args = const []]) =>
@@ -101,82 +121,63 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
                 onPressed: _load),
         ],
       ),
-      child: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? Center(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(ZSpacing.emptyState),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
+      child: !widget.session.sessionReady
+          ? ZEmptyState(
+              icon: ZSymbols.cloud_off,
+              title: tr(context, 'deskSet.notConnected'),
+              hint: tr(context, 'deskSet.notConnectedHint'),
+            )
+          : _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _error != null
+                  ? ZEmptyState(
+                      icon: ZSymbols.cloud_off,
+                      title: trP(context, 'deskSet.loadFailed', [_error!]),
+                      actionLabel: tr(context, 'common.retry'),
+                      onAction: _load,
+                    )
+                  : ListView(
+                      padding: EdgeInsets.zero,
                       children: [
-                        Icon(ZSymbols.cloud_off,
-                            size: 44, color: ZInk.ghost(context)),
-                        const SizedBox(height: 16),
-                        Text(
-                            trP(context, 'deskSet.loadFailed', [_error!]),
-                            textAlign: TextAlign.center,
-                            style: ZType.body
-                                .copyWith(color: ZInk.faint(context))),
-                        const SizedBox(height: 20),
-                        FilledButton(
-                          onPressed: _load,
-                          child: Text(tr(context, 'common.retry')),
-                        ),
+                        _hubGroup(context),
+                        _autoArchiveCard(context),
                       ],
                     ),
-                  ),
-                )
-              : ListView(
-                  padding: EdgeInsets.zero,
-                  children: [
-                    _interactionCard(context),
-                    const SizedBox(height: ZSpacing.cardGap),
-                    _autoArchiveCard(context),
-                    const SizedBox(height: ZSpacing.cardGap),
-                    _showReasoningCard(context),
-                  ],
-                ),
     );
   }
 
-  /// zcodeInteractionBehavior: queue | guide (⌘/Ctrl+Enter semantics on
-  /// web; here the follow-up default when a turn is running).
-  Widget _interactionCard(BuildContext context) {
-    final value = '${_data?['zcodeInteractionBehavior'] ?? 'queue'}';
-    final current = value == 'guide' ? 'guide' : 'queue';
-    void select(String? sel) {
-      if (sel != null && sel != current) {
-        _update({'zcodeInteractionBehavior': sel});
-      }
-    }
+  /// Navigation hub: the two subpages own their own reads and writes.
+  Widget _hubGroup(BuildContext context) {
+    return ZSettingsGroup(
+      title: tr(context, 'deskSet.title'),
+      children: [
+        ZSettingsRow(
+          icon: ZSymbols.tune,
+          title: tr(context, 'deskSet.behavior'),
+          subtitle: tr(context, 'deskSet.behaviorSubtitle'),
+          trailing: ZSettingsRow.tailIcon(context, ZSymbols.chevron_right),
+          onTap: _openBehavior,
+        ),
+        ZSettingsRow(
+          icon: ZSymbols.person,
+          title: tr(context, 'deskSet.personalization'),
+          subtitle: tr(context, 'deskSet.personalizationSubtitle'),
+          trailing: ZSettingsRow.tailIcon(context, ZSymbols.chevron_right),
+          onTap: _openPersonalization,
+        ),
+      ],
+    );
+  }
 
-    return RadioGroup<String>(
-      groupValue: current,
-      onChanged: select,
-      child: ZSettingsGroup(
-        title: tr(context, 'deskSet.interaction'),
-        children: [
-          for (final (v, label, hint) in [
-            (
-              'queue',
-              tr(context, 'deskSet.interactionQueue'),
-              tr(context, 'deskSet.interactionQueueHint'),
-            ),
-            (
-              'guide',
-              tr(context, 'deskSet.interactionGuide'),
-              tr(context, 'deskSet.interactionGuideHint'),
-            ),
-          ])
-            ZSettingsRadioRow<String>(
-              value: v,
-              title: label,
-              subtitle: hint,
-              onChanged: (sel) => select(sel),
-            ),
-        ],
-      ),
+  void _openBehavior() {
+    Navigator.of(context).push(
+      zRoute((_) => SettingsBehaviorPage(session: widget.session)),
+    );
+  }
+
+  void _openPersonalization() {
+    Navigator.of(context).push(
+      zRoute((_) => SettingsPersonalizationPage(session: widget.session)),
     );
   }
 
@@ -184,6 +185,7 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
     final enabled = _data?['taskAutoArchiveEnabled'] == true;
     final days = (_data?['taskAutoArchiveOlderThanDays'] as num?)?.toInt() ?? 7;
     return ZSettingsGroup(
+      title: tr(context, 'tasks.title'),
       children: [
         ZSettingsSwitchRow(
           title: tr(context, 'deskSet.autoArchive'),
@@ -215,24 +217,6 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
               ],
             ),
           ),
-      ],
-    );
-  }
-
-  /// messageStreamShowReasoning: desktop schema `boolean().default(true)`,
-  /// so a missing key renders as on. The sibling migration marker
-  /// (`messageStreamShowReasoningMigrationInitialized`) is desktop-owned and
-  /// never written from here.
-  Widget _showReasoningCard(BuildContext context) {
-    final showReasoning = _data?['messageStreamShowReasoning'] != false;
-    return ZSettingsGroup(
-      children: [
-        ZSettingsSwitchRow(
-          title: tr(context, 'deskSet.showReasoning'),
-          subtitle: tr(context, 'deskSet.showReasoningHint'),
-          value: showReasoning,
-          onChanged: (v) => _update({'messageStreamShowReasoning': v}),
-        ),
       ],
     );
   }

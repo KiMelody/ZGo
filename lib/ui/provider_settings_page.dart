@@ -39,6 +39,8 @@ const _apiFormats = [
   ('anthropic-messages', 'providers.formatAnthropic'),
   ('openai-chat-completions', 'providers.formatChatCompletions'),
   ('openai-responses', 'providers.formatResponses'),
+  ('google-interactions', 'providers.formatGoogleInteractions'),
+  ('google-generative-ai', 'providers.formatGoogleGenerativeAi'),
 ];
 
 /// Desktop ≥3.14 provider management (provider-settings channel): the
@@ -583,7 +585,10 @@ class _ProviderDetailPageState extends State<_ProviderDetailPage> {
     final api = entry.api;
     _baseUrlController.text = '${api['baseUrl'] ?? ''}';
     final type = api['type'];
-    if (type is String && _apiFormats.any((f) => f.$1 == type)) {
+    // Keep the read value verbatim (including values this build does not
+    // know and the gated Google formats): saving must never rewrite a
+    // format the user did not touch. Missing/empty keeps the default.
+    if (type is String && type.isNotEmpty) {
       _apiType = type;
     }
     _apiKeyController.text = entry.apiKey ?? '';
@@ -767,7 +772,9 @@ class _ProviderDetailPageState extends State<_ProviderDetailPage> {
         reasoningLevels:
             existing?.effReasoningLevels ?? const ['low', 'high', 'max'],
         isEdit: existing != null,
-        fetchIds: entry.isAccount ? null : _fetchEndpointIds,
+        fetchIds: entry.isAccount || !supportsEndpointModelFetch(_apiType)
+            ? null
+            : _fetchEndpointIds,
       ),
     );
     if (result == null) return;
@@ -1058,6 +1065,10 @@ class _ProviderDetailPageState extends State<_ProviderDetailPage> {
           const SizedBox(height: 10),
           _ApiFormatField(
             value: _apiType,
+            optionsOf: () => widget.session.capabilities.googleApiFormats
+                ? _apiFormats
+                // Pre-4.2.0 desktops know only the first three values.
+                : _apiFormats.take(3),
             onChanged: (v) => setState(() => _apiType = v),
           ),
           const SizedBox(height: 10),
@@ -1144,7 +1155,7 @@ class _ProviderDetailPageState extends State<_ProviderDetailPage> {
                     child: Text(tr(context, 'providers.modelList'),
                         style: ZType.bodyStrong),
                   ),
-                  if (!entry.isAccount)
+                  if (!entry.isAccount && supportsEndpointModelFetch(_apiType))
                     TextButton(
                       onPressed: _fetchEndpointModels,
                       child: Text(tr(context, 'providers.fetchFromEndpoint'),
@@ -1287,8 +1298,17 @@ class _ProviderDetailPageState extends State<_ProviderDetailPage> {
 /// sheet single-select), themed like the rest of the form.
 class _ApiFormatField extends StatelessWidget {
   final String value;
+
+  /// Choice list read at pick time (not cached at build): the desktop
+  /// version gate can open after the detail page was opened, and the next
+  /// picker should follow it.
+  final Iterable<(String, String)> Function() optionsOf;
   final ValueChanged<String> onChanged;
-  const _ApiFormatField({required this.value, required this.onChanged});
+  const _ApiFormatField({
+    required this.value,
+    required this.optionsOf,
+    required this.onChanged,
+  });
 
   Future<void> _pick(BuildContext context) async {
     await showZSheet<void>(
@@ -1308,7 +1328,7 @@ class _ApiFormatField extends StatelessWidget {
                 child: Text(tr(sheetCtx, 'providers.apiFormat'),
                     style: ZType.heading),
               ),
-              for (final (id, key) in _apiFormats)
+              for (final (id, key) in optionsOf())
                 ListTile(
                   dense: true,
                   leading: Icon(

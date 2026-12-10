@@ -1,18 +1,15 @@
-// S1 桌面设置读写面 widget 测试（task 11-06-product-scope-decisions）。
+// 桌面设置入口页 widget 测试（task 11-24-alignment-settings-behavior）。
 //
-// setting 通道 `get`/`update` 的三项最小面一起锁：
-//   ① 渲染：zcodeInteractionBehavior=guide 单选选中 / 自动归档开 + 14 天 chip
-//      选中 / 显示思考过程=off（mock get 显式返回三字段）。
-//   ② 写：切控件 → `setting.update` 收到 `[{<key>: <value>}]` 单字段补丁
-//      （逐项抽验三项）。
-//   ③ 失败：update 抛错 → SnackBar 出现（deskSet.saveFailed）。
+// 入口页职责（decision Q4=A）：
+//   ① 渲染：组「桌面设置」两行导航（行为与工具 / 个性化，右 chevron），
+//      组「任务」自动归档开 + 14 天 chip 选中；交互行为与显示思考过程
+//      已迁出本页。
+//   ② 导航：tap 导航行进入两个子页。
+//   ③ 写：自动归档开关 → `setting.update` 单字段补丁。
+//   ④ 失败：update 抛错 → SnackBar（deskSet.saveFailed）。
+//   ⑤ 断连：sessionReady=false → ZEmptyState，不发 setting.get。
 //
-// 三张组卡（task 11-23-ui-subpage-composition 第二波 B 段）：交互行为（带
-// 标签，两行 Radio 各自提示）、自动归档（开关行 + 开启时保留期控件行）、
-// 推理显示（开关行）。`find.widgetWithText(Card, …)` 在 ZSettingsGroup 的
-// 组卡下仍然成立。
-//
-// 反自证：删掉 `_showReasoningCard`（第三张组卡）→ 渲染/写/失败三处断言全红。
+// 反自证：把 `_hubGroup` 的导航行删掉 → 渲染与导航断言全红。
 
 import 'dart:ui' show Tristate;
 
@@ -22,7 +19,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:zgo/protocol/channel_client.dart';
 import 'package:zgo/protocol/connection_params.dart';
+import 'package:zgo/state/device_session.dart';
 import 'package:zgo/ui/desktop_settings_page.dart';
+import 'package:zgo/ui/settings_behavior_page.dart';
+import 'package:zgo/ui/settings_personalization_page.dart';
 import 'package:zgo/ui/theme.dart';
 import 'package:zgo/ui/ui_settings.dart';
 import 'package:zgo/ui/widgets/settings_group.dart';
@@ -30,12 +30,11 @@ import 'package:zgo/ui/widgets/settings_group.dart';
 import '../helpers/fake_device_session.dart';
 import 'bundled_fonts.dart';
 
-/// Desktop answer for `setting.get` — the three mobile-meaningful keys.
+/// Desktop answer for `setting.get` — only the auto-archive keys stay on the
+/// hub after the behavior keys moved into their own subpage.
 Map<String, dynamic> _settingsPayload() => {
-      'zcodeInteractionBehavior': 'guide',
       'taskAutoArchiveEnabled': true,
       'taskAutoArchiveOlderThanDays': 14,
-      'messageStreamShowReasoning': false,
     };
 
 Widget _wrap(Widget child, {String locale = 'zh-CN', double textScale = 1.0}) =>
@@ -81,6 +80,9 @@ FakeDeviceSession _session(
         if (failUpdates) throw ChannelRpcError('probe failure: update', null);
         return null;
       }
+      // The two subpages opened from the hub share this channel handler.
+      if (method == 'getUserInstructions') return {'content': ''};
+      if (method == 'saveUserInstructions') return null;
       throw StateError('unexpected $channel.$method');
     },
   );
@@ -139,8 +141,8 @@ Future<FakeDeviceSession> _pump(
   return session;
 }
 
-Finder _reasoningSwitch([String title = '显示思考过程']) => find.descendant(
-      of: find.widgetWithText(Card, title),
+Finder _archiveSwitch() => find.descendant(
+      of: find.widgetWithText(Card, '自动归档旧任务'),
       matching: find.byType(Switch),
     );
 
@@ -149,127 +151,159 @@ void main() {
 
   setUpAll(loadBundledFonts);
 
-  group('S1 desktop settings rendering', () {
-    testWidgets('get payload drives all three cards', (tester) async {
+  group('hub rendering', () {
+    testWidgets('two navigation rows and the archive card render',
+        (tester) async {
       await _pump(tester);
 
-      // ① 交互行为：guide 选中（RadioGroup 的 groupValue 是渲染真值）。
-      final group = tester.widget<RadioGroup<String>>(
-        find.byType(RadioGroup<String>),
-      );
-      expect(group.groupValue, 'guide');
-      expect(find.text('引导'), findsOneWidget);
+      // ① 组「桌面设置」：两行导航，行尾 chevron。
+      expect(find.byType(ZSettingsGroup), findsNWidgets(2));
+      expect(find.text('行为与工具'), findsOneWidget);
+      expect(find.text('个性化'), findsOneWidget);
+      expect(find.byIcon(ZSymbols.chevron_right), findsNWidgets(2));
 
-      // ② 自动归档：开关 on + 14 天 chip 选中。
-      final archiveSwitch = tester.widget<Switch>(find.descendant(
-        of: find.widgetWithText(Card, '自动归档旧任务'),
-        matching: find.byType(Switch),
-      ));
-      expect(archiveSwitch.value, isTrue);
+      // ② 组「任务」：自动归档开 + 14 天 chip 选中（原页原样）。
+      expect(tester.widget<Switch>(_archiveSwitch()).value, isTrue);
       expect(
         tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '14 天')).selected,
         isTrue,
       );
-
-      // ③ 显示思考过程：wire false → 开关 off。
-      expect(tester.widget<Switch>(_reasoningSwitch()).value, isFalse);
-      expect(find.text('在消息流中显示模型的推理过程'), findsOneWidget);
     });
 
-    testWidgets('missing reasoning key renders on (desktop default true)',
-        (tester) async {
-      await _pump(tester, get: {'zcodeInteractionBehavior': 'queue'});
+    testWidgets('migrated keys no longer render on the hub', (tester) async {
+      await _pump(tester);
 
-      expect(tester.widget<Switch>(_reasoningSwitch()).value, isTrue,
-          reason: 'schema default(true): a missing key means on');
+      expect(find.text('交互行为'), findsNothing);
+      expect(find.text('显示思考过程'), findsNothing);
+      expect(find.byType(ZSettingsRadioRow<String>), findsNothing);
+      expect(find.byType(RadioGroup<String>), findsNothing);
     });
 
-    testWidgets('en locale renders the finished copy (i18n §2.10)',
+    testWidgets('en locale renders the finished hub copy (i18n §2.10)',
         (tester) async {
       await _pump(tester, locale: 'en-US');
 
-      expect(find.text('Show reasoning'), findsOneWidget);
+      expect(find.text('Behavior and tools'), findsOneWidget);
+      expect(find.text('Personalization'), findsOneWidget);
+      expect(find.text('Auto-archive old tasks'), findsOneWidget);
+      expect(find.text('Retention'), findsOneWidget);
+    });
+
+    testWidgets('disconnected session renders the empty state without reads',
+        (tester) async {
+      tester.view.physicalSize = const Size(420, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final session = _session(_settingsPayload())
+        ..status = DeviceStatus.disconnected;
+      await tester.pumpWidget(_wrap(DesktopSettingsPage(session: session)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('未连接桌面'), findsOneWidget);
+      expect(find.text('连接桌面后可在这里查看和修改设置'), findsOneWidget);
+      expect(find.byType(ZSettingsGroup), findsNothing);
+      expect(session.channelCalls, isEmpty,
+          reason: '断连不发起 setting.get');
+    });
+
+    testWidgets('reconnect after opening disconnected loads exactly once',
+        (tester) async {
+      tester.view.physicalSize = const Size(420, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final session = _session(_settingsPayload())
+        ..status = DeviceStatus.disconnected;
+      await tester.pumpWidget(_wrap(DesktopSettingsPage(session: session)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('未连接桌面'), findsOneWidget);
+      expect(session.channelCalls, isEmpty);
+
+      session.status = DeviceStatus.connected;
+      await session.openWorkspace({'workspacePath': '/w'});
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ZSettingsGroup), findsNWidgets(2));
       expect(
-        find.text("Show the model's reasoning in the message stream"),
-        findsOneWidget,
+        session.channelCalls
+            .where((c) => c.$1 == Channels.setting && c.$2 == 'get')
+            .length,
+        1,
+        reason: '重连后自动加载一次',
       );
-      expect(find.text('Show reasoning'), isNot(equals('deskSet.showReasoning')),
-          reason: 'a missing en value would render the raw key');
+
+      await session.openWorkspace({'workspacePath': '/w2'});
+      await tester.pumpAndSettle();
+      expect(
+        session.channelCalls
+            .where((c) => c.$1 == Channels.setting && c.$2 == 'get')
+            .length,
+        1,
+        reason: '已有数据时不重复请求',
+      );
     });
   });
 
-  group('S1 desktop settings writes', () {
-    testWidgets('toggling reasoning sends the single-key patch',
+  group('hub navigation', () {
+    testWidgets('behavior row opens the behavior page', (tester) async {
+      await _pump(tester);
+
+      await tester.tap(find.text('行为与工具'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SettingsBehaviorPage), findsOneWidget);
+      expect(find.text('搜索与提醒'), findsOneWidget);
+    });
+
+    testWidgets('personalization row opens the personalization page',
         (tester) async {
-      final session = await _pump(tester);
+      await _pump(tester);
 
-      await tester.tap(_reasoningSwitch());
+      await tester.tap(find.text('个性化'));
       await tester.pumpAndSettle();
 
-      expect(_updatesOf(session), [
-        {'messageStreamShowReasoning': true},
-      ]);
-      expect(
-        tester.widget<Switch>(_reasoningSwitch()).value,
-        isTrue,
-        reason: '乐观合并：补丁落地后立即回显',
-      );
+      expect(find.byType(SettingsPersonalizationPage), findsOneWidget);
+      expect(find.text('个性化'), findsWidgets);
     });
+  });
 
-    testWidgets('picking guide sends the interaction patch', (tester) async {
-      final session = await _pump(
-        tester,
-        get: {
-          'zcodeInteractionBehavior': 'queue',
-          'messageStreamShowReasoning': true,
-        },
-      );
-
-      await tester.tap(find.text('引导'));
-      await tester.pumpAndSettle();
-
-      expect(_updatesOf(session), [
-        {'zcodeInteractionBehavior': 'guide'},
-      ]);
-    });
-
+  group('hub writes', () {
     testWidgets('switching auto-archive off sends the enabled patch',
         (tester) async {
       final session = await _pump(tester);
 
-      await tester.tap(find.descendant(
-        of: find.widgetWithText(Card, '自动归档旧任务'),
-        matching: find.byType(Switch),
-      ));
+      await tester.tap(_archiveSwitch());
       await tester.pumpAndSettle();
 
       expect(_updatesOf(session), [
         {'taskAutoArchiveEnabled': false},
       ]);
+      expect(tester.widget<Switch>(_archiveSwitch()).value, isFalse,
+          reason: '补丁落地后立即回显');
       expect(find.widgetWithText(ChoiceChip, '14 天'), findsNothing,
           reason: '关掉归档后保留期 chips 收起');
     });
   });
 
-  group('S1 desktop settings failure path', () {
+  group('hub failure path', () {
     testWidgets('failed update surfaces the save-failed SnackBar',
         (tester) async {
       final session = await _pump(tester, failUpdates: true);
 
-      await tester.tap(_reasoningSwitch());
+      await tester.tap(_archiveSwitch());
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(_updatesOf(session), [
-        {'messageStreamShowReasoning': true},
+        {'taskAutoArchiveEnabled': false},
       ]);
       final snack = find.byType(SnackBar);
       expect(snack, findsOneWidget);
       final copy = (tester.widget<SnackBar>(snack).content as Text).data ?? '';
       expect(copy, contains('保存失败'));
       expect(
-        tester.widget<Switch>(_reasoningSwitch()).value,
-        isFalse,
+        tester.widget<Switch>(_archiveSwitch()).value,
+        isTrue,
         reason: '失败不落投影：开关回落到 get 的旧值',
       );
     });
@@ -283,17 +317,19 @@ void main() {
       expect(find.byTooltip('刷新'), findsOneWidget);
     });
 
-    testWidgets('interaction group renders two radio rows with own hints',
-        (tester) async {
+    testWidgets('group labels sit on the card left edge', (tester) async {
       await _pump(tester);
 
-      expect(find.byType(ZSettingsRadioRow<String>), findsNWidgets(2));
-      expect(find.text('排队'), findsOneWidget);
-      expect(find.text('引导'), findsOneWidget);
-      expect(find.text('自动排队，当前回合结束后依次发送'), findsOneWidget);
-      expect(find.text('引导当前任务转向新目标'), findsOneWidget);
-      expect(find.text('任务运行中发送后续消息的默认行为'), findsNothing,
-          reason: '组级共享提示不再渲染');
+      final cards = find.byType(Card);
+      final labels = find.descendant(
+        of: find.byType(ListView),
+        matching: find.byType(ZSectionLabel),
+      );
+      expect(labels, findsNWidgets(2));
+      for (var i = 0; i < 2; i++) {
+        expect(tester.getTopLeft(labels.at(i)).dx,
+            tester.getTopLeft(cards.at(i)).dx);
+      }
     });
 
     testWidgets('failed load shows the full-page error and retry recovers',
@@ -313,7 +349,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('读取失败'), findsNothing);
-      expect(find.byType(ZSettingsGroup), findsNWidgets(3));
+      expect(find.byType(ZSettingsGroup), findsNWidgets(2));
       expect(
         session.channelCalls
             .where((c) => c.$1 == Channels.setting && c.$2 == 'get')

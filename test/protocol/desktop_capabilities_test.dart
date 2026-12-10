@@ -23,6 +23,7 @@ import 'package:zgo/protocol/desktop_capabilities.dart';
 /// | 12| `archivedDelete`              | 3.17.1    | liveThenSnapshot | (new 10-30)      | -               | TLP:2060-2076        |
 /// | 13| `conversationQuoteComment`    | 3.18.0    | liveThenSnapshot | (new 11-21)      | -               | DS:3876/3882         |
 /// | 14| `archivedPermanentDelete`     | 3.18.0    | liveThenSnapshot | (new 11-24)      | -               | TLP:_archiveView     |
+/// | 15| `googleApiFormats`            | 4.2.0     | liveThenSnapshot | (new 12-10)      | -               | PSP:1068             |
 ///
 /// Step 2 is the shipped state: the `step2 source` column is authoritative
 /// and `_caps` mirrors it; the `step1 source` column records the frozen
@@ -72,6 +73,8 @@ final List<_Cap> _caps = [
       (c) => c.conversationQuoteComment),
   _Cap('archivedPermanentDelete', 3, 18, 0, CapabilitySource.liveThenSnapshot,
       (c) => c.archivedPermanentDelete),
+  _Cap('googleApiFormats', 4, 2, 0, CapabilitySource.liveThenSnapshot,
+      (c) => c.googleApiFormats),
 ];
 
 RemoteConnectionParams _paramsOf(String? version) =>
@@ -223,6 +226,28 @@ void main() {
         );
       },
     );
+
+    test('googleApiFormats opens at 4.2.0, live version authoritative', () {
+      expect(_capsOf('4.1.9', live: null).googleApiFormats, isFalse);
+      expect(_capsOf('4.2.0', live: null).googleApiFormats, isTrue);
+      expect(_capsOf('5.0.0', live: null).googleApiFormats, isTrue);
+      expect(
+        _capsOf('4.0.0', live: '4.2.0').googleApiFormats,
+        isTrue,
+        reason: 'a stale link snapshot must not hide a running 4.2 desktop',
+      );
+      expect(
+        _capsOf('4.2.0', live: '4.1.0').googleApiFormats,
+        isFalse,
+        reason: 'the live version is authoritative in both directions',
+      );
+      expect(
+        _capsOf('4.2.0', live: '4.2.0-beta').googleApiFormats,
+        isFalse,
+        reason: 'unparsable live version must not fall back to the snapshot',
+      );
+      expect(_capsOf(null, live: null).googleApiFormats, isFalse);
+    });
   });
 
   group('frozen capabilities', () {
@@ -235,7 +260,8 @@ void main() {
             cap.name == 'projectCreateAddressing' ||
             cap.name == 'prepareWorkspaceTaskOptions' ||
             cap.name == 'quotaWire' ||
-            cap.name == 'conversationQuoteComment') {
+            cap.name == 'conversationQuoteComment' ||
+            cap.name == 'googleApiFormats') {
           continue;
         }
         expect(

@@ -475,6 +475,67 @@ void main() {
     expect(style.color, faint);
   });
 
+  testWidgets('radio row passes its footer through below the subtitle',
+      (tester) async {
+    useWidth(tester, 360);
+    late Color faint;
+    const footerCopy = 'First explanation line\nSecond explanation line';
+    await tester.pumpWidget(wrap(page(RadioGroup<String>(
+      groupValue: 'a',
+      onChanged: (_) {},
+      child: ZSettingsGroup(children: [
+        Builder(builder: (context) {
+          faint = ZInk.faint(context);
+          return ZSettingsRadioRow<String>(
+            value: 'a',
+            title: 'Option A',
+            subtitle: 'Short hint',
+            footer: const Text(footerCopy),
+            onChanged: (_) {},
+          );
+        }),
+      ]),
+    ))));
+
+    final subtitle = tester.getRect(find.text('Short hint'));
+    final footer = tester.getRect(find.text(footerCopy));
+    expect(footer.top, greaterThanOrEqualTo(subtitle.bottom));
+    expect(footer.height, greaterThan(subtitle.height),
+        reason: 'two footer lines render in full');
+    final paragraph =
+        tester.renderObject<RenderParagraph>(find.text(footerCopy));
+    expect(paragraph.text.style?.fontSize, ZType.caption.fontSize);
+    expect(paragraph.text.style?.color, faint);
+  });
+
+  testWidgets('radio row without a footer keeps the subtitle-only layout',
+      (tester) async {
+    useWidth(tester, 360);
+    Widget group({Widget? footer}) => RadioGroup<String>(
+          groupValue: 'a',
+          onChanged: (_) {},
+          child: ZSettingsGroup(children: [
+            ZSettingsRadioRow<String>(
+              value: 'a',
+              title: 'Option A',
+              subtitle: 'Short hint',
+              footer: footer,
+              onChanged: (_) {},
+            ),
+          ]),
+        );
+
+    await tester.pumpWidget(wrap(page(group())));
+    final without = tester.getSize(find.byType(ZSettingsRadioRow<String>)).height;
+
+    await tester.pumpWidget(wrap(page(group(footer: const Text('Extra')))));
+    final withFooter =
+        tester.getSize(find.byType(ZSettingsRadioRow<String>)).height;
+    expect(withFooter, greaterThan(without),
+        reason: 'the footer adds height only when supplied');
+    expect(find.text('Extra'), findsOneWidget);
+  });
+
   testWidgets('tailIcon is 18, faint and excluded from semantics',
       (tester) async {
     useWidth(tester, 360);

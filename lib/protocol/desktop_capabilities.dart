@@ -139,6 +139,17 @@ class DesktopCapabilities {
   bool get conversationQuoteComment =>
       _gate(3, 18, 0, source: CapabilitySource.liveThenSnapshot);
 
+  /// 4.2.0 provider-settings `api.type` extension: the provider form's
+  /// format picker may offer `google-interactions` and
+  /// `google-generative-ai` (4.2.0 grows the enum from three values to
+  /// five). Older desktops do not know the new values and reject a save
+  /// carrying them; 4.1 was never sampled, so the gate opens only from
+  /// 4.2.0. Prefer the live bootstrap version: the paired link snapshot
+  /// can lag a running desktop, and the picker reads this gate when it
+  /// opens rather than at build time.
+  bool get googleApiFormats =>
+      _gate(4, 2, 0, source: CapabilitySource.liveThenSnapshot);
+
   // --- UI-derived surface ----------------------------------------------------
 
   /// Cached legacy-channel verdict; null until probed, re-read per call.

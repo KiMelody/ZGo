@@ -1347,6 +1347,16 @@ class _TaskListPageState extends State<TaskListPage>
           ),
         ),
         PopupMenuItem(
+          value: 'deskSet',
+          child: Row(
+            children: [
+              const Icon(ZSymbols.settings, size: 18),
+              const SizedBox(width: 8),
+              Text(tr(context, 'tasks.menu.deskSet')),
+            ],
+          ),
+        ),
+        PopupMenuItem(
           value: 'archive',
           child: Row(
             children: [

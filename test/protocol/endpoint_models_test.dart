@@ -204,4 +204,19 @@ void main() {
       );
     });
   });
+
+  group('supportsEndpointModelFetch', () {
+    test('certifies exactly the three request-shape formats', () {
+      expect(supportsEndpointModelFetch('anthropic-messages'), isTrue);
+      expect(supportsEndpointModelFetch('openai-chat-completions'), isTrue);
+      expect(supportsEndpointModelFetch('openai-responses'), isTrue);
+    });
+
+    test('rejects the Google formats and unknown values', () {
+      expect(supportsEndpointModelFetch('google-interactions'), isFalse);
+      expect(supportsEndpointModelFetch('google-generative-ai'), isFalse);
+      expect(supportsEndpointModelFetch('future-format'), isFalse);
+      expect(supportsEndpointModelFetch(''), isFalse);
+    });
+  });
 }
