@@ -499,6 +499,13 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   String? _error;
   bool _sending = false;
 
+  /// Kicked-overlay takeover (R2/R3): `connect()` clears `kicked` as its
+  /// first act, so the overlay rides these flags as well to stay up for the
+  /// whole reconnect. [takeoverFailed] keeps the overlay (with the generic
+  /// error line and a live retry button) after a failed attempt.
+  bool _takeoverInFlight = false;
+  bool _takeoverFailed = false;
+
   /// True while the `/side` `/btw` interception is creating its side chat
   /// (R2, design §5). Debounces a double submit; the composer stays usable
   /// otherwise (the send button keeps its normal shape, unlike [_sending]).
@@ -1586,11 +1593,18 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   /// page must not steal the single bridge from the page the user is on
   /// (returning to it fires [didPopNext], which then recovers).
   void _onHostChanged() {
+    if (!mounted) return;
+    // A recovery through any path (auto retry, another entry's reconnect)
+    // ends the failed-takeover episode. Without this the stale flag would
+    // resurrect the kicked overlay on a later, unrelated drop.
+    if (_takeoverFailed && widget.host.status == DeviceStatus.connected) {
+      setState(() => _takeoverFailed = false);
+    }
     // A runtime init retry / restart is itself re-pointing the session (the
     // forced re-subscribe advances the revoke generation mid-flight); a
     // notify landing in that window must not start a second, competing
     // resume chain.
-    if (!mounted || _restoring || _recoveringRuntime || _restartingRuntime) {
+    if (_restoring || _recoveringRuntime || _restartingRuntime) {
       return;
     }
     // Draft pages hold no handle; the embedded pane defers to the list page.
@@ -4629,7 +4643,11 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
       imeOccupied: _imeOccupied,
       child: AnimatedBuilder(
         animation: widget.host,
-        builder: (context, _) => widget.host.kicked
+        builder: (context, _) =>
+            widget.host.kicked ||
+                    _takeoverInFlight ||
+                    (_takeoverFailed &&
+                        widget.host.status != DeviceStatus.connected)
             ? Stack(children: [chat, _kickedOverlay(context)])
             : chat,
       ),
@@ -5319,21 +5337,59 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
                   textAlign: TextAlign.center,
                   style: ZType.body.copyWith(color: ZInk.faint(context)),
                 ),
+                if (_takeoverFailed) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    tr(context, 'chat.op.failed.generic'),
+                    textAlign: TextAlign.center,
+                    style: ZType.sub.copyWith(color: ZInk.dangerTone(context)),
+                  ),
+                ],
                 const SizedBox(height: 20),
                 FilledButton.icon(
-                  onPressed: () => _run(
-                    tr(context, 'chat.op.failed.generic'),
-                    widget.host.reconnect,
-                  ),
+                  // R2: the overlay stays up until the takeover settles; the
+                  // button reports the wait and swallows a second tap.
+                  onPressed: _takeoverInFlight ? null : _takeOverFromKicked,
                   icon: const Icon(ZSymbols.refresh, size: 18),
-                  label: Text(tr(context, 'chat.kicked.reconnect')),
+                  label: Text(
+                    tr(
+                      context,
+                      _takeoverInFlight
+                          ? 'status.connecting'
+                          : 'chat.kicked.reconnect',
+                    ),
+                  ),
                 ),
+                if (_takeoverInFlight) ...[
+                  const SizedBox(height: 16),
+                  const LinearProgressIndicator(minHeight: 2),
+                ],
               ],
             ),
           ),
         ),
       ),
     );
+  }
+
+  /// Manual takeover from the kicked overlay (R2/R3): `reconnect()` runs the
+  /// full suspend + connect, and success is judged only after it settles
+  /// (`connected` and still not kicked) — not by the transient `kicked` flag.
+  Future<void> _takeOverFromKicked() async {
+    if (_takeoverInFlight) return;
+    setState(() {
+      _takeoverInFlight = true;
+      _takeoverFailed = false;
+    });
+    await _run(tr(context, 'chat.op.failed.generic'), widget.host.reconnect);
+    if (!mounted) return;
+    final ok = widget.host.status == DeviceStatus.connected &&
+        !widget.host.kicked;
+    setState(() {
+      _takeoverInFlight = false;
+      _takeoverFailed = !ok;
+    });
+    if (ok) _toast(tr(context, 'status.tookOver'));
   }
 
   PopupMenuItem<String> _menuItem(

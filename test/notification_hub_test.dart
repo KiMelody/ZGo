@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1071,8 +1072,9 @@ void main() {
     late NotificationHub hub;
     late FakeNotifiableSession session;
 
-    /// Test-scale window: the guard is driven by real elapsed time (no clock
-    /// abstraction), so the wait is shrunk instead of faked.
+    /// Test-scale window. Checkpoints that assert a hold or a release pin
+    /// the wall clock through [withClock]; only the expiry timers run on real
+    /// time, and every timer-driven release is bounded-polled.
     const window = Duration(milliseconds: 200);
 
     setUp(() async {
@@ -1174,42 +1176,443 @@ void main() {
       expect(service.shown, hasLength(1), reason: 'still not a completion');
     });
 
-    test('a task that left the merged view re-baselines from scratch',
+    test('a running report held past the window releases the baseline '
+        'without any frame', () async {
+      session.setEntries([('s1', 't', 'running')]);
+      session.setEntries([('s1', 't', 'completedSuccess')]);
+      await pumpEventQueue();
+      expect(service.shown, hasLength(1));
+      expect(await savedPhases(), {'s1': 'completedSuccess'});
+
+      // A real re-run reports running and then NOTHING arrives: the window
+      // must expire on its own and reach the disk baseline, not wait for the
+      // next evaluation to notice.
+      session.setEntries([('s1', 't', 'running')]);
+      await Future<void>.delayed(window * 2 + window ~/ 2);
+      await pumpEventQueue();
+      expect(await savedPhases(), {'s1': 'running'},
+          reason: 'the expiry alone must revert the disk baseline');
+
+      // The completion that follows is a fresh edge: exactly one new notice.
+      session.setEntries([('s1', 't', 'completedSuccess')]);
+      await pumpEventQueue();
+      expect(service.shown, hasLength(2), reason: 'one new notice, no replay');
+    });
+
+    test('a blip that returns to terminal inside the window leaves no trace',
         () async {
       session.setEntries([('s1', 't', 'running')]);
       session.setEntries([('s1', 't', 'completedSuccess')]);
       await pumpEventQueue();
       expect(service.shown, hasLength(1));
 
-      // Stale frame, then the task leaves the merged view entirely
-      // (archived/deleted, or a snapshot without it). The baseline KEEPS a
-      // tombstone now (union snapshot, 2026-11-08): a flap-back must not
-      // read as an unseen newcomer — the cold-start burst fix. The old
-      // full-drop traded that safety for a cleaner disk copy.
+      // Bridge flap: running for half the window, then terminal again.
       session.setEntries([('s1', 't', 'running')]);
-      session.setEntries(const []);
-      await pumpEventQueue();
-      expect(await savedPhases(), {'s1': 'completedSuccess'},
-          reason: 'the union baseline keeps the tombstone of a vanished row');
-
-      // Back as running: the tombstone's terminal phase makes the return
-      // pass the regression guard first (a return-running frame is
-      // indistinguishable from a stale one — exactly what the guard is
-      // for), and only past the window is the true rerun accepted…
-      session.setEntries([('s1', 't', 'running')]);
-      await pumpEventQueue();
-      expect(await savedPhases(), {'s1': 'completedSuccess'},
-          reason: 'inside the hysteresis window the tombstone holds');
-
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      session.setEntries([('s1', 't', 'running')]);
-      await pumpEventQueue();
-      expect(await savedPhases(), {'s1': 'running'});
-
-      // …and the completion that follows is a fresh edge, not history.
+      await Future<void>.delayed(window ~/ 2);
       session.setEntries([('s1', 't', 'completedSuccess')]);
       await pumpEventQueue();
-      expect(service.shown, hasLength(2));
+      expect(await savedPhases(), {'s1': 'completedSuccess'},
+          reason: 'the blip must not reach the disk baseline');
+
+      // Past the would-be expiry: no timer may write running or notify.
+      await Future<void>.delayed(window);
+      await pumpEventQueue();
+      expect(await savedPhases(), {'s1': 'completedSuccess'});
+      expect(service.shown, hasLength(1), reason: 'no duplicate notice');
+    });
+
+    test('a task that left the merged view keeps its stopwatch', () async {
+      // The checkpoints are scripted through [withClock]: a full-suite run
+      // under load can stretch a real quarter-window past the whole window,
+      // which used to turn the 0.75W hold into a flake. Only the expiry
+      // timer runs on real time; its release is bounded-polled.
+      final base = DateTime.now();
+      var offset = Duration.zero;
+      final clockHub = NotificationHub(
+          service: service,
+          ui: ui,
+          deviceLabelOf: (id) => 'my-device',
+          taskConfirmWindow: Duration.zero,
+          regressionHysteresis: window);
+      final clockSession = FakeNotifiableSession('d1');
+      addTearDown(clockHub.dispose);
+      await withClock(Clock(() => base.add(offset)), () async {
+        clockHub.syncWith([clockSession]);
+        await pumpEventQueue();
+
+        clockSession.setEntries([('s1', 't', 'running')]);
+        clockSession.setEntries([('s1', 't', 'completedSuccess')]);
+        await pumpEventQueue();
+        expect(service.shown, hasLength(1));
+
+        // Stale frame, then the task leaves the merged view entirely
+        // (archived/deleted, or a snapshot without it). The baseline KEEPS a
+        // tombstone now (union snapshot, 2026-11-08): a flap-back must not
+        // read as an unseen newcomer — the cold-start burst fix.
+        clockSession.setEntries([('s1', 't', 'running')]);
+        offset = window ~/ 4;
+        clockSession.setEntries(const []);
+        await pumpEventQueue();
+        expect(await savedPhases(), {'s1': 'completedSuccess'},
+            reason: 'the union baseline keeps the tombstone of a vanished row');
+
+        // Back as running half a window after the stopwatch started: the
+        // absence was a view flap, not a verdict, so the timing continues.
+        offset = window ~/ 2;
+        clockSession.setEntries([('s1', 't', 'running')]);
+        await pumpEventQueue();
+        expect(await savedPhases(), {'s1': 'completedSuccess'},
+            reason: 'inside the hysteresis window the tombstone holds');
+
+        // Three quarters in, still held: the return did not restart the
+        // clock (the repeat frame forces an evaluation at this instant).
+        offset = window * 3 ~/ 4;
+        clockSession.setEntries([('s1', 't', 'running')]);
+        await pumpEventQueue();
+        expect(await savedPhases(), {'s1': 'completedSuccess'},
+            reason: 'the absence and return do not reset the window');
+
+        // Past the ORIGINAL expiry (well before a restarted window would
+        // expire at 1.5W): the stopwatch continued across the absence. The
+        // release is timer-driven, so poll from the scripted instant instead
+        // of sleeping a real window.
+        offset = window * 5 ~/ 4;
+        for (var i = 0; i < 60; i++) {
+          if ((await savedPhases())['s1'] == 'running') break;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        await pumpEventQueue();
+        expect(await savedPhases(), {'s1': 'running'});
+
+        // …and the completion that follows is a fresh edge, not history.
+        clockSession.setEntries([('s1', 't', 'completedSuccess')]);
+        await pumpEventQueue();
+        expect(service.shown, hasLength(2));
+      });
+    });
+
+    test('a row still absent at expiry is not released and re-times on return',
+        () async {
+      // Scripted clock: the holds are decided at fixed instants. The one real
+      // wait only gives the expiry timer time to fire while the row is absent;
+      // the final release is bounded-polled.
+      final base = DateTime.now();
+      var offset = Duration.zero;
+      final clockHub = NotificationHub(
+          service: service,
+          ui: ui,
+          deviceLabelOf: (id) => 'my-device',
+          taskConfirmWindow: Duration.zero,
+          regressionHysteresis: window);
+      final clockSession = FakeNotifiableSession('d1');
+      addTearDown(clockHub.dispose);
+      await withClock(Clock(() => base.add(offset)), () async {
+        clockHub.syncWith([clockSession]);
+        await pumpEventQueue();
+
+        clockSession.setEntries([('s1', 't', 'running')]);
+        clockSession.setEntries([('s1', 't', 'completedSuccess')]);
+        await pumpEventQueue();
+        expect(service.shown, hasLength(1));
+
+        // The re-run is reported, then the row leaves the merged view before
+        // the window expires.
+        clockSession.setEntries([('s1', 't', 'running')]);
+        offset = window ~/ 4;
+        clockSession.setEntries(const []);
+        await pumpEventQueue();
+
+        // Past the expiry with the row still absent: the timer must not write
+        // running, and the tombstone holds. The bounded wait lets the real
+        // timer actually fire at this scripted instant.
+        offset = window * 5 ~/ 4;
+        await Future<void>.delayed(window + window ~/ 4);
+        await pumpEventQueue();
+        expect(await savedPhases(), {'s1': 'completedSuccess'},
+            reason: 'an absent row must not release the baseline');
+
+        // The row returns running: the stopwatch was dropped at expiry, so
+        // the window re-times from this return.
+        offset = window * 3 ~/ 2;
+        clockSession.setEntries([('s1', 't', 'running')]);
+        await pumpEventQueue();
+        expect(await savedPhases(), {'s1': 'completedSuccess'},
+            reason: 'the returned row starts a fresh window');
+
+        // Half a window after the return: still held (the repeat frame
+        // forces an evaluation at this instant).
+        offset = window * 7 ~/ 4;
+        clockSession.setEntries([('s1', 't', 'running')]);
+        await pumpEventQueue();
+        expect(await savedPhases(), {'s1': 'completedSuccess'});
+
+        // A full window after the return: the pinned 2.5W checkpoint. The
+        // release is timer-driven, so poll from the scripted instant instead
+        // of sleeping exactly one window.
+        offset = window * 5 ~/ 2;
+        for (var i = 0; i < 60; i++) {
+          if ((await savedPhases())['s1'] == 'running') break;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        await pumpEventQueue();
+        expect(await savedPhases(), {'s1': 'running'});
+
+        clockSession.setEntries([('s1', 't', 'completedSuccess')]);
+        await pumpEventQueue();
+        expect(service.shown, hasLength(2));
+      });
+    });
+
+    test('an untracked and re-tracked device re-times the stopwatch', () async {
+      // Scripted clock: the original-expiry checkpoint is a frame at a fixed
+      // instant, not three real quarter-windows; the release is polled.
+      final base = DateTime.now();
+      var offset = Duration.zero;
+      final clockHub = NotificationHub(
+          service: service,
+          ui: ui,
+          deviceLabelOf: (id) => 'my-device',
+          taskConfirmWindow: Duration.zero,
+          regressionHysteresis: window);
+      final clockSession = FakeNotifiableSession('d1');
+      addTearDown(clockHub.dispose);
+      await withClock(Clock(() => base.add(offset)), () async {
+        clockHub.syncWith([clockSession]);
+        await pumpEventQueue();
+
+        clockSession.setEntries([('s1', 't', 'running')]);
+        clockSession.setEntries([('s1', 't', 'completedSuccess')]);
+        await pumpEventQueue();
+        expect(service.shown, hasLength(1));
+
+        // The rerun starts, then the device is untracked (handover/rebuild)
+        // and re-tracked inside the window: untrack clears the stopwatch, so
+        // the old instant must not survive into the fresh track.
+        clockSession.setEntries([('s1', 't', 'running')]);
+        offset = window ~/ 4;
+        clockHub.syncWith(const []);
+        clockHub.syncWith([clockSession]);
+        await pumpEventQueue();
+
+        // The fresh track adopted the disk baseline; the running report that
+        // follows starts a NEW stopwatch.
+        clockSession.setEntries([('s1', 't', 'running')]);
+        await pumpEventQueue();
+        expect(await savedPhases(), {'s1': 'completedSuccess'});
+
+        // Past the ORIGINAL expiry, inside the new window: still held. A
+        // stopwatch that survived the untrack would release here; the repeat
+        // frame forces that evaluation at the scripted instant.
+        offset = window;
+        clockSession.setEntries([('s1', 't', 'running')]);
+        await pumpEventQueue();
+        expect(await savedPhases(), {'s1': 'completedSuccess'},
+            reason: 'the re-track starts the window from scratch');
+
+        // A full window after the fresh start: released.
+        offset = window * 5 ~/ 4;
+        for (var i = 0; i < 60; i++) {
+          if ((await savedPhases())['s1'] == 'running') break;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        await pumpEventQueue();
+        expect(await savedPhases(), {'s1': 'running'});
+
+        clockSession.setEntries([('s1', 't', 'completedSuccess')]);
+        await pumpEventQueue();
+        expect(service.shown, hasLength(2));
+      });
+    });
+
+    test('a stale expiry timer cannot release a newer stopwatch', () async {
+      // Scripted clock: the second start and the post-original-expiry hold
+      // are fixed instants; the release is polled. The bounded wait lets any
+      // still-armed real timer fire at the scripted checkpoint.
+      final base = DateTime.now();
+      var offset = Duration.zero;
+      final clockHub = NotificationHub(
+          service: service,
+          ui: ui,
+          deviceLabelOf: (id) => 'my-device',
+          taskConfirmWindow: Duration.zero,
+          regressionHysteresis: window);
+      final clockSession = FakeNotifiableSession('d1');
+      addTearDown(clockHub.dispose);
+      await withClock(Clock(() => base.add(offset)), () async {
+        clockHub.syncWith([clockSession]);
+        await pumpEventQueue();
+
+        clockSession.setEntries([('s1', 't', 'running')]);
+        clockSession.setEntries([('s1', 't', 'completedSuccess')]);
+        await pumpEventQueue();
+        expect(service.shown, hasLength(1));
+
+        // First stopwatch starts, then the blip reverts inside the window.
+        offset = window * 3 ~/ 4;
+        clockSession.setEntries([('s1', 't', 'running')]);
+        clockSession.setEntries([('s1', 't', 'completedSuccess')]);
+        await pumpEventQueue();
+
+        // A second stopwatch starts before the first would have expired: the
+        // old timer must not release it early.
+        clockSession.setEntries([('s1', 't', 'running')]);
+        await pumpEventQueue();
+        expect(await savedPhases(), {'s1': 'completedSuccess'});
+
+        // Past the first timer's expiry, before the second's: still held.
+        offset = window * 11 ~/ 8;
+        await Future<void>.delayed(window + window ~/ 4);
+        await pumpEventQueue();
+        expect(await savedPhases(), {'s1': 'completedSuccess'},
+            reason: 'the second stopwatch is timed from its own start');
+
+        // A full window after the second start: released.
+        offset = window * 7 ~/ 4;
+        for (var i = 0; i < 60; i++) {
+          if ((await savedPhases())['s1'] == 'running') break;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        await pumpEventQueue();
+        expect(await savedPhases(), {'s1': 'running'});
+        expect(service.shown, hasLength(1));
+      });
+    });
+
+    test('a lagging wall clock re-arms instead of stranding the stopwatch',
+        () async {
+      // The expiry timer runs on the monotonic clock; the guard compares
+      // wall time. A backward slew makes the timer land "early" by the
+      // guard's measure: without a re-arm the stopwatch would keep its
+      // `since` with no timer, and only a later frame could release it.
+      var fakeNow = DateTime.now();
+      final clockHub = NotificationHub(
+          service: service,
+          ui: ui,
+          deviceLabelOf: (id) => 'my-device',
+          taskConfirmWindow: Duration.zero,
+          regressionHysteresis: window);
+      final clockSession = FakeNotifiableSession('d1');
+      addTearDown(clockHub.dispose);
+      await withClock(Clock(() => fakeNow), () async {
+        clockHub.syncWith([clockSession]);
+        await pumpEventQueue();
+
+        clockSession.setEntries([('s1', 't', 'running')]);
+        clockSession.setEntries([('s1', 't', 'completedSuccess')]);
+        await pumpEventQueue();
+        expect(service.shown, hasLength(1));
+
+        // The rerun starts, but the wall clock lags a hair behind the
+        // monotonic timer.
+        clockSession.setEntries([('s1', 't', 'running')]);
+        fakeNow = fakeNow.add(window ~/ 20);
+        // The first expiry fires at ~W real time while the wall clock is
+        // still short: the guard holds, and the timer re-arms for the
+        // remainder.
+        await Future<void>.delayed(window + window ~/ 4);
+        await pumpEventQueue();
+        expect(await savedPhases(), {'s1': 'completedSuccess'},
+            reason: 'the early expiry must not release the baseline');
+
+        // The wall clock now reaches the window: the re-armed timer
+        // releases it without any frame. Poll instead of assuming one
+        // exact tick — the re-arm delay is real time too.
+        fakeNow = fakeNow.add(window - window ~/ 20);
+        for (var i = 0; i < 40; i++) {
+          if ((await savedPhases())['s1'] == 'running') break;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        await pumpEventQueue();
+        expect(await savedPhases(), {'s1': 'running'},
+            reason: 'the re-armed timer completes the wall-clock window');
+
+        clockSession.setEntries([('s1', 't', 'completedSuccess')]);
+        await pumpEventQueue();
+        expect(service.shown, hasLength(2));
+      });
+    });
+
+    test('a clock step between the expiry reads re-arms one more check',
+        () async {
+      // Script the wall clock: while [script] is 0 it pins to one instant,
+      // so the stopwatch's `since` is exactly that instant. Then the expiry
+      // pre-check reads PAST the window while the evaluation's own read
+      // lands half a window short. The short re-check must finish the
+      // release without any frame.
+      final base = DateTime.now();
+      var script = 0;
+      var reads = 0;
+      DateTime? resumedAt;
+      final clockHub = NotificationHub(
+          service: service,
+          ui: ui,
+          deviceLabelOf: (id) => 'my-device',
+          taskConfirmWindow: Duration.zero,
+          regressionHysteresis: window);
+      final clockSession = FakeNotifiableSession('d1');
+      addTearDown(clockHub.dispose);
+      await withClock(Clock(() {
+        if (script == 1) {
+          reads++;
+          return reads == 1
+              // Expiry pre-check: strictly past the window (a zero
+              // remainder would take the inner re-arm path instead).
+              ? base.add(window + const Duration(milliseconds: 1))
+              : base.add(window ~/ 2); // evaluation: held
+        }
+        if (script == 2) {
+          // Resume real progress from the slewed instant.
+          return base.add(window ~/ 2).add(DateTime.now().difference(resumedAt!));
+        }
+        return base; // pinned while the frames establish the stopwatch
+      }), () async {
+        clockHub.syncWith([clockSession]);
+        await pumpEventQueue();
+
+        clockSession.setEntries([('s1', 't', 'running')]);
+        clockSession.setEntries([('s1', 't', 'completedSuccess')]);
+        await pumpEventQueue();
+        expect(service.shown, hasLength(1));
+
+        clockSession.setEntries([('s1', 't', 'running')]);
+        await pumpEventQueue();
+        script = 1;
+        await Future<void>.delayed(window + window ~/ 4);
+        expect(await savedPhases(), {'s1': 'completedSuccess'},
+            reason: 'the lagging evaluation holds the stopwatch');
+
+        script = 2;
+        resumedAt = DateTime.now();
+        for (var i = 0; i < 40; i++) {
+          if ((await savedPhases())['s1'] == 'running') break;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        await pumpEventQueue();
+        expect(await savedPhases(), {'s1': 'running'},
+            reason: 'the re-check releases the stranded stopwatch');
+
+        clockSession.setEntries([('s1', 't', 'completedSuccess')]);
+        await pumpEventQueue();
+        expect(service.shown, hasLength(2));
+      });
+    });
+
+    test('dispose cancels a pending stopwatch expiry', () async {
+      session.setEntries([('s1', 't', 'running')]);
+      session.setEntries([('s1', 't', 'completedSuccess')]);
+      await pumpEventQueue();
+      expect(service.shown, hasLength(1));
+
+      session.setEntries([('s1', 't', 'running')]);
+      await pumpEventQueue();
+      expect(await savedPhases(), {'s1': 'completedSuccess'});
+
+      hub.dispose();
+      await Future<void>.delayed(window * 2);
+      await pumpEventQueue();
+      expect(service.shown, hasLength(1), reason: 'no late notice');
+      expect(await savedPhases(), {'s1': 'completedSuccess'},
+          reason: 'the cancelled timer writes nothing after dispose');
     });
   });
 

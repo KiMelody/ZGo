@@ -110,6 +110,11 @@ class _DevicesPageState extends State<DevicesPage>
   /// ignores taps meanwhile so a second tap cannot re-enter the handover.
   String? _handoverBusyId;
 
+  /// Device whose kicked session is being taken over from the 更多 menu
+  /// (R2): the card shows the same progress line and refuses a second
+  /// action while the suspend + reconnect runs.
+  String? _takeoverBusyId;
+
   @override
   void initState() {
     super.initState();
@@ -380,6 +385,29 @@ class _DevicesPageState extends State<DevicesPage>
       ),
     ));
     widget.hub.scheduleResume(device);
+  }
+
+  /// Kicked-card takeover (R2/R3): the terminal kicked state only clears
+  /// through the full manual reconnect (suspend + connect). The card's busy
+  /// line reports the wait and swallows re-entry; the takeover toast shows
+  /// once, only after the link is back up (`connected`, no longer kicked).
+  Future<void> _takeOverDevice(Device device) async {
+    final session = widget.hub.sessionOf(device.id);
+    if (session == null || _takeoverBusyId != null) return;
+    setState(() => _takeoverBusyId = device.id);
+    try {
+      await session.reconnect();
+    } catch (_) {
+      // The card falls back to the generic error surface; no success copy.
+    } finally {
+      if (mounted) setState(() => _takeoverBusyId = null);
+    }
+    if (!mounted) return;
+    if (session.status == DeviceStatus.connected && !session.kicked) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr(context, 'status.tookOver'))),
+      );
+    }
   }
 
   Future<void> _addByUrl() async {
@@ -1488,9 +1516,10 @@ class _DevicesPageState extends State<DevicesPage>
 
   Widget _deviceCard(Device device) {
     final session = widget.hub.sessionOf(device.id);
-    // B-01: the handover to the WebView suspends the native link; while that
-    // runs the card is not tappable and shows its progress.
-    final busy = _handoverBusyId == device.id;
+    // B-01/R2: the handover to the WebView (or the kicked-card takeover)
+    // suspends the native link; while that runs the card is not tappable and
+    // shows its progress.
+    final busy = _handoverBusyId == device.id || _takeoverBusyId == device.id;
     return ZPressableCard(
       // Reorder card: the long press belongs to the list's drag listener,
       // so the card only tints — no scale fighting the lift transform.
@@ -1544,6 +1573,12 @@ class _DevicesPageState extends State<DevicesPage>
   /// drag-handle/menu placeholder (R8) — reordering is the list's long-press
   /// drag, the actions live here.
   Future<void> _deviceActions(Device device) async {
+    final session = widget.hub.sessionOf(device.id);
+    // R2: the reconnect entry mirrors deviceStatusMeta's gating — a kick
+    // loses to auth-required (the login prompt owns that surface).
+    final canTakeOver = session != null &&
+        session.kicked &&
+        session.failureReason != 'auth-required';
     final host = device.params?.source.host ?? '';
     await showZSheet<void>(
       context,
@@ -1577,6 +1612,7 @@ class _DevicesPageState extends State<DevicesPage>
                 ),
               ),
               for (final (value, key) in [
+                if (canTakeOver) ('reconnect', 'devices.menu.reconnect'),
                 ('pin',
                     device.pinned ? 'devices.menu.unpin' : 'devices.menu.pin'),
                 ('rename', 'devices.menu.rename'),
@@ -1596,6 +1632,8 @@ class _DevicesPageState extends State<DevicesPage>
                   onTap: () {
                     Navigator.pop(c);
                     switch (value) {
+                      case 'reconnect':
+                        _takeOverDevice(device);
                       case 'pin':
                         widget.store.setPinned(device.id, !device.pinned);
                       case 'rename':
@@ -1620,6 +1658,7 @@ class _DevicesPageState extends State<DevicesPage>
   }
 
   static IconData _deviceActionIcon(String action) => switch (action) {
+        'reconnect' => ZSymbols.refresh,
         'pin' => ZSymbols.push_pin,
         'rename' => ZSymbols.edit,
         'web' => ZSymbols.smartphone,
@@ -1632,12 +1671,16 @@ class _DevicesPageState extends State<DevicesPage>
   Widget _deviceLeading(
       BuildContext context, DeviceSession? session, bool pinned) {
     final running = session?.runningTaskCount ?? 0;
-    final dotColor = switch (session?.status) {
-      DeviceStatus.connected => ZInk.successTone(context),
-      DeviceStatus.connecting => ZInk.accent(context),
-      DeviceStatus.error => ZInk.dangerTone(context),
-      _ => ZColors.neutral400,
-    };
+    // A kicked session must not keep the online dot: the copy already reads
+    // as taken over, and a green dot would contradict it.
+    final dotColor = session?.kicked == true
+        ? ZInk.dangerTone(context)
+        : switch (session?.status) {
+            DeviceStatus.connected => ZInk.successTone(context),
+            DeviceStatus.connecting => ZInk.accent(context),
+            DeviceStatus.error => ZInk.dangerTone(context),
+            _ => ZColors.neutral400,
+          };
     return Stack(
       clipBehavior: Clip.none,
       children: [

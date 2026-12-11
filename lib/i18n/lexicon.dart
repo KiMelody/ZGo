@@ -61,6 +61,7 @@ const _zh = {
   'devices.menu.web': '网页版打开',
   'devices.menu.browser': '在浏览器中打开',
   'devices.menu.copy': '复制链接',
+  'devices.menu.reconnect': '重新连接',
   'devices.menu.delete': '删除',
   'devices.clipboard.offer': '剪贴板里有一条远程控制链接，要添加吗？',
   'devices.clipboard.add': '添加',
@@ -119,6 +120,7 @@ const _zh = {
   'status.offline': '离线',
   'status.error': '连接异常',
   'status.kicked': '已被其他终端接管',
+  'status.tookOver': '已从另一台设备接管',
   'status.tasksRunning': '\$0 个任务运行中',
   // 连接阶段的细则文案（V9：沿用 status.* 家族）。短 key 给设备卡片副标题
   // （1 行 ellipsis），`.body` 长 key 给任务列表横幅（3 行 body）。
@@ -327,7 +329,7 @@ const _zh = {
   'chat.load.bridgeRecovering': '与桌面端的连接正在恢复…',
   'chat.load.slowHint': '正在建立连接，可能需要一点时间…',
   'chat.kicked.title': '已被其他设备接管',
-  'chat.kicked.body': '同一任务同时只允许一个终端连接，可在其他设备退出后重新连接。',
+  'chat.kicked.body': '同一任务同时只允许一个终端连接，重新连接会收回连接并让另一台设备下线。',
   'chat.kicked.reconnect': '重新连接',
   'chat.banner.sessionDeleted': '会话已在其他位置删除',
   'chat.banner.sessionMissing': '会话不存在',
@@ -1098,7 +1100,8 @@ const _zh = {
       '该会话尚未在桌面任务目录登记（草稿），发送首条消息后即可管理',
   'tasks.error.sessionBusy': '会话正在处理中，请稍后重试',
   'tasks.banner.nativeOff': '原生列表未启用，可在设置中开启',
-  'tasks.banner.kicked': '其他终端占用了此设备连接，可等待其退出后重试',
+  'tasks.banner.kicked': '其他终端占用了此设备连接，重新连接会收回连接并让另一台设备下线。',
+  'tasks.banner.reconnect': '重新连接',
   'tasks.banner.connecting': '正在连接桌面端…',
   'tasks.banner.providerNotReadyTitle': '桌面端模型服务未就绪',
   'tasks.banner.providerNotReadyBody':
@@ -2028,6 +2031,7 @@ const _en = {
   'devices.menu.web': 'Open web version',
   'devices.menu.browser': 'Open in browser',
   'devices.menu.copy': 'Copy link',
+  'devices.menu.reconnect': 'Reconnect',
   'devices.menu.delete': 'Delete',
   'devices.clipboard.offer':
       'A remote-control link is on the clipboard — add it?',
@@ -2093,6 +2097,7 @@ const _en = {
   'status.offline': 'Offline',
   'status.error': 'Connection error',
   'status.kicked': 'Taken over by another terminal',
+  'status.tookOver': 'Took over from another device',
   'status.tasksRunning': '\$0 task(s) running',
   // Connection-stage detail copy (V9: stays inside the status.* family).
   // The short keys feed the device card's one-line subtitle (ellipsised);
@@ -2337,7 +2342,8 @@ const _en = {
   'chat.load.slowHint': 'Establishing the connection, this can take a moment…',
   'chat.kicked.title': 'Taken over by another device',
   'chat.kicked.body':
-      'Only one terminal may follow a task at a time. Reconnect after the other device exits.',
+      'Only one terminal may follow a task at a time. Reconnecting takes the '
+      'connection back and disconnects the other device.',
   'chat.kicked.reconnect': 'Reconnect',
   'chat.banner.sessionDeleted': 'Session deleted elsewhere',
   'chat.banner.sessionMissing': 'Session not found',
@@ -3169,7 +3175,9 @@ const _en = {
       'The session is busy right now — please try again shortly',
   'tasks.banner.nativeOff': 'The native list is off; enable it in settings',
   'tasks.banner.kicked':
-      'Another terminal holds this device connection; retry after it exits',
+      'Another terminal holds this device connection; reconnecting takes it '
+      'back and disconnects the other device.',
+  'tasks.banner.reconnect': 'Reconnect',
   'tasks.banner.connecting': 'Connecting to the desktop…',
   'tasks.banner.providerNotReadyTitle': 'Model provider not ready on desktop',
   'tasks.banner.providerNotReadyBody':

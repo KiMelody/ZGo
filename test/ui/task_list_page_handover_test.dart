@@ -43,22 +43,50 @@ class _StagedSession extends FakeDeviceSession {
     required super.deviceId,
     required super.params,
     required DeviceStatus status,
-    required String stage,
+    String? stage,
     this.kickedFlag = false,
-  }) {
+  }) : connectionStageOverride = stage {
     this.status = status;
-    connectionStageOverride = stage;
   }
 
   String? connectionStageOverride;
 
-  final bool kickedFlag;
+  bool kickedFlag;
 
   @override
   String? get connectionStage => connectionStageOverride;
 
   @override
   bool get kicked => kickedFlag;
+
+  /// Kicked-banner takeover (R2): counts the full-reconnect entry against the
+  /// plain reload entry; [reconnectGate] holds one attempt open so a test can
+  /// assert the busy window.
+  int reconnectCalls = 0;
+  int reloadCalls = 0;
+  Completer<void>? reconnectGate;
+  bool reconnectFails = false;
+
+  @override
+  Future<void> reconnect() async {
+    reconnectCalls++;
+    // Mirror the production reconnect: connect() clears the kicked flag and
+    // reports `connecting` before the wire settles, so the banner leaves the
+    // kicked branch mid-takeover.
+    kickedFlag = false;
+    connectionStageOverride = null;
+    status = DeviceStatus.connecting;
+    notifyListeners();
+    final gate = reconnectGate;
+    if (gate != null) await gate.future;
+    status = reconnectFails ? DeviceStatus.error : DeviceStatus.connected;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> reloadTasks() async {
+    reloadCalls++;
+  }
 }
 
 class _RecordingObserver extends NavigatorObserver {
@@ -162,7 +190,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(find.text('已被其他终端接管'), findsWidgets);
-    expect(find.text('其他终端占用了此设备连接，可等待其退出后重试'), findsOneWidget);
+    expect(
+        find.text('其他终端占用了此设备连接，重新连接会收回连接并让另一台设备下线。'),
+        findsOneWidget);
     expect(find.text('正在重连…'), findsNothing,
         reason: 'a stage must never paper over the terminal kicked state');
   });
@@ -257,5 +287,152 @@ void main() {
     expect(find.byType(RemotePage), findsNothing);
     expect(observer.pushed.length, before,
         reason: 'a failed suspend must not push the WebView');
+  });
+
+  testWidgets('a kicked banner takes over through reconnect, not a reload',
+      (tester) async {
+    usePhone(tester);
+    final (store, device) = await setupDevice();
+    final session = _StagedSession(
+      deviceId: device.id,
+      params: device.params!,
+      status: DeviceStatus.error,
+      stage: 'reconnecting',
+      kickedFlag: true,
+    );
+    addTearDown(session.dispose);
+
+    await tester.pumpWidget(wrap(TaskListPage(
+      store: store,
+      hub: _GatedHub(nativeListEnabled: () => false),
+      device: device,
+      sessionOverride: session,
+    )));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('重新连接'), findsOneWidget);
+    await tester.tap(find.text('重新连接'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(session.reconnectCalls, 1);
+    expect(session.reloadCalls, 0,
+        reason: 'the kicked banner must not fall back to a list refresh');
+    expect(find.text('已从另一台设备接管'), findsOneWidget);
+    expect(find.text('重新连接'), findsNothing,
+        reason: 'the banner leaves with the kicked state');
+  });
+
+  testWidgets('a takeover in flight swallows a second tap', (tester) async {
+    usePhone(tester);
+    final (store, device) = await setupDevice();
+    final session = _StagedSession(
+      deviceId: device.id,
+      params: device.params!,
+      status: DeviceStatus.error,
+      stage: 'reconnecting',
+      kickedFlag: true,
+    )..reconnectGate = Completer<void>();
+    addTearDown(session.dispose);
+
+    await tester.pumpWidget(wrap(TaskListPage(
+      store: store,
+      hub: _GatedHub(nativeListEnabled: () => false),
+      device: device,
+      sessionOverride: session,
+    )));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('重新连接'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('重新连接'), findsNothing,
+        reason: 'connect() cleared kicked; the banner reports its own stage');
+    // The replacement button on the connected/connecting branch is the
+    // ordinary retry — the replace window must swallow it too.
+    await tester.tap(find.widgetWithText(FilledButton, '重试'),
+        warnIfMissed: false);
+    await tester.pump();
+    expect(session.reconnectCalls, 1,
+        reason: 'the replace window must disable the primary button');
+    expect(session.reloadCalls, 0,
+        reason: 'the busy window must swallow the retry tap as well');
+
+    session.reconnectGate!.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(session.reconnectCalls, 1);
+    expect(find.text('已从另一台设备接管'), findsOneWidget);
+  });
+
+  testWidgets(
+      'a failed kicked takeover keeps the retry banner and skips the toast',
+      (tester) async {
+    usePhone(tester);
+    final (store, device) = await setupDevice();
+    final session = _StagedSession(
+      deviceId: device.id,
+      params: device.params!,
+      status: DeviceStatus.error,
+      stage: 'reconnecting',
+      kickedFlag: true,
+    )..reconnectFails = true;
+    addTearDown(session.dispose);
+
+    await tester.pumpWidget(wrap(TaskListPage(
+      store: store,
+      hub: _GatedHub(nativeListEnabled: () => false),
+      device: device,
+      sessionOverride: session,
+    )));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.text('重新连接'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(session.reconnectCalls, 1);
+    expect(find.text('已从另一台设备接管'), findsNothing,
+        reason: 'a failed takeover must not claim it succeeded');
+    expect(find.text('重新连接'), findsNothing);
+    // The kick is gone and the link is down: the ordinary error banner's
+    // retry is the live recovery entry.
+    await tester.tap(find.widgetWithText(FilledButton, '重试'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(session.reloadCalls, 1,
+        reason: 'the failed takeover falls back to the list retry');
+  });
+
+  testWidgets('an ordinary error banner retries the list, never a takeover',
+      (tester) async {
+    usePhone(tester);
+    final (store, device) = await setupDevice();
+    final session = _StagedSession(
+      deviceId: device.id,
+      params: device.params!,
+      status: DeviceStatus.error,
+    );
+    addTearDown(session.dispose);
+
+    await tester.pumpWidget(wrap(TaskListPage(
+      store: store,
+      hub: _GatedHub(nativeListEnabled: () => false),
+      device: device,
+      sessionOverride: session,
+    )));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tap(find.widgetWithText(FilledButton, '重试'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(session.reloadCalls, 1);
+    expect(session.reconnectCalls, 0,
+        reason: 'only the kicked branch owns the full takeover');
   });
 }

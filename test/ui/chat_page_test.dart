@@ -4517,9 +4517,191 @@ void main() {
     await tester.pump();
     expect(gateway.calls.where((c) => c.$1 == 'sendTextOrQueue'), isEmpty);
     expect(
-      find.text('其他终端占用了此设备连接，可等待其退出后重试'),
+      find.text('其他终端占用了此设备连接，重新连接会收回连接并让另一台设备下线。'),
       findsNothing,
     );
+  });
+
+  testWidgets('the kicked overlay takes over through reconnect and toasts',
+      (tester) async {
+    final gateway = FakeChatGateway();
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+
+    gateway.kicked = true;
+    gateway.notifyListeners();
+    await tester.pumpAndSettle();
+
+    gateway.link.onReconnect = () async {
+      gateway
+        ..kicked = false
+        ..status = DeviceStatus.connected;
+      gateway.notifyListeners();
+    };
+    await tester.tap(find.text('重新连接'));
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(gateway.calls.where((c) => c.$1 == 'reconnect'), hasLength(1));
+    expect(find.text('已从另一台设备接管'), findsOneWidget);
+    expect(find.text('已被其他设备接管'), findsNothing);
+  });
+
+  testWidgets('a failed takeover keeps the overlay and the retry entry',
+      (tester) async {
+    final gateway = FakeChatGateway();
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+
+    gateway.kicked = true;
+    gateway.notifyListeners();
+    await tester.pumpAndSettle();
+
+    final gate = Completer<void>();
+    gateway.link.onReconnect = () async {
+      // The real connect() clears kicked up front and reports `connecting`:
+      // the overlay must ride the in-flight flag through that transient, not
+      // the (already cleared) kicked flag.
+      gateway
+        ..kicked = false
+        ..status = DeviceStatus.connecting;
+      gateway.notifyListeners();
+      await gate.future;
+      gateway.status = DeviceStatus.error;
+      gateway.notifyListeners();
+    };
+    await tester.tap(find.text('重新连接'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('连接中…'), findsOneWidget,
+        reason: 'the takeover reports its progress');
+    expect(find.text('已被其他设备接管'), findsOneWidget,
+        reason: 'connect() cleared kicked; the overlay must stay up');
+
+    gate.complete();
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(find.text('已被其他设备接管'), findsOneWidget,
+        reason: 'the overlay stays up after a failed takeover');
+    expect(find.text('操作失败'), findsOneWidget);
+    expect(find.text('已从另一台设备接管'), findsNothing);
+
+    final retry = tester.widget<FilledButton>(find.ancestor(
+      of: find.text('重新连接'),
+      matching: find.byWidgetPredicate((w) => w is FilledButton),
+    ));
+    expect(retry.onPressed, isNotNull,
+        reason: 'a failed takeover leaves the retry entry live');
+  });
+
+  testWidgets('a failed takeover does not resurface on a later drop',
+      (tester) async {
+    final gateway = FakeChatGateway();
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+
+    gateway.kicked = true;
+    gateway.notifyListeners();
+    await tester.pumpAndSettle();
+
+    gateway.link.onReconnect = () async {
+      gateway
+        ..kicked = false
+        ..status = DeviceStatus.error;
+      gateway.notifyListeners();
+    };
+    await tester.tap(find.text('重新连接'));
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.text('已被其他设备接管'), findsOneWidget);
+
+    // Another path brings the link back (auto retry, device list, ...): the
+    // failed-takeover episode is over.
+    gateway.status = DeviceStatus.connected;
+    gateway.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('已被其他设备接管'), findsNothing);
+
+    // A later, unrelated drop must not resurrect the kicked overlay.
+    gateway.status = DeviceStatus.error;
+    gateway.notifyListeners();
+    await tester.pump();
+    expect(find.text('已被其他设备接管'), findsNothing,
+        reason: 'a stale failed flag must not revive the kicked overlay');
+  });
+
+  testWidgets('a takeover in flight swallows a second tap', (tester) async {
+    final gateway = FakeChatGateway();
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+
+    gateway.kicked = true;
+    gateway.notifyListeners();
+    await tester.pumpAndSettle();
+
+    final gate = Completer<void>();
+    gateway.link.onReconnect = () async {
+      await gate.future;
+      gateway
+        ..kicked = false
+        ..status = DeviceStatus.connected;
+      gateway.notifyListeners();
+    };
+    await tester.tap(find.text('重新连接'));
+    await tester.pump();
+    await tester.tap(find.text('连接中…'), warnIfMissed: false);
+    await tester.pump();
+    expect(gateway.calls.where((c) => c.$1 == 'reconnect'), hasLength(1),
+        reason: 'the in-flight takeover disables the button');
+
+    gate.complete();
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(gateway.calls.where((c) => c.$1 == 'reconnect'), hasLength(1));
+    expect(find.text('已从另一台设备接管'), findsOneWidget);
+  });
+
+  testWidgets('a normal connection page never shows the takeover toast',
+      (tester) async {
+    final gateway = FakeChatGateway();
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      {'rowId': 1, 'kind': 'userInput', 'text': 'hi'},
+    ]);
+    await tester.pumpAndSettle();
+
+    gateway.status = DeviceStatus.connecting;
+    gateway.notifyListeners();
+    // The connecting banner animates forever — settle by frames, not by a
+    // bounded pumpAndSettle.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('已从另一台设备接管'), findsNothing);
   });
 
   testWidgets('subscribe failure surfaces the retry banner', (tester) async {

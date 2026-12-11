@@ -466,12 +466,20 @@ class FakeSessionLink extends ChangeNotifier implements SessionLinkPort {
   String? remoteUrl =
       'https://zcode.z.ai/remote/v4?sid=abc&hash=xyz&t=123&mid=m1&name=demo';
 
+  /// Optional post-record hook: lets a page test simulate the reconnect
+  /// outcome the real suspend + connect produces (kicked/status flips and
+  /// the notify that follows).
+  Future<void> Function()? onReconnect;
+
   @override
   void sendViewState({String? taskId}) =>
       recording.accept('sendViewState', [taskId]);
 
   @override
-  Future<void> reconnect() async => recording.accept('reconnect');
+  Future<void> reconnect() async {
+    recording.accept('reconnect');
+    await onReconnect?.call();
+  }
 }
 
 /// [ConversationPort] fake: subscribes answer from a real

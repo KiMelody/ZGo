@@ -1413,9 +1413,14 @@ class _TaskListPageState extends State<TaskListPage>
         final banner = _ConnectionBanner(
           session: session,
           handoverBusy: _handoverBusy,
+          busy: _reloading,
           onRetry: () async {
             final s = _session;
             if (s != null) await _reloadTasks(s);
+          },
+          onTakeover: () async {
+            final s = _session;
+            if (s != null) await _takeoverTasks(s);
           },
           onWeb: _openRemote,
         );
@@ -3922,6 +3927,29 @@ class _TaskListPageState extends State<TaskListPage>
     }
   }
 
+  /// Kicked-banner takeover (R2/R3): the terminal kicked state only clears
+  /// through the full manual reconnect (suspend + connect) — a list reload
+  /// would leave the link down. Reuses the replace window so a second tap is
+  /// swallowed; the success toast is shown once, only after the link is back
+  /// up (`connected` and no longer kicked). Failures keep the banner.
+  Future<void> _takeoverTasks(DeviceSession session) async {
+    if (_reloading) return;
+    setState(() => _reloading = true);
+    try {
+      await session.reconnect();
+    } catch (_) {
+      // The banner stays; the takeover toast is reserved for success.
+    } finally {
+      if (mounted) setState(() => _reloading = false);
+    }
+    if (!mounted) return;
+    if (session.status == DeviceStatus.connected && !session.kicked) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr(context, 'status.tookOver'))),
+      );
+    }
+  }
+
   Future<void> _runOp(Future<void> Function() op) async {
     // Read the locale before the async gap: [businessErrorCopy] takes the
     // UiSettings locale tag, and must not receive a BuildContext.
@@ -4199,11 +4227,19 @@ class _ConnectionBanner extends StatelessWidget {
   final Future<void> Function() onRetry;
   final Future<void> Function() onWeb;
 
+  /// Kicked branch (R2): the primary button runs the full manual takeover
+  /// (suspend + reconnect) instead of a list refresh, and reports the
+  /// replace window through [busy] while it runs.
+  final bool busy;
+  final Future<void> Function() onTakeover;
+
   const _ConnectionBanner({
     required this.session,
     required this.handoverBusy,
     required this.onRetry,
     required this.onWeb,
+    required this.busy,
+    required this.onTakeover,
   });
 
   /// Failure-state copy: the app-error/close-code reason (the same
@@ -4295,9 +4331,19 @@ class _ConnectionBanner extends StatelessWidget {
                     children: [
                       Flexible(
                         child: FilledButton.tonal(
-                          onPressed: onRetry,
+                          // The kicked terminal state only clears through the
+                          // full manual takeover (suspend + reconnect); every
+                          // other branch keeps the list-refresh retry.
+                          onPressed: s?.kicked == true
+                              ? (busy ? null : onTakeover)
+                              : onRetry,
                           child: Text(
-                            tr(context, 'tasks.retry'),
+                            tr(
+                              context,
+                              s?.kicked == true
+                                  ? 'tasks.banner.reconnect'
+                                  : 'tasks.retry',
+                            ),
                             style: ZType.sub,
                           ),
                         ),

@@ -67,6 +67,8 @@ class _FakeRelay implements RelayTransport {
 
   void fail(RelayFailure failure) => _failures.add(failure);
 
+  void emit(Map<String, dynamic> payload) => _payloads.add(payload);
+
   @override
   Future<void> dispose() async {
     await _failures.close();
@@ -78,10 +80,19 @@ class _FakeRelay implements RelayTransport {
 /// Client wired to [_FakeRelay]. `waitPaired` parks until the test flips the
 /// relay to `paired`, so the pairing window is observable.
 class _StubClient extends RemoteClient {
-  _StubClient(super.params, this._relay)
+  _StubClient(super.params, this._relay, {this.bootstrapGate})
       : super(transportFactory: (_) => _relay);
 
   final _FakeRelay _relay;
+
+  /// Optional gate the AC1 kick race holds open: `bootstrap` parks on it so
+  /// a kick can land while `connect()` still awaits the handshake payload.
+  final Completer<void>? bootstrapGate;
+
+  /// Completes when `bootstrap` is entered, giving the test a deterministic
+  /// point after the relay listeners are attached and pairing has settled.
+  final bootstrapStarted = Completer<void>();
+
   int disposeCount = 0;
 
   @override
@@ -104,10 +115,14 @@ class _StubClient extends RemoteClient {
   }
 
   @override
-  Future<Map<String, dynamic>> bootstrap() async => const {
-        'workspaces': <Object>[],
-        'tasks': <Object>[],
-      };
+  Future<Map<String, dynamic>> bootstrap() async {
+    if (!bootstrapStarted.isCompleted) bootstrapStarted.complete();
+    await bootstrapGate?.future;
+    return const {
+      'workspaces': <Object>[],
+      'tasks': <Object>[],
+    };
+  }
 
   @override
   Future<void> dispose() {
@@ -296,6 +311,112 @@ void main() {
     await session.dispose();
   });
 
+  test('a kick during the bootstrap await never settles back to connected',
+      () async {
+    final relay = _FakeRelay()..stateNotifier.value = RelayState.paired;
+    final gate = Completer<void>();
+    late final _StubClient stub;
+    final session = DeviceSession(
+      deviceId: 'd7',
+      params: paramsOf(),
+      timings: fastTimings,
+      clientFactory: () => stub = _StubClient(
+        paramsOf(),
+        relay,
+        bootstrapGate: gate,
+      ),
+    );
+
+    final connectFuture = session.connect();
+    await until(() => session.status == DeviceStatus.connecting);
+    // Park connect inside the handshake first: the relay listeners are
+    // attached and pairing has settled — the window the kick actually races.
+    await until(() => stub.bootstrapStarted.isCompleted,
+        because: 'connect must reach the bootstrap await');
+    expect(session.kicked, isFalse);
+
+    // Production ordering: the relay state flips before the typed failure.
+    relay.stateNotifier.value = RelayState.kicked;
+    relay.fail(const RelayFailure('kicked', 'other terminal took over'));
+    await pumpEventQueue();
+    expect(session.kicked, isTrue);
+
+    gate.complete();
+    await connectFuture;
+
+    expect(session.status, DeviceStatus.error,
+        reason: 'the connect tail must not paper the kick over with connected');
+    expect(session.kicked, isTrue);
+    expect(session.connectionStage, isNull);
+
+    await session.dispose();
+  });
+
+  test('a kicked session stays error across relay re-pairing', () async {
+    final relay = _FakeRelay()..stateNotifier.value = RelayState.paired;
+    final session = DeviceSession(
+      deviceId: 'd8',
+      params: paramsOf(),
+      timings: fastTimings,
+      clientFactory: () => _StubClient(paramsOf(), relay),
+    );
+    await session.connect();
+    expect(session.status, DeviceStatus.connected);
+
+    relay.stateNotifier.value = RelayState.kicked;
+    await until(() => session.kicked, because: 'the kick must land');
+    expect(session.status, DeviceStatus.error);
+
+    relay.stateNotifier.value = RelayState.reconnecting;
+    await pumpEventQueue();
+    expect(session.status, DeviceStatus.error,
+        reason: 'a redial transient must not write connecting');
+    expect(session.kicked, isTrue);
+
+    relay.stateNotifier.value = RelayState.paired;
+    await pumpEventQueue();
+    expect(session.status, DeviceStatus.error,
+        reason: 'a re-paired relay must not resurrect connected');
+    expect(session.kicked, isTrue);
+
+    await session.dispose();
+  });
+
+  test('a kicked app-error stays error across relay re-pairing', () async {
+    final relay = _FakeRelay()..stateNotifier.value = RelayState.paired;
+    final session = DeviceSession(
+      deviceId: 'd9',
+      params: paramsOf(),
+      timings: fastTimings,
+      clientFactory: () => _StubClient(paramsOf(), relay),
+    );
+    await session.connect();
+    expect(session.status, DeviceStatus.connected);
+
+    relay.emit({
+      'zcode_type': 'app-error',
+      'reason': 'kicked',
+      'error': 'other terminal took over',
+    });
+    await until(() => session.kicked,
+        because: 'the app-error kick must land');
+    expect(session.status, DeviceStatus.error);
+
+    relay.stateNotifier.value = RelayState.reconnecting;
+    await pumpEventQueue();
+    expect(session.status, DeviceStatus.error,
+        reason: 'a redial transient must not write connecting');
+    expect(session.kicked, isTrue);
+
+    relay.stateNotifier.value = RelayState.paired;
+    await pumpEventQueue();
+    expect(session.status, DeviceStatus.error,
+        reason: 'a re-paired relay must not resurrect connected');
+    expect(session.kicked, isTrue);
+
+    await session.dispose();
+  });
+
   test('kicked short-circuits the rebuild: the stage never turns rebuilding',
       () async {
     final relay = _FakeRelay()..stateNotifier.value = RelayState.paired;
@@ -314,6 +435,8 @@ void main() {
 
     relay.fail(const RelayFailure('kicked', 'other terminal took over'));
     await until(() => session.kicked, because: 'the kick must land');
+    expect(session.status, DeviceStatus.error,
+        reason: 'a kick after connect settles is error + kicked');
     expect(session.connectionStage, isNull,
         reason: 'kicked is not a stage; it stays on the kicked getter');
 

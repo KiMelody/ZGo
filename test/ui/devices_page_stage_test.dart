@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -31,10 +33,30 @@ class _StagedSession extends FakeDeviceSession {
   @override
   final String? connectionStage;
 
-  final bool kickedFlag;
+  bool kickedFlag;
 
   @override
   bool get kicked => kickedFlag;
+
+  /// Kicked-card takeover (R2): counts the full-reconnect entry;
+  /// [reconnectGate] holds one attempt open so a test can assert the card's
+  /// busy window. Success mirrors the production tail (connected, un-kicked).
+  int reconnectCalls = 0;
+  Completer<void>? reconnectGate;
+
+  @override
+  Future<void> reconnect() async {
+    reconnectCalls++;
+    // Mirror production: connect() clears the kick and reports `connecting`
+    // before the wire settles; the card's busy window outlives both.
+    kickedFlag = false;
+    status = DeviceStatus.connecting;
+    notifyListeners();
+    final gate = reconnectGate;
+    if (gate != null) await gate.future;
+    status = DeviceStatus.connected;
+    notifyListeners();
+  }
 }
 
 /// Session that never dials: seeding `DeviceStatus.error` would otherwise
@@ -198,5 +220,144 @@ void main() {
         findsOneWidget);
     expect(find.textContaining('正在重连…', findRichText: true), findsNothing,
         reason: 'a stage must never paper over the terminal kicked state');
+  });
+
+  testWidgets('a connected card flagged kicked reads the takeover copy',
+      (tester) async {
+    final (store, device) = await setupDevice();
+    final hub = DeviceSessionHub(nativeListEnabled: () => true);
+    final session = FakeDeviceSession(
+      deviceId: device.id,
+      params: device.params!,
+    )
+      ..status = DeviceStatus.connected
+      ..kicked = true;
+    addTearDown(session.dispose);
+    hub.installForTesting(session);
+
+    await pumpDevices(tester, store: store, hub: hub, ui: UiSettings());
+
+    expect(find.textContaining('已被其他终端接管', findRichText: true),
+        findsOneWidget);
+    expect(find.textContaining('在线', findRichText: true), findsNothing,
+        reason: 'a kick must outrank the online copy, even with status '
+            'connected (the kick can race the connect tail)');
+  });
+
+  testWidgets('kicked with auth-required keeps the login prompt',
+      (tester) async {
+    final (store, device) = await setupDevice();
+    final hub = DeviceSessionHub(nativeListEnabled: () => true);
+    final session = FakeDeviceSession(
+      deviceId: device.id,
+      params: device.params!,
+    )
+      ..status = DeviceStatus.error
+      ..kicked = true
+      ..failureReason = 'auth-required';
+    addTearDown(session.dispose);
+    hub.installForTesting(session);
+
+    await pumpDevices(tester, store: store, hub: hub, ui: UiSettings());
+
+    expect(find.textContaining('需要登录 ZCode 账号', findRichText: true),
+        findsOneWidget);
+    expect(find.textContaining('已被其他终端接管', findRichText: true),
+        findsNothing,
+        reason: 'auth-required keeps its existing priority over kicked');
+  });
+
+  testWidgets('a kicked card offers reconnect and toasts after the takeover',
+      (tester) async {
+    final (store, device) = await setupDevice();
+    final hub = DeviceSessionHub(nativeListEnabled: () => true);
+    final session = _StagedSession(
+      deviceId: device.id,
+      params: device.params!,
+      status: DeviceStatus.error,
+      connectionStage: 'reconnecting',
+      kickedFlag: true,
+    );
+    addTearDown(session.dispose);
+    hub.installForTesting(session);
+
+    await pumpDevices(tester, store: store, hub: hub, ui: UiSettings());
+
+    await tester.tap(find.byIcon(ZSymbols.more_vert));
+    await tester.pumpAndSettle();
+    expect(find.text('重新连接'), findsOneWidget);
+
+    await tester.tap(find.text('重新连接'));
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(session.reconnectCalls, 1);
+    expect(find.text('已从另一台设备接管'), findsOneWidget);
+  });
+
+  testWidgets('a takeover in flight disables the card menu and shows progress',
+      (tester) async {
+    final (store, device) = await setupDevice();
+    final hub = DeviceSessionHub(nativeListEnabled: () => true);
+    final session = _StagedSession(
+      deviceId: device.id,
+      params: device.params!,
+      status: DeviceStatus.error,
+      connectionStage: 'reconnecting',
+      kickedFlag: true,
+    )..reconnectGate = Completer<void>();
+    addTearDown(session.dispose);
+    hub.installForTesting(session);
+
+    await pumpDevices(tester, store: store, hub: hub, ui: UiSettings());
+
+    await tester.tap(find.byIcon(ZSymbols.more_vert));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('重新连接'));
+    await tester.pump();
+
+    expect(find.byType(LinearProgressIndicator), findsOneWidget,
+        reason: 'the card reports the suspend + reconnect wait');
+    final moreButton = tester.widget<IconButton>(
+        find.widgetWithIcon(IconButton, ZSymbols.more_vert));
+    expect(moreButton.onPressed, isNull,
+        reason: 'the card refuses a second action while the takeover runs');
+
+    session.reconnectGate!.complete();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(session.reconnectCalls, 1);
+    expect(find.text('已从另一台设备接管'), findsOneWidget);
+  });
+
+  testWidgets('the reconnect entry stays out of non-kicked and auth cards',
+      (tester) async {
+    final (store, device) = await setupDevice();
+    for (final (status, kicked, failureReason) in [
+      (DeviceStatus.connected, false, null),
+      (DeviceStatus.error, true, 'auth-required'),
+    ]) {
+      final hub = DeviceSessionHub(nativeListEnabled: () => true);
+      final session = FakeDeviceSession(
+        deviceId: device.id,
+        params: device.params!,
+      )
+        ..status = status
+        ..kicked = kicked
+        ..failureReason = failureReason;
+      addTearDown(session.dispose);
+      hub.installForTesting(session);
+
+      await pumpDevices(tester, store: store, hub: hub, ui: UiSettings());
+
+      await tester.tap(find.byIcon(ZSymbols.more_vert));
+      await tester.pumpAndSettle();
+      expect(find.text('重新连接'), findsNothing,
+          reason: 'status=$status kicked=$kicked auth=$failureReason');
+
+      // Dismiss the sheet before the next iteration.
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+    }
   });
 }

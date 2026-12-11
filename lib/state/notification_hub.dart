@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
 import '../i18n/lexicon.dart';
@@ -69,6 +70,12 @@ class NotificationHub {
   static const offPeakPollInterval = Duration(seconds: 60);
   static const automationPollInterval = Duration(seconds: 120);
 
+  /// The floor of a stopwatch expiry's wall-clock re-arm: a remainder closer
+  /// than this (or a stopwatch that survived an evaluation between two clock
+  /// reads) is re-checked after this short delay instead of churning the
+  /// timer queue.
+  static const _expiryRecheckDelay = Duration(milliseconds: 50);
+
   /// A completion notice waits this long and re-checks the live phase
   /// before firing (see [_scheduleTaskNotice]).
   final Duration taskConfirmWindow;
@@ -110,6 +117,11 @@ class NotificationHub {
   /// `'$deviceId:$sessionId'` — the regression guard's stopwatch
   /// (see [_effectivePhases]).
   final _runningSince = <String, DateTime>{};
+
+  /// The expiry timer of each regression stopwatch, keyed like
+  /// [_runningSince]: one timer per stopwatch, cancelled when the stopwatch
+  /// ends, on untrack and on dispose (see [_armRunningExpiry]).
+  final _runningTimers = <String, Timer>{};
   final _offPeakStatuses = <String, Map<String, String>>{};
   final _autoLastRunAt = <String, Map<String, int>>{};
   final _pendingTasks = <String, Timer>{};
@@ -161,6 +173,11 @@ class NotificationHub {
         // tasks are no longer observed, and a reconnect re-times from
         // scratch anyway.
         _runningSince.removeWhere((k, _) => k.startsWith('$id:'));
+        for (final k in _runningTimers.keys
+            .where((k) => k.startsWith('$id:'))
+            .toList()) {
+          _runningTimers.remove(k)?.cancel();
+        }
         // Off-peak statuses and automation lastRunAt are DEVICE facts:
         // keep them across reconnects so a WebView handover or relay flap
         // doesn't replay completion notifications for old tasks. The disk
@@ -312,7 +329,7 @@ class NotificationHub {
     Map<String, _TaskRow> rows,
   ) {
     final prev = _taskPhases[deviceId];
-    final now = DateTime.now();
+    final now = clock.now();
     final phases = <String, String>{};
     for (final row in rows.values) {
       final key = '$deviceId:${row.sessionId}';
@@ -320,23 +337,107 @@ class NotificationHub {
       if (runningPhases.contains(row.phase) &&
           was != null &&
           terminalTaskPhases.contains(was)) {
-        final since = _runningSince[key] ??= now;
-        if (now.difference(since) < regressionHysteresis) {
+        var since = _runningSince[key];
+        if (since == null && regressionHysteresis > Duration.zero) {
+          since = now;
+          _runningSince[key] = since;
+          _armRunningExpiry(deviceId, row.sessionId, key, since);
+        }
+        if (since != null && now.difference(since) < regressionHysteresis) {
           phases[row.sessionId] = was; // hold the terminal baseline
           continue;
         }
       }
       // Not a regression at all: whatever stopwatch ran here is over.
       _runningSince.remove(key);
+      _runningTimers.remove(key)?.cancel();
       phases[row.sessionId] = row.phase;
     }
-    // A task that vanished while under observation stops holding one too:
-    // its row is gone from the live view (and from the baseline with it), so
-    // a stopwatch left behind could never fire again — it would only pile up.
-    final live = {for (final row in rows.values) '$deviceId:${row.sessionId}'};
-    _runningSince.removeWhere(
-        (k, _) => k.startsWith('$deviceId:') && !live.contains(k));
+    // A row that leaves the merged view keeps its stopwatch: the absence is
+    // a view flap (bridge rebuild, subscription swap), not a verdict, and a
+    // return inside the window continues the same timing. The stopwatch is
+    // dropped by its expiry timer if the row is still absent then, so a
+    // later return re-times from scratch.
     return phases;
+  }
+
+  /// Arms the single expiry timer of a fresh regression stopwatch: when the
+  /// window elapses with the row still reporting running, the hub re-evaluates
+  /// through the normal frame path ([_onSessionChanged]) so the accepted
+  /// revert reaches the disk baseline as well — a process death then resumes
+  /// from running instead of swallowing the next completion.
+  ///
+  /// The captured [since] identifies the stopwatch the timer belongs to: a
+  /// stale timer that somehow outlived it must not release a later one. A row
+  /// that is absent at expiry must not release the baseline; its stopwatch is
+  /// dropped instead, so a return re-times from scratch.
+  ///
+  /// [after] overrides the timer delay for the wall-clock re-arm below.
+  void _armRunningExpiry(
+    String deviceId,
+    String sessionId,
+    String key,
+    DateTime since, {
+    Duration? after,
+  }) {
+    _runningTimers.remove(key)?.cancel();
+    _runningTimers[key] = Timer(after ?? regressionHysteresis, () {
+      if (_disposed) return;
+      if (_runningSince[key] != since) return; // a newer stopwatch owns it
+      _runningTimers.remove(key);
+      final session = _tracked[deviceId];
+      if (session == null) {
+        _runningSince.remove(key);
+        return;
+      }
+      final row = _taskRows(session)[sessionId];
+      if (row == null || !runningPhases.contains(row.phase)) {
+        // Still absent (or already back to terminal) at expiry: the baseline
+        // must not be released, and the stopwatch is over.
+        _runningSince.remove(key);
+        return;
+      }
+      // The Timer runs on the monotonic clock while the guard compares wall
+      // time: a backward clock adjustment lands this expiry "early" by the
+      // guard's measure. Re-arm for the remaining wall time instead of
+      // stranding the stopwatch with no timer (a later frame would then be
+      // the only release — the lazy behavior this timer exists to remove).
+      final remaining = regressionHysteresis - clock.now().difference(since);
+      if (remaining > Duration.zero) {
+        // Floor the re-arm delay: a sub-tick remainder would otherwise
+        // churn the timer queue while the wall clock crawls to the window.
+        _armRunningExpiry(
+          deviceId,
+          sessionId,
+          key,
+          since,
+          after: remaining < _expiryRecheckDelay
+              ? _expiryRecheckDelay
+              : remaining,
+        );
+        return;
+      }
+      // Same evaluation path as a frame: the effective view now accepts the
+      // revert and [_snapshotPhases] persists it.
+      _onSessionChanged(session);
+      // The evaluation reads the wall clock again a few statements later: a
+      // clock step landing between the two reads can make it hold the
+      // stopwatch while this timer is already gone. Keep a short re-arm on
+      // any surviving stopwatch instead of stranding the release on the
+      // next frame — the lazy behavior this timer exists to remove.
+      if (!_disposed && _runningSince[key] == since) {
+        final remaining = regressionHysteresis - clock.now().difference(since);
+        _armRunningExpiry(
+          deviceId,
+          sessionId,
+          key,
+          since,
+          after: remaining > _expiryRecheckDelay
+              ? remaining
+              : _expiryRecheckDelay,
+        );
+      }
+    });
   }
 
   void _onSessionChanged(NotifiableSession session) {
@@ -361,7 +462,7 @@ class NotificationHub {
       lastActivityAt: {
         for (final row in rows.values) row.sessionId: row.lastActivityAt,
       },
-      nowMs: DateTime.now().millisecondsSinceEpoch,
+      nowMs: clock.now().millisecondsSinceEpoch,
       sessions: [
         for (final row in rows.values)
           (
@@ -598,6 +699,10 @@ class NotificationHub {
     _newcomerPrimed.clear();
     _restoring.clear();
     _runningSince.clear();
+    for (final t in _runningTimers.values) {
+      t.cancel();
+    }
+    _runningTimers.clear();
     _offPeakStatuses.clear();
     _autoLastRunAt.clear();
   }

@@ -2164,7 +2164,11 @@ class DeviceSession extends ChangeNotifier
       // bridge may exist. On legacy links the bootstrap leg already won and
       // this is a no-op; any failure keeps the last overview.
       if (_bridge != null) await _refreshRelayTasksFromChannel();
-      _setStatus(DeviceStatus.connected);
+      // A kick that landed while the bootstrap await was in flight is
+      // terminal: the tail must not paper `error` over with `connected`.
+      // Arming stays unconditional — `_armListWatchdog` gates itself on
+      // `status == connected`, so a kicked session's watchdog idles.
+      if (!_kicked) _setStatus(DeviceStatus.connected);
       // Status must read connected before arming: the watchdog only guards
       // the healthy-looking-but-never-ready state.
       _armListWatchdog();
@@ -2235,6 +2239,10 @@ class DeviceSession extends ChangeNotifier
     if (_kicked) {
       // Another terminal took over; stay quiet until the user acts.
       _retryTimer?.cancel();
+      // Write the terminal state here too: this failure and the relay state
+      // listener may land in either order, and error+kicked must not depend
+      // on which arrives first.
+      _setStatus(DeviceStatus.error);
     }
     _diag('failure', {
       'failureReason': failure.reason,
@@ -2319,6 +2327,9 @@ class DeviceSession extends ChangeNotifier
     if (_disposed) return;
     switch (_client?.relay.state) {
       case RelayState.paired:
+        // A kick is terminal: a re-paired relay must never resurrect the
+        // session into `connected` (the kick can race the connect tail).
+        if (_kicked) break;
         // Transient reconnects pass through here again; only clear the
         // error banner, sessions state keeps its last snapshot.
         if (_status == DeviceStatus.connecting ||
@@ -2336,6 +2347,9 @@ class DeviceSession extends ChangeNotifier
       case RelayState.authenticating:
       case RelayState.waiting:
       case RelayState.reconnecting:
+        // Redial transients must not pull a kicked session back to
+        // `connecting` either.
+        if (_kicked) break;
         if (_status != DeviceStatus.connected) {
           _setStatus(DeviceStatus.connecting);
         }

@@ -12,6 +12,13 @@ import '../ui_settings.dart';
 /// 3.4): the scheduled page's device bar and the coming automation / off-peak
 /// pages share it, so the device list keeps one mapping only.
 (String, Color) deviceStatusMeta(BuildContext context, DeviceSession? session) {
+  // Kicked is terminal: it outranks the stage and the coarse status, because
+  // a kick racing the connect tail can leave `connected` behind. The
+  // auth-required pair keeps its older precedence (login prompt wins).
+  final kicked = session?.kicked == true;
+  if (kicked && session?.failureReason != 'auth-required') {
+    return (tr(context, 'status.kicked'), ZInk.dangerTone(context));
+  }
   final stage = session?.connectionStage;
   // B-03/V4: the stage wins over the coarse status — the production shapes
   // of the three stages do NOT sit on `status == connecting` (a drop redial
