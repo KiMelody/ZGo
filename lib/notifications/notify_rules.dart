@@ -53,7 +53,17 @@ class TaskCompletionEvent {
 /// is history even when the app never watched it (see [catchUpFresh]).
 /// It must stay OFF for the first diff of a device's baseline: that whole
 /// table IS history (the 09-16 replay rule), so only a diff past the first
-/// may treat a terminal row as fresh.
+/// may treat a terminal row as fresh. The cold-start gate extends that rule
+/// to the whole startup window: the hub keeps [catchUpEdges] closed until
+/// its startup gate opens (the session's settled signal or its fallback).
+///
+/// [catchUpFloorMs] is a hard lower bound on the catch-up window's start
+/// (the process launch time): nothing finished before the process started
+/// may notify, even when a widened overview lands after the gate opened.
+///
+/// [suppressCorrections] mutes the error→completedSuccess correction edge
+/// while the cold-start gate is closed; it never affects observed
+/// transitions (running→terminal), which are real completions.
 ///
 /// Rows with a parentSessionId are auxiliary child sessions (subagents,
 /// compact/goal helpers) that ride the same index — they are not
@@ -73,6 +83,8 @@ List<TaskCompletionEvent> taskCompletionEvents({
   Map<String, int> lastActivityAt = const {},
   int? nowMs,
   Duration catchUpWindow = taskCatchUpWindow,
+  int? catchUpFloorMs,
+  bool suppressCorrections = false,
 }) {
   final events = <TaskCompletionEvent>[];
   final tasks =
@@ -82,16 +94,21 @@ List<TaskCompletionEvent> taskCompletionEvents({
 
   /// Whether a catch-up edge may report [sessionId]. Age is the row's own
   /// last activity, i.e. the moment the terminal phase landed; a row without
-  /// one cannot prove freshness and stays silent. Observed transitions
-  /// (running→terminal, error→success) do not go through here: the baseline
-  /// watched the task run, and a missing timestamp must not mute them. A
-  /// null [nowMs] asks for the raw edge vocabulary (unit tests); the hub
-  /// always passes the clock.
+  /// one cannot prove freshness and stays silent. [catchUpFloorMs] lifts the
+  /// window's start to the process launch: a completion before this process
+  /// started never notifies, no matter when its row arrives. Observed
+  /// transitions (running→terminal, error→success) do not go through here:
+  /// the baseline watched the task run, and a missing timestamp must not
+  /// mute them. A null [nowMs] asks for the raw edge vocabulary (unit
+  /// tests); the hub always passes the clock.
   bool catchUpFresh(String sessionId) {
     if (nowMs == null) return true;
     final at = lastActivityAt[sessionId] ?? 0;
     if (at <= 0) return false;
-    return nowMs - at <= catchUpWindow.inMilliseconds;
+    var earliest = nowMs - catchUpWindow.inMilliseconds;
+    final floor = catchUpFloorMs;
+    if (floor != null && floor > earliest) earliest = floor;
+    return at >= earliest;
   }
 
   // Completion edges: a terminal phase the baseline already saw finish.
@@ -103,7 +120,10 @@ List<TaskCompletionEvent> taskCompletionEvents({
     // then lands WITHOUT a running gap. The running→terminal edge below
     // can't see it (error is terminal, not running), so without this edge
     // the baseline stays error and the REAL completion is never notified.
+    // The cold-start gate closes it until the startup sync settles: boot
+    // frames replaying old corrections are history, not news.
     if (wasPhase == 'error' && now == 'completedSuccess') {
+      if (suppressCorrections) return;
       final entry = byId[sessionId]!;
       events.add(TaskCompletionEvent(
         sessionId: sessionId,

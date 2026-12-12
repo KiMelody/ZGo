@@ -70,6 +70,96 @@ void main() {
     });
   });
 
+  group('OffPeakPort passive list', () {
+    test('normal and passive lists use their own bindings', () async {
+      var plain = 0;
+      var quiet = 0;
+      final port = OffPeakPort(
+        (m, _) async {
+          plain++;
+          return [
+            {'offPeakTaskId': 'plain', 'status': 'running'},
+          ];
+        },
+        newWire: false,
+        passiveCall: (m, _) async {
+          quiet++;
+          return [
+            {'offPeakTaskId': 'quiet', 'status': 'running'},
+          ];
+        },
+      );
+
+      final normal = await port.list();
+      final background = await port.list(passive: true);
+
+      expect(normal.single.id, 'plain');
+      expect(background.single.id, 'quiet');
+      expect(plain, 1);
+      expect(quiet, 1);
+    });
+
+    test('the passive probe keeps its own resolved method', () async {
+      final plainMethods = <String>[];
+      final quietMethods = <String>[];
+      final port = OffPeakPort(
+        (m, _) async {
+          plainMethods.add(m);
+          return const [];
+        },
+        newWire: false,
+        passiveCall: (m, _) async {
+          quietMethods.add(m);
+          if (m == 'list') throw missing(m);
+          return const [];
+        },
+      );
+
+      await port.list(passive: true);
+      await port.list();
+
+      expect(quietMethods, ['list', 'listAll'],
+          reason: 'the passive probe walks its own candidate ladder');
+      expect(plainMethods, ['list'],
+          reason: 'the normal probe must not adopt the passive winner');
+    });
+
+    test('a passive failure never falls back to the normal binding',
+        () async {
+      var plain = 0;
+      final port = OffPeakPort(
+        (m, _) async {
+          plain++;
+          return const [];
+        },
+        newWire: false,
+        passiveCall: (m, _) async => throw StateError('quiet binding failed'),
+      );
+
+      await expectLater(port.list(passive: true), throwsA(isA<StateError>()));
+      expect(plain, 0);
+    });
+  });
+
+    test('omitting passiveCall routes passive lists through the normal binding',
+        () async {
+      var plain = 0;
+      final port = OffPeakPort(
+        (m, _) async {
+          plain++;
+          return [
+            {'offPeakTaskId': 'plain', 'status': 'running'},
+          ];
+        },
+        newWire: false,
+      );
+
+      final tasks = await port.list(passive: true);
+
+      expect(tasks.single.id, 'plain');
+      expect(plain, 1);
+    });
+
   group('OffPeakPort.submit', () {
     test('sends the documented off-peak-run shape', () async {
       final fake = FakeChannel((m, _) => {'ok': true, 'sessionId': 's-9'});

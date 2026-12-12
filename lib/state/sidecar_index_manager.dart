@@ -45,6 +45,7 @@ class SidecarIndexManager {
     required this.clock,
     this.staleTtl = const Duration(seconds: 60),
     this.staleRunningCap = const Duration(minutes: 10),
+    this.onPendingCleared,
   });
 
   /// Starts ONE scoped sessions-index subscription on the active bridge.
@@ -126,6 +127,13 @@ class SidecarIndexManager {
   /// shrink it (check P2-1).
   final Duration staleRunningCap;
 
+  /// Called whenever [_starting] drops to empty (a subscribe settled, was
+  /// refused cold or otherwise failed, or lost its place to a teardown).
+  /// The session hooks its startup-sync settle check here, deferred to a
+  /// microtask: [onChanged] fires BEFORE the set entry is removed, so a
+  /// synchronous evaluation would still see the subscription in flight.
+  final void Function()? onPendingCleared;
+
   /// Wire subscriptions by workspace key — a proxy for the session's wire
   /// handles, tracked here so the eviction checks keep the former
   /// `_sidecarSubs ∪ _sidecarIndexes` semantics.
@@ -164,6 +172,11 @@ class SidecarIndexManager {
   /// clock). A newer value means activity happened after the cooldown, so
   /// reconcile may retry while the deadline is still running.
   final Map<String, int> _cooldownWatermark = {};
+
+  /// Whether a subscribe is in flight or a fresh state still waits for its
+  /// first ready frame to replace a stale layer. The startup-sync settle
+  /// check treats both as "sidecar data may still change the table".
+  bool get hasPendingWork => _starting.isNotEmpty || _pendingFresh.isNotEmpty;
 
   /// Sidecar index states by key (live map, read by TaskHomeService).
   Map<String, SessionsIndexState> get indexes => _indexes;
@@ -529,7 +542,10 @@ class SidecarIndexManager {
       // Only the attempt that owns the set entry may clear it: a teardown
       // already cleared `_starting`, and the NEXT attempt may have re-added
       // the key (the epoch check keeps this attempt from clearing it).
-      if (epoch == _teardownEpoch) _starting.remove(key);
+      if (epoch == _teardownEpoch) {
+        _starting.remove(key);
+        if (_starting.isEmpty) onPendingCleared?.call();
+      }
     }
   }
 

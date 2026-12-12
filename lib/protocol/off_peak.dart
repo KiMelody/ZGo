@@ -61,10 +61,26 @@ class OffPeakPort {
   /// [status] from the legacy method ladder to the take-a-number probes.
   final bool statusV314;
 
-  OffPeakPort(this.call, {required this.newWire, this.statusV314 = false})
-      : _probe = MethodProbe(call);
+  /// Optional silent binding for background polls ([list] with
+  /// `passive: true`). The session injects its quiet channel call here so a
+  /// poll timeout never feeds the link supervisor's ledger; when omitted,
+  /// passive calls ride [call] exactly like the normal ones.
+  final Future<dynamic> Function(String method, List<Object?> args)?
+      passiveCall;
+
+  OffPeakPort(
+    this.call, {
+    required this.newWire,
+    this.statusV314 = false,
+    this.passiveCall,
+  }) : _probe = MethodProbe(call),
+       _passiveProbe = MethodProbe(passiveCall ?? call);
 
   final MethodProbe _probe;
+
+  /// Candidate-method memory of [passiveCall], kept separate from [_probe]
+  /// so the two bindings never overwrite each other's resolved winner.
+  final MethodProbe _passiveProbe;
 
   static const _listMethods = [
     'list',
@@ -120,9 +136,14 @@ class OffPeakPort {
 
   // ------------------------------------------------------------------ list
 
-  /// Lists off-peak tasks (active queue + history).
-  Future<List<OffPeakTask>> list() async {
-    final res = await _probe.run('list', _listMethods);
+  /// Lists off-peak tasks (active queue + history). With [passive], the RPC
+  /// rides the silent [passiveCall] binding (its own probe memory) and a
+  /// failure is never retried through the normal binding.
+  Future<List<OffPeakTask>> list({bool passive = false}) async {
+    final res = await (passive ? _passiveProbe : _probe).run(
+      'list',
+      _listMethods,
+    );
     dynamic items = res;
     if (res is Map) {
       items = res['tasks'] ?? res['items'] ?? res['list'] ?? res['history'];

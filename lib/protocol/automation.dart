@@ -62,8 +62,19 @@ class AutomationPort {
   /// session's app_version; a desktop never changes version mid-session).
   final bool newWire;
 
-  AutomationPort(this.call, {required this.newWire})
-      : _probe = MethodProbe(call);
+  /// Optional silent binding for background polls ([list] with
+  /// `passive: true`). The session injects its quiet channel call here so a
+  /// poll timeout never feeds the link supervisor's ledger; when omitted,
+  /// passive calls ride [call] exactly like the normal ones.
+  final Future<dynamic> Function(String method, List<Object?> args)?
+      passiveCall;
+
+  AutomationPort(
+    this.call, {
+    required this.newWire,
+    this.passiveCall,
+  }) : _probe = MethodProbe(call),
+       _passiveProbe = MethodProbe(passiveCall ?? call);
 
   static const _listMethods = ['listAllAutomations', 'listAutomations'];
   static const _createMethods = [
@@ -102,13 +113,23 @@ class AutomationPort {
   static const _updateShapes = 2;
 
   final MethodProbe _probe;
+
+  /// Candidate-method memory of [passiveCall], kept separate from [_probe]
+  /// so the two bindings never overwrite each other's resolved winner.
+  final MethodProbe _passiveProbe;
+
   int _updateShape = 0;
 
   // ------------------------------------------------------------------ list
 
-  /// Lists every automation of the connected desktop.
-  Future<List<AutomationItem>> list() async {
-    final res = await _probe.run('list', _listMethods);
+  /// Lists every automation of the connected desktop. With [passive], the
+  /// RPC rides the silent [passiveCall] binding (its own probe memory) and
+  /// a failure is never retried through the normal binding.
+  Future<List<AutomationItem>> list({bool passive = false}) async {
+    final res = await (passive ? _passiveProbe : _probe).run(
+      'list',
+      _listMethods,
+    );
     dynamic items = res;
     if (res is Map) {
       // Some ports wrap the list: {automations: [...]} / {items: [...]}.

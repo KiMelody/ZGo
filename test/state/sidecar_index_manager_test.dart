@@ -795,6 +795,82 @@ void main() {
     expect(h.subscribeCalls, hasLength(1),
         reason: 'suspend teardown keeps the runtime cooldown too');
   });
+
+  test('hasPendingWork covers an in-flight subscribe; onPendingCleared fires '
+      'once the set empties', () async {
+    h.rows = [task('t1', '/repo/b', 100)];
+    h.gate = Completer<void>();
+    h.manager.reconcile();
+    await settle();
+    expect(h.manager.hasPendingWork, isTrue);
+    expect(h.pendingCleared, 0,
+        reason: 'the callback must not fire while the subscribe still flies');
+
+    h.gate!.complete();
+    await settle();
+    expect(h.manager.hasPendingWork, isFalse);
+    expect(h.pendingCleared, 1);
+  });
+
+  test('a cold-runtime refusal clears the set and fires onPendingCleared',
+      () async {
+    h.rows = [task('t1', '/repo/b', 100)];
+    h.coldRuntime = true;
+    h.manager.reconcile();
+    expect(h.manager.hasPendingWork, isTrue);
+    await settle();
+    expect(h.manager.hasPendingWork, isFalse);
+    expect(h.pendingCleared, 1);
+    expect(h.coldRefusals, hasLength(1));
+  });
+
+  test('a non-cold subscribe failure clears the set and fires '
+      'onPendingCleared too', () async {
+    h.rows = [task('t1', '/repo/b', 100)];
+    h.subscribeError = StateError('transport down');
+    h.manager.reconcile();
+    await settle();
+    expect(h.manager.hasPendingWork, isFalse);
+    expect(h.pendingCleared, 1);
+    expect(h.logs.join('\n'), contains('subscribe failed'));
+  });
+
+  test('a pending fresh layer keeps hasPendingWork true until its first '
+      'ready frame promotes it', () async {
+    h.rows = [task('t1', '/repo/b', 100)];
+    h.manager.reconcile();
+    await settle();
+    final stale = h.manager.indexes['/repo/b']!;
+    void frame(SessionsIndexState state) => state.applyFrame({
+          'toSeq': 1,
+          'payload': {
+            'kind': 'snapshot',
+            'snapshot': {
+              'workspaceId': 'ws-b',
+              'sessions': [
+                {'sessionId': 't1', 'title': 'live-t1', 'phase': 'running'},
+              ],
+            },
+          },
+        }, onGap: () {});
+    frame(stale);
+    expect(h.pendingCleared, 1,
+        reason: 'the first subscribe already settled');
+
+    h.manager.detachAll();
+    h.manager.reconcile();
+    await settle();
+    expect(h.subscribeCalls, hasLength(2));
+    expect(h.manager.hasPendingWork, isTrue,
+        reason: 'the fresh state waits for its first ready frame');
+
+    final fresh = h.states['/repo/b']!;
+    expect(fresh, isNot(same(stale)));
+    frame(fresh);
+    await settle();
+    expect(h.manager.hasPendingWork, isFalse,
+        reason: 'the promoted layer is no longer pending');
+  });
 }
 
 class _Harness {
@@ -810,7 +886,9 @@ class _Harness {
   bool available = true;
   bool disposedFlag = false;
   bool coldRuntime = false;
+  Object? subscribeError;
   int changed = 0;
+  int pendingCleared = 0;
   final List<String> coldRefusals = [];
   int limit = 12; // mirrors DeviceSession.sidecarWorkspaceLimit (R1)
   Duration cooldown = const Duration(minutes: 10);
@@ -836,6 +914,8 @@ class _Harness {
           null,
         );
       }
+      final error = subscribeError;
+      if (error != null) throw error;
       return states[key] ??= SessionsIndexState();
     },
     dispose: (key) async {
@@ -853,6 +933,7 @@ class _Harness {
     normalizeKey: (raw) => aliases[raw] ?? raw,
     onColdRefusal: coldRefusals.add,
     onChanged: () => changed++,
+    onPendingCleared: () => pendingCleared++,
     isDisposed: () => disposedFlag,
     log: logs.add,
     limit: limit,

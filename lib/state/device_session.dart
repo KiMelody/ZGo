@@ -466,6 +466,15 @@ abstract interface class NotifiableSession
   /// The merged task directory over [relayTasks] ⊕ [sessions] — the one
   /// projection of the merge rule (see [TaskDirectory]).
   TaskDirectory get taskDirectory;
+
+  /// Whether the cold-start sync sources have settled: the relay overview
+  /// landed, the project mapping answered (with a successful merged-scope
+  /// round where the list grew), and no sidecar snapshot is still in
+  /// flight. One-shot per process; reconnects and background returns do
+  /// not reset it. The notification hub keeps a device's catch-up edges and
+  /// the error→completedSuccess correction edge closed until this flips (or
+  /// its own fallback timeout fires).
+  bool get startupSyncSettled;
 }
 
 /// A live conversation subscription handed to the chat UI: [state] is the
@@ -1491,8 +1500,36 @@ class DeviceSession extends ChangeNotifier
   /// start never shows a stale "loaded" verdict.
   bool _taskOverviewLanded = false;
 
-  /// In-flight dedup for the channel task leg.
-  Future<void>? _tasksRefresh;
+  /// One-shot per process: the cold-start sync sources settled (see
+  /// [startupSyncSettled]). Never reset — a reconnect or background return
+  /// is not a new startup for the notification hub.
+  bool _startupSyncSettled = false;
+
+  /// The project mapping step of the startup sync answered (or was proven
+  /// not applicable).
+  bool _startupProjectAttempted = false;
+
+  /// The merged-scope overview round either succeeded or was not needed
+  /// (the workspace list did not grow). A failed/skipped round stays false,
+  /// leaving the settle to the hub's fallback timeout.
+  bool _startupScopeRefreshDone = false;
+
+  // A merged-scope round failed after the workspace list grew. The startup
+  // settle must then wait for a LATER successful merged round or the hub's
+  // fallback: the failed round's rows never applied, and a follow-up
+  // completion (the list is already complete, so it takes the no-growth
+  // branch) must not launder that failure into a settled startup.
+  bool _startupMergedRoundFailed = false;
+
+  /// The single in-flight project-completion round: the late resolver answer
+  /// and a concurrent create-session completion join it instead of racing,
+  /// so the no-growth branch can never fire while another round's merged
+  /// scope pull is still running.
+  Future<void>? _projectCompletionRound;
+
+  /// In-flight dedup for the channel task leg. A `true` answer means the
+  /// leg's rows were applied (the startup-sync settle reads it).
+  Future<bool>? _tasksRefresh;
 
   /// In-flight dedup for the cross-workspace pinned-id merge.
   Future<void>? _pinnedMerge;
@@ -1620,8 +1657,8 @@ class DeviceSession extends ChangeNotifier
   /// transient miss cannot wipe the list or seed false tombstones. A failed
   /// leg aborts the whole round for the same reason: committing a
   /// timeline-only merge would drop pinned/archived rows again.
-  Future<void> _refreshRelayTasksFromChannel() {
-    if (_tasksFromBootstrap) return Future.value();
+  Future<bool> _refreshRelayTasksFromChannel() {
+    if (_tasksFromBootstrap) return Future.value(true);
     final pending = _tasksRefresh;
     if (pending != null) return pending;
     final future = () async {
@@ -1630,7 +1667,7 @@ class DeviceSession extends ChangeNotifier
         final scopes = _relayTaskScopes();
         // Empty scopes throw desktop-side (`reading 'map'`) — skip and keep
         // the last overview until workspaces are available.
-        if (scopes.isEmpty) return;
+        if (scopes.isEmpty) return false;
         final rows = <Map<String, dynamic>>[];
         for (final kind in const ['timeline', 'pinned', 'archived']) {
           final res = await _overviewProbe.run(
@@ -1661,10 +1698,10 @@ class DeviceSession extends ChangeNotifier
             }
           }
         }
-        if (_disposed || _client != client) return;
+        if (_disposed || _client != client) return false;
         // A legacy bootstrap carrying tasks may have landed while the legs
         // were in flight — its authoritative list must not be overwritten.
-        if (_tasksFromBootstrap) return;
+        if (_tasksFromBootstrap) return false;
         // The legs are disjoint by SQL, but a task can still repeat across
         // them; first occurrence wins (timeline, then pinned, archived).
         final deduped = <String, Map<String, dynamic>>{};
@@ -1684,10 +1721,16 @@ class DeviceSession extends ChangeNotifier
           _notifyConnectionChanged();
         }
         _recordOverviewWorkspaceActivity();
+        _maybeMarkStartupSyncSettled();
         notifyListeners();
+        // Pinned flags are decorative for the settle: the overview already
+        // applied, and a failed merge must not push the settle to the
+        // hub's fallback timeout.
         await _mergePinnedTaskFlags();
+        return true;
       } catch (e) {
         _log('[session] listTaskList failed (kept old tasks): $e');
+        return false;
       }
     }();
     _tasksRefresh = future;
@@ -1756,9 +1799,11 @@ class DeviceSession extends ChangeNotifier
   /// throw to the caller WITHOUT touching the link supervisor's ledger (no
   /// [callChannel] tri-strike, no gate-timeout escalation). Reserved for
   /// decorative reads whose failure must stay invisible to the link
-  /// lifecycle — task-overview legs, task-row branch chips, and the extension
+  /// lifecycle — task-overview legs, task-row branch chips, the extension
   /// panels' five reads (PRD R6: a stale desktop's unknown methods must
-  /// degrade to an empty section, never rebuild the link).
+  /// degrade to an empty section, never rebuild the link), and the
+  /// notification hub's off-peak / automation background polls (通知中枢的
+  /// 闲时任务轮询与自动化轮询 — a timeout there only voids that poll round).
   Future<dynamic> callChannelQuiet(
     String channel,
     String method,
@@ -1921,6 +1966,11 @@ class DeviceSession extends ChangeNotifier
     _recordLiveWorkspaceActivity();
     _notifyTaskDirectoryChanged();
     notifyListeners();
+    // The sidecar manager promotes a waiting fresh layer and clears
+    // `_pendingFresh` before calling here, so the settle check must run
+    // after this synchronous block (a direct call would still see the layer
+    // in flight).
+    scheduleMicrotask(_maybeMarkStartupSyncSettled);
   }
 
   /// The materialized merged directory — one `_merge()` per dirty revision
@@ -1968,6 +2018,11 @@ class DeviceSession extends ChangeNotifier
         onColdRefusal: (key) =>
             _recordColdEvidence(key, _ColdEvidenceSource.sidecarCold),
         onChanged: notifyMergedChanged,
+        // The manager clears `_starting` only in its finally, after the
+        // last onChanged: deferring the settle check to a microtask is what
+        // lets the pending set be empty when it evaluates.
+        onPendingCleared: () =>
+            scheduleMicrotask(_maybeMarkStartupSyncSettled),
         isDisposed: () => _disposed,
         log: _log,
         limit: sidecarWorkspaceLimit,
@@ -2279,6 +2334,7 @@ class DeviceSession extends ChangeNotifier
         _notifyConnectionChanged();
       }
       _recordOverviewWorkspaceActivity();
+      _maybeMarkStartupSyncSettled();
     }
     notifyListeners();
     _notifyConnectionChanged();
@@ -3539,6 +3595,10 @@ class DeviceSession extends ChangeNotifier
         for (final t in tasks)
           if (t is Map) t.cast<String, dynamic>(),
       ]));
+      // Legacy direct load has no merged-scope round to wait for, and the
+      // project step is complete by definition (the channel leg answers
+      // `true` for this leg, see [_refreshRelayTasksFromChannel]).
+      _maybeMarkStartupSyncSettled();
     } else {
       // 3.16.2 dropped `tasks` from bootstrap (live-probed: key absent).
       // Keep the previous rows; the channel leg replaces them on answer.
@@ -3623,10 +3683,49 @@ class DeviceSession extends ChangeNotifier
   /// notify the card lists, then re-pull the task overview so the new
   /// workspaces' rows land through the usual three legs. Awaits the
   /// refresh; callers that must not block a command fire it unawaited.
-  Future<void> _applyProjectWorkspaceCompletion() async {
-    if (!_mergeResolvedProjectWorkspaces() || _disposed) return;
+  Future<void> _applyProjectWorkspaceCompletion() {
+    final pending = _projectCompletionRound;
+    if (pending != null) return pending;
+    final future = _runProjectCompletion();
+    _projectCompletionRound = future;
+    // Same early-completion guard as the other in-flight rounds: a
+    // synchronous no-op must not park a finished Future that swallows later
+    // completions.
+    return future.whenComplete(() {
+      if (identical(_projectCompletionRound, future)) {
+        _projectCompletionRound = null;
+      }
+    });
+  }
+
+  /// One serialized completion round. The no-growth branch must never fire
+  /// while another round's merged-scope pull is in flight: the caller
+  /// waits for this Future, and the workspace list can only grow once, so
+  /// the early return here genuinely means "nothing left to pull".
+  Future<void> _runProjectCompletion() async {
+    if (!_mergeResolvedProjectWorkspaces()) {
+      if (_disposed) return;
+      // Nothing was added: no second overview round is needed — unless an
+      // earlier merged round already failed. Its rows never applied, so
+      // this branch must not settle the startup (the hub's fallback owns
+      // that case, or a later growth round that succeeds).
+      if (_startupMergedRoundFailed) return;
+      _startupScopeRefreshDone = true;
+      _maybeMarkStartupSyncSettled();
+      return;
+    }
+    if (_disposed) return;
     notifyListeners();
-    await _refreshTaskScopesAfterMerge();
+    // A failed / skipped merged round leaves the settle to the hub's
+    // fallback timeout (design: a failure is not a settled startup), and
+    // flags the no-growth branch above to stay out of the way.
+    final ok = await _refreshTaskScopesAfterMerge();
+    if (!ok) {
+      _startupMergedRoundFailed = true;
+      return;
+    }
+    _startupScopeRefreshDone = true;
+    _maybeMarkStartupSyncSettled();
   }
 
   /// In-flight dedup of [_refreshProjectWorkspaces] (10-26 D3): the trigger
@@ -3656,17 +3755,36 @@ class DeviceSession extends ChangeNotifier
   }
 
   Future<void> _resolveProjectWorkspaces() async {
-    if (!capabilities.projectLayer || _disposed) return;
+    if (!capabilities.projectLayer) {
+      if (_disposed) return;
+      // Older desktops have no project layer: the project step of the
+      // startup sync is complete by definition.
+      _startupProjectAttempted = true;
+      _startupScopeRefreshDone = true;
+      _maybeMarkStartupSyncSettled();
+      return;
+    }
+    if (_disposed) return;
     final client = _client;
     // The read rides the workspace file channel; without a live link (or an
     // injected test gate) there is nothing to read yet — the next frame
-    // retries, and the workspace-open prewarm stays the live trigger.
+    // retries, and the workspace-open prewarm stays the live trigger. The
+    // startup step stays unmarked: the hub's fallback timeout owns that case.
     if (client == null) return;
     try {
       await _projectResolver.mapping();
+      // Mark BEFORE awaiting the completion: the merged-scope round is now
+      // the only missing piece, and a concurrent frame must not re-enter
+      // the mapping read.
+      _startupProjectAttempted = true;
     } catch (_) {
       // The resolver's contract is "never throws"; stay defensive anyway —
-      // a completion failure must not disturb the workspace open.
+      // a completion failure must not disturb the workspace open. A broken
+      // mapping cannot produce a merged round, so the project step is
+      // considered answered.
+      _startupProjectAttempted = true;
+      _startupScopeRefreshDone = true;
+      _maybeMarkStartupSyncSettled();
       return;
     }
     // The read can outlive the link: suspend() clears the workspace state
@@ -3680,16 +3798,16 @@ class DeviceSession extends ChangeNotifier
   /// Pulls the task overview again with the completed scope list. A round
   /// already in flight was built from the OLD scopes; the channel helper's
   /// dedup would hand back that stale future, so wait it out before
-  /// dialing again.
-  Future<void> _refreshTaskScopesAfterMerge() async {
+  /// dialing again. Answers whether the re-dialed round applied its rows.
+  Future<bool> _refreshTaskScopesAfterMerge() async {
     final pending = _tasksRefresh;
     if (pending != null) {
       try {
         await pending;
       } catch (_) {}
     }
-    if (_disposed) return;
-    await _refreshRelayTasksFromChannel();
+    if (_disposed) return false;
+    return _refreshRelayTasksFromChannel();
   }
 
   /// Test seam: runs the project completion round exactly like the
@@ -4116,6 +4234,25 @@ class DeviceSession extends ChangeNotifier
   @override
   bool get taskOverviewLoaded => _taskOverviewLanded;
 
+  /// See [NotifiableSession.startupSyncSettled]. The check is idempotent and
+  /// fires from every startup-source write point; the value never resets.
+  @override
+  bool get startupSyncSettled => _startupSyncSettled;
+
+  /// Marks the startup sync settled once every source has landed: the
+  /// overview, the project mapping step (with a successful merged-scope
+  /// round when the workspace list grew) and the sidecar subscriptions.
+  /// Settling notifies so the notification hub sees the flip.
+  void _maybeMarkStartupSyncSettled() {
+    if (_disposed || _startupSyncSettled) return;
+    if (!_taskOverviewLanded) return;
+    if (!_startupProjectAttempted || !_startupScopeRefreshDone) return;
+    if (_sidecars.hasPendingWork) return;
+    _startupSyncSettled = true;
+    _log('[session] startup sync settled');
+    notifyListeners();
+  }
+
   /// Server-side automations of the connected desktop. Bound to the
   /// zcode-agent channel (listAllAutomations was probed there). The wire
   /// shape (scheduleRule/modelSelection/setAutomationEnabled) is gated on
@@ -4124,6 +4261,10 @@ class DeviceSession extends ChangeNotifier
   late final AutomationPort automation = AutomationPort(
     (method, args) => callChannel('zcode-agent', method, args),
     newWire: capabilities.scopeFirstWire,
+    // NotificationHub's background automation poll: best-effort, so a
+    // timeout must void only that poll round, never rebuild the link.
+    passiveCall: (method, args) =>
+        callChannelQuiet('zcode-agent', method, args),
   );
 
   /// Off-peak tasks of the connected desktop (off-peak-task channel). The
@@ -4135,6 +4276,10 @@ class DeviceSession extends ChangeNotifier
     (method, args) => callChannel('off-peak-task', method, args),
     newWire: capabilities.scopeFirstWire,
     statusV314: capabilities.offPeakStatusProbes,
+    // NotificationHub's background off-peak poll: a timeout must void only
+    // that poll round, never feed the supervisor's rebuild ledger.
+    passiveCall: (method, args) =>
+        callChannelQuiet('off-peak-task', method, args),
   );
 
   /// Workspace scope (workspacePath/identity) for off-peak submissions and
@@ -6230,6 +6375,9 @@ class DeviceSession extends ChangeNotifier
     // connection must start its own instead of joining the old answer
     // (whose late-merge guard would drop it anyway).
     _projectWorkspaceRefresh = null;
+    // Same for a completion round: its Future is still awaited by whoever
+    // started it, but a new connection must not join it.
+    _projectCompletionRound = null;
     // Snapshot cache / relay rows / aliases / active listener die with the
     // rest of the directory state — a rebuild is a cold start (design
     // §清点). Retry loops don't pass through here, so a flapping link keeps

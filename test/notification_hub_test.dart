@@ -60,6 +60,12 @@ class FakeNotifiableSession extends ChangeNotifier
   @override
   List<Map<String, dynamic>> relayTasks = [];
 
+  /// Cold-start sync settled signal. Existing routes model a session whose
+  /// sync already settled (the hub opens the startup gate at tracking);
+  /// cold-start tests flip this to false and later to true.
+  @override
+  bool startupSyncSettled = true;
+
   @override
   TaskDirectory get taskDirectory => directoryOverride ??
       TaskDirectory(relayTasks: relayTasks, sessions: sessions);
@@ -69,12 +75,37 @@ class FakeNotifiableSession extends ChangeNotifier
   /// with [relayTasks], so the gap is otherwise untestable here).
   TaskDirectory? directoryOverride;
 
+  /// Background-poll bindings: the hub must ride the passive ones, so the
+  /// counters separate the two paths in assertions.
+  int automationPlainCalls = 0;
+  int automationPassiveCalls = 0;
+  int offPeakPlainCalls = 0;
+  int offPeakPassiveCalls = 0;
+
   @override
-  late final AutomationPort automation =
-      AutomationPort((m, a) async => automationItems, newWire: false);
+  late final AutomationPort automation = AutomationPort(
+    (m, a) async {
+      automationPlainCalls += 1;
+      return automationItems;
+    },
+    newWire: false,
+    passiveCall: (m, a) async {
+      automationPassiveCalls += 1;
+      return automationItems;
+    },
+  );
   @override
-  late final OffPeakPort offPeak =
-      OffPeakPort((m, a) async => offPeakTasks, newWire: false);
+  late final OffPeakPort offPeak = OffPeakPort(
+    (m, a) async {
+      offPeakPlainCalls += 1;
+      return offPeakTasks;
+    },
+    newWire: false,
+    passiveCall: (m, a) async {
+      offPeakPassiveCalls += 1;
+      return offPeakTasks;
+    },
+  );
 
   final SessionsIndexState _state = SessionsIndexState();
 
@@ -841,6 +872,24 @@ void main() {
       // Second poll with no change: silent.
       await hub.pollAutomationsNow();
       expect(service.shown, hasLength(1));
+    });
+
+    test('background polls ride the passive bindings', () async {
+      session.offPeakTasks = [
+        {'offPeakTaskId': 'op1', 'title': 'CI 报告', 'status': 'completed'},
+      ];
+      session.automationItems = [
+        {'automationId': 'a1', 'title': '日报'},
+      ];
+
+      await hub.pollOffPeakNow();
+      await hub.pollAutomationsNow();
+
+      expect(session.offPeakPassiveCalls, 1);
+      expect(session.automationPassiveCalls, 1);
+      expect(session.offPeakPlainCalls, 0,
+          reason: 'a background poll must not ride the escalating binding');
+      expect(session.automationPlainCalls, 0);
     });
 
     test('untracking a removed device drops its history', () async {
@@ -2375,6 +2424,295 @@ void main() {
       expect(prefs.getString('notify.taskPhases.d1'), fresh);
       expect(prefs.containsKey('notify.taskPhases.d2'), isFalse);
       hub.dispose();
+    });
+  });
+
+  group('startup sync gate (cold-start silence)', () {
+    late RecordingService service;
+    late UiSettings ui;
+    late NotificationHub hub;
+    late FakeNotifiableSession session;
+    late int processStartMs;
+
+    /// Tracks a device whose session has NOT settled its cold-start sync:
+    /// the hub must arm the fallback and keep the gate closed.
+    Future<void> boot({
+      Duration primeTimeout = const Duration(seconds: 30),
+    }) async {
+      SharedPreferences.setMockInitialValues({});
+      service = RecordingService();
+      ui = UiSettings();
+      await ui.load();
+      // The floor handed to the rules: everything a sample row stamps AFTER
+      // this instant is launch-time activity, not pre-launch history.
+      processStartMs = DateTime.now().millisecondsSinceEpoch;
+      hub = NotificationHub(
+          service: service,
+          ui: ui,
+          deviceLabelOf: (id) => 'my-device',
+          taskConfirmWindow: Duration.zero,
+          regressionHysteresis: Duration.zero,
+          startupPrimeTimeout: primeTimeout,
+          processStartedAtMs: processStartMs);
+      session = FakeNotifiableSession('d1')..startupSyncSettled = false;
+      hub.syncWith([session]);
+      await pumpEventQueue();
+    }
+
+    tearDown(() => hub.dispose());
+
+    /// A relay overview row as workspace-list-updated delivers it.
+    Map<String, dynamic> relayTask(String id, String title, String status,
+            {int? updatedAt}) =>
+        {
+          'taskId': id,
+          'title': title,
+          'workspacePath': '/repo/beta',
+          'workspaceIdentity': 'beta',
+          'displayStatus': status,
+          'updatedAt': updatedAt ?? DateTime.now().millisecondsSinceEpoch,
+        };
+
+    test('the widened overview and the late sidecar snapshot stay silent '
+        'before the gate opens (AC1)', () async {
+      await boot();
+      // The first whole table (bootstrap leg) baselines silently; the gate
+      // is closed, so it cannot prime the catch-up edges either.
+      session.setRelayTasks([relayTask('old', '旧任务一', 'completed')]);
+      await pumpEventQueue();
+      expect(service.shown, isEmpty);
+
+      // AC1: the project-mapping round widens the scopes. The added rows
+      // finished AFTER the process started, i.e. inside R2's 1h window —
+      // only the closed startup gate can keep them silent.
+      session.setRelayTasks([
+        relayTask('old', '旧任务一', 'completed'),
+        relayTask('wider-1', '变宽后的历史一', 'completed'),
+        relayTask('wider-2', '变宽后的历史二', 'error'),
+      ]);
+      await pumpEventQueue();
+      expect(service.shown, isEmpty,
+          reason: 'a pre-settle widened table replays no history');
+
+      // The default workspace's sidecar snapshot lands last; its terminal
+      // rows are history (unanchored), and the gate is still closed.
+      session.setEntries([('side', '边路旧会话', 'completedSuccess')]);
+      await pumpEventQueue();
+      expect(service.shown, isEmpty);
+      expect(hub.debugStartupGateOpen('d1'), isFalse);
+    });
+
+    test('after settling, an in-window newcomer notifies and an older one '
+        'stays silent (AC2, R2 intact)', () async {
+      await boot();
+      session.setRelayTasks([relayTask('hist', '历史任务', 'completed')]);
+      await pumpEventQueue();
+      expect(service.shown, isEmpty);
+
+      // The session's sync sources settled: this frame opens the gate and
+      // primes the catch-up edges over the already-non-empty overview.
+      session.startupSyncSettled = true;
+      session.notifyListeners();
+      await pumpEventQueue();
+      expect(hub.debugStartupGateOpen('d1'), isTrue);
+
+      session.setRelayTasks([
+        relayTask('hist', '历史任务', 'completed'),
+        relayTask('fresh', '一小时内的新任务', 'completed'),
+      ]);
+      await pumpEventQueue();
+      expect(service.shown, hasLength(1));
+      expect(service.shown.single.$4, '一小时内的新任务');
+
+      // Outside the window the same shape stays silent (the R2 bound).
+      final old = DateTime.now().millisecondsSinceEpoch -
+          const Duration(hours: 2).inMilliseconds;
+      session.setRelayTasks([
+        relayTask('hist', '历史任务', 'completed'),
+        relayTask('fresh', '一小时内的新任务', 'completed'),
+        relayTask('stale', '两小时前的任务', 'completed', updatedAt: old),
+      ]);
+      await pumpEventQueue();
+      expect(service.shown, hasLength(1));
+    });
+
+    test('an injected short fallback opens the gate without the settled '
+        'signal (AC4)', () async {
+      await boot(primeTimeout: const Duration(milliseconds: 30));
+      session.setRelayTasks([relayTask('hist', '历史任务', 'completed')]);
+      await pumpEventQueue();
+      expect(service.shown, isEmpty);
+      expect(hub.debugStartupGateOpen('d1'), isFalse);
+      expect(hub.debugStartupGateArmed('d1'), isTrue);
+
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(hub.debugStartupGateOpen('d1'), isTrue);
+      expect(hub.debugStartupGateArmed('d1'), isFalse,
+          reason: 'the fallback disarms itself when it opens the gate');
+
+      // The first frame after the fallback primes the catch-up edges; the
+      // next in-window newcomer notifies (the edge never stays stuck).
+      session.setRelayTasks([relayTask('hist', '历史任务', 'completed')]);
+      await pumpEventQueue();
+      session.setRelayTasks([
+        relayTask('hist', '历史任务', 'completed'),
+        relayTask('after', '兜底后的新任务', 'completed'),
+      ]);
+      await pumpEventQueue();
+      expect(service.shown, hasLength(1));
+      expect(service.shown.single.$4, '兜底后的新任务');
+    });
+
+    test('a task the baseline saw running still notifies on completion '
+        'while the gate is closed (AC3)', () async {
+      await boot();
+      session.setRelayTasks([relayTask('run', '启动期在跑的任务', 'running')]);
+      await pumpEventQueue();
+      expect(service.shown, isEmpty);
+
+      session.setRelayTasks([relayTask('run', '启动期在跑的任务', 'completed')]);
+      await pumpEventQueue();
+      expect(service.shown, hasLength(1));
+      expect(service.shown.single.$3, '任务完成');
+    });
+
+    test('the error→completedSuccess correction is silent until the gate '
+        'opens, then ignores the catch-up window (AC5)', () async {
+      await boot();
+      // Baseline the row as error while the gate is closed.
+      session.setRelayTasks([relayTask('c1', '纠正任务', 'error')]);
+      await pumpEventQueue();
+      expect(service.shown, isEmpty);
+
+      session.setRelayTasks([relayTask('c1', '纠正任务', 'completed')]);
+      await pumpEventQueue();
+      expect(service.shown, isEmpty,
+          reason: 'cold-start corrections are history, not news');
+
+      session.startupSyncSettled = true;
+      session.notifyListeners();
+      await pumpEventQueue();
+      expect(hub.debugStartupGateOpen('d1'), isTrue);
+
+      // Re-arm the error edge and land the completion OUTSIDE the 1h
+      // window: the restored correction edge must not be window-bounded.
+      final old = DateTime.now().millisecondsSinceEpoch -
+          const Duration(hours: 3).inMilliseconds;
+      session.setRelayTasks([
+        relayTask('c1', '纠正任务', 'error', updatedAt: old),
+      ]);
+      await pumpEventQueue();
+      expect(service.shown, isEmpty);
+
+      session.setRelayTasks([
+        relayTask('c1', '纠正任务', 'completed', updatedAt: old),
+      ]);
+      await pumpEventQueue();
+      expect(service.shown, hasLength(1));
+      expect(service.shown.single.$3, '任务完成');
+    });
+
+    test('a live-index-only device restores the correction edge after the '
+        'fallback (AC5)', () async {
+      await boot(primeTimeout: const Duration(milliseconds: 30));
+      session.setEntries([('l1', '只有实时索引的任务', 'error')]);
+      await pumpEventQueue();
+      expect(service.shown, isEmpty);
+
+      // Still inside the cold-start window: the correction is suppressed.
+      session.setEntries([('l1', '只有实时索引的任务', 'completedSuccess')]);
+      await pumpEventQueue();
+      expect(service.shown, isEmpty);
+
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(hub.debugStartupGateOpen('d1'), isTrue,
+          reason: 'no overview ever lands; the fallback owns the gate');
+
+      session.setEntries([('l1', '只有实时索引的任务', 'error')]);
+      await pumpEventQueue();
+      session.setEntries([('l1', '只有实时索引的任务', 'completedSuccess')]);
+      await pumpEventQueue();
+      expect(service.shown, hasLength(1));
+      expect(service.shown.single.$3, '任务完成');
+    });
+
+    test('a completion before the process started stays silent even after '
+        'the fallback (the catch-up floor)', () async {
+      await boot(primeTimeout: const Duration(milliseconds: 30));
+      session.setRelayTasks([relayTask('hist', '历史任务', 'completed')]);
+      await pumpEventQueue();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(hub.debugStartupGateOpen('d1'), isTrue);
+
+      // Prime over the current table.
+      session.setRelayTasks([relayTask('hist', '历史任务', 'completed')]);
+      await pumpEventQueue();
+
+      // Finished shortly BEFORE this process started but still inside the
+      // 1h window: the floor, not the window, keeps it silent.
+      final beforeLaunch =
+          processStartMs - const Duration(minutes: 30).inMilliseconds;
+      session.setRelayTasks([
+        relayTask('hist', '历史任务', 'completed'),
+        relayTask('pre', '启动前完成的会话', 'completed',
+            updatedAt: beforeLaunch),
+      ]);
+      await pumpEventQueue();
+      expect(service.shown, isEmpty);
+
+      // Control: the same shape finished after launch notifies.
+      session.setRelayTasks([
+        relayTask('hist', '历史任务', 'completed'),
+        relayTask('pre', '启动前完成的会话', 'completed',
+            updatedAt: beforeLaunch),
+        relayTask('post', '启动后完成的会话', 'completed'),
+      ]);
+      await pumpEventQueue();
+      expect(service.shown, hasLength(1));
+      expect(service.shown.single.$4, '启动后完成的会话');
+    });
+
+    test('untrack and dispose clear the fallback timers', () async {
+      await boot(primeTimeout: const Duration(seconds: 30));
+      expect(hub.debugStartupGateArmed('d1'), isTrue);
+
+      hub.syncWith([]);
+      expect(hub.debugStartupGateArmed('d1'), isFalse);
+      expect(hub.debugStartupGateOpen('d1'), isFalse);
+
+      final second = FakeNotifiableSession('d2')..startupSyncSettled = false;
+      hub.syncWith([second]);
+      expect(hub.debugStartupGateArmed('d2'), isTrue);
+      hub.dispose();
+      expect(hub.debugStartupGateArmed('d2'), isFalse);
+      expect(hub.debugStartupGateOpen('d2'), isFalse);
+    });
+    test('a correction carried by the settling frame baselines; the next '
+        'frame notifies', () async {
+      await boot();
+      // Baseline the row as error while the gate is closed.
+      session.setRelayTasks([relayTask('c2', '落定帧纠错', 'error')]);
+      await pumpEventQueue();
+      expect(service.shown, isEmpty);
+
+      // The settle notification arrives WITH the correction in the same
+      // frame: the diff runs before the gate opens, so this edge is
+      // baselined silently and only the following frame's edge is news.
+      session.startupSyncSettled = true;
+      session.setRelayTasks([relayTask('c2', '落定帧纠错', 'completed')]);
+      await pumpEventQueue();
+      expect(service.shown, isEmpty,
+          reason: 'the settling frame diffs before the gate opens');
+      expect(hub.debugStartupGateOpen('d1'), isTrue);
+
+      // Re-arm the error edge and land the correction on the next frame.
+      session.setRelayTasks([relayTask('c2', '落定帧纠错', 'error')]);
+      await pumpEventQueue();
+      expect(service.shown, isEmpty);
+      session.setRelayTasks([relayTask('c2', '落定帧纠错', 'completed')]);
+      await pumpEventQueue();
+      expect(service.shown, hasLength(1));
+      expect(service.shown.single.$3, '任务完成');
     });
   });
 }

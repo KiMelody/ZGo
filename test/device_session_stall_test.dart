@@ -711,4 +711,123 @@ void main() {
     expect(session.status, DeviceStatus.connected);
     await session.dispose();
   });
+
+  test('passive notification polls on an unhealthy gate rebuild nothing',
+      () async {
+    var created = 0;
+    final session = DeviceSession(
+      deviceId: 'd1',
+      params: paramsOf(),
+      timings: fastTimings,
+      clientFactory: () {
+        created += 1;
+        return StubRemoteClient(paramsOf());
+      },
+    );
+    final badGate = FakeGate(healthy: false);
+    session.debugAttachGateForTest(badGate);
+    unawaited(session.connect());
+    await until(() => session.status == DeviceStatus.connected);
+
+    // The hub's two background polls ride the passive binding: the gate
+    // expiry surfaces to the caller but must stay out of the supervisor.
+    final before = created;
+    await expectLater(session.offPeak.list(passive: true),
+        throwsA(isA<TimeoutException>()));
+    await expectLater(session.automation.list(passive: true),
+        throwsA(isA<TimeoutException>()));
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    expect(badGate.calls, 0, reason: 'the gate never let an RPC through');
+    expect(created, before,
+        reason: 'passive gate timeouts must not rebuild the link');
+    expect(session.status, DeviceStatus.connected);
+    await session.dispose();
+  });
+
+  test('three passive poll RPC timeouts in a row never reach the ledger',
+      () async {
+    var created = 0;
+    final session = DeviceSession(
+      deviceId: 'd1',
+      params: paramsOf(),
+      timings: fastTimings,
+      clientFactory: () {
+        created += 1;
+        return StubRemoteClient(paramsOf());
+      },
+    );
+    final gate = FakeGate(healthy: true);
+    session.debugAttachGateForTest(gate);
+    unawaited(session.connect());
+    await until(() => session.status == DeviceStatus.connected);
+
+    // Each list really reaches the deaf bridge and times out (one gate call
+    // per round); three rounds per port are the threshold the normal
+    // binding would escalate on.
+    final before = created;
+    for (var i = 0; i < 3; i++) {
+      await expectLater(session.offPeak.list(passive: true),
+          throwsA(isA<TimeoutException>()));
+      await expectLater(session.automation.list(passive: true),
+          throwsA(isA<TimeoutException>()));
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    expect(gate.calls, 6, reason: 'every passive round rode the gate');
+    expect(created, before,
+        reason: 'passive RPC timeouts must never tri-strike into a rebuild');
+    expect(session.status, DeviceStatus.connected);
+    await session.dispose();
+  });
+
+  test('the normal off-peak binding still escalates on a gate timeout',
+      () async {
+    var created = 0;
+    final session = DeviceSession(
+      deviceId: 'd1',
+      params: paramsOf(),
+      timings: fastTimings,
+      clientFactory: () {
+        created += 1;
+        return StubRemoteClient(paramsOf());
+      },
+    );
+    session.debugAttachGateForTest(FakeGate(healthy: false));
+    unawaited(session.connect());
+    await until(() => session.status == DeviceStatus.connected);
+
+    // Negative control: the same port without `passive` keeps riding
+    // callChannel, so the gate expiry escalates on first sight.
+    final before = created;
+    await expectLater(
+        session.offPeak.list(), throwsA(isA<TimeoutException>()));
+    await until(() => created == before + 1,
+        because: 'the normal binding must keep the callChannel escalation');
+    await until(() => session.status == DeviceStatus.connected);
+    await session.dispose();
+  });
+
+  test('the normal automation binding still escalates on a gate timeout',
+      () async {
+    var created = 0;
+    final session = DeviceSession(
+      deviceId: 'd1',
+      params: paramsOf(),
+      timings: fastTimings,
+      clientFactory: () {
+        created += 1;
+        return StubRemoteClient(paramsOf());
+      },
+    );
+    session.debugAttachGateForTest(FakeGate(healthy: false));
+    unawaited(session.connect());
+    await until(() => session.status == DeviceStatus.connected);
+
+    final before = created;
+    await expectLater(
+        session.automation.list(), throwsA(isA<TimeoutException>()));
+    await until(() => created == before + 1,
+        because: 'the normal binding must keep the callChannel escalation');
+    await until(() => session.status == DeviceStatus.connected);
+    await session.dispose();
+  });
 }

@@ -44,8 +44,12 @@ typedef _TaskRow = ({
 /// Task phases are also baselined on disk, so a task that was running when
 /// the process was killed still reports its completion on the next launch.
 /// A device's first diff waits for that baseline to land (see
-/// [_restorePhases]); past it, a terminal row the baseline never saw is a
-/// task that ran while the app was not watching and notifies.
+/// [_restorePhases]). After a background gap INSIDE the same process, a
+/// terminal row the baseline never saw is a task that ran while the app was
+/// not watching and notifies (bounded by [taskCatchUpWindow]); on a cold
+/// start the whole startup window stays silent instead — the catch-up edges
+/// only open once the session's sync settled (or the hub's fallback fired)
+/// and the relay overview has landed.
 class NotificationHub {
   final NotificationService service;
   final UiSettings ui;
@@ -64,8 +68,11 @@ class NotificationHub {
     this.taskConfirmWindow = const Duration(seconds: 3),
     this.errorConfirmWindow = const Duration(seconds: 10),
     this.regressionHysteresis = const Duration(seconds: 15),
+    this.startupPrimeTimeout = const Duration(seconds: 30),
+    this.processStartedAtMs,
     this.phaseSnapshots = const PhaseSnapshotStore(),
-  });
+  }) : _processStartedAtMs =
+            processStartedAtMs ?? clock.now().millisecondsSinceEpoch;
 
   static const offPeakPollInterval = Duration(seconds: 60);
   static const automationPollInterval = Duration(seconds: 120);
@@ -96,6 +103,32 @@ class NotificationHub {
   /// A task the baseline already saw finish only reverts to running once the
   /// running report has persisted this long (see [_effectivePhases]).
   final Duration regressionHysteresis;
+
+  /// How long a freshly tracked device may hold its startup gate closed
+  /// while the session's sync sources settle. A device that never reports
+  /// [NotifiableSession.startupSyncSettled] (no overview, no project bridge)
+  /// opens the gate by timeout so the correction edge cannot stay muted
+  /// forever. Injectable: tests shrink it to tens of milliseconds.
+  final Duration startupPrimeTimeout;
+
+  /// Test seam: the injected process launch instant (ms epoch). Null when
+  /// not injected — the effective floor is [_processStartedAtMs],
+  /// computed from [clock] at construction. A script-clock test must pass
+  /// its fake baseline so the floor does not read real time.
+  final int? processStartedAtMs;
+
+  /// The effective catch-up floor handed to [taskCompletionEvents].
+  final int _processStartedAtMs;
+
+  /// Devices whose startup gate is open: the session's settled signal or
+  /// [startupPrimeTimeout]. While a device is absent, the cold-start window
+  /// keeps the catch-up edges and the error→completedSuccess correction
+  /// edge closed.
+  final _startupGateOpened = <String>{};
+
+  /// The fallback timers of [_startupGateOpened], armed when a device is
+  /// first tracked; cancelled on settle, untrack and dispose.
+  final _startupGateTimers = <String, Timer>{};
 
   final _tracked = <String, NotifiableSession>{};
   final _taskPhases = <String, Map<String, String>>{};
@@ -150,6 +183,19 @@ class NotificationHub {
         // scale) prefs read lands is lossless.
         _restoring.add(session.deviceId);
         unawaited(_restorePhases(session));
+        // The startup gate: a session that already settled (a background
+        // resume, a re-track) opens it now; a cold start arms the fallback
+        // measured from THIS moment (the device entered hub tracking), so a
+        // session whose sources never settle cannot mute corrections forever.
+        if (session.startupSyncSettled) {
+          _startupGateOpened.add(session.deviceId);
+        } else {
+          _startupGateTimers[session.deviceId]?.cancel();
+          _startupGateTimers[session.deviceId] = Timer(
+            startupPrimeTimeout,
+            () => _openStartupGate(session.deviceId),
+          );
+        }
       }
     }
     for (final id in _tracked.keys.toList()) {
@@ -157,6 +203,8 @@ class NotificationHub {
         _tracked.remove(id);
         _taskPhases.remove(id);
         _newcomerPrimed.remove(id);
+        _startupGateOpened.remove(id);
+        _startupGateTimers.remove(id)?.cancel();
         // A restore still in flight for the departed track must not adopt a
         // snapshot into a map this loop just cleared (its tracked guard
         // covers the ordering, the gate covers another re-track in between).
@@ -448,6 +496,7 @@ class NotificationHub {
     final prev = _taskPhases.putIfAbsent(session.deviceId, () => {});
     final rows = _taskRows(session);
     final phases = _effectivePhases(session.deviceId, rows);
+    final gateOpen = _startupGateOpened.contains(session.deviceId);
     final events = taskCompletionEvents(
       previousPhases: prev,
       // The resume-recovery edges (runtime newcomer + idle start) only fire
@@ -458,11 +507,17 @@ class NotificationHub {
       // Catch-up edges only report completions inside the window: the resume
       // pull replays the whole table, and a baseline rebuilt after the 12h
       // ttl (or from a partial first frame) must not turn days-old terminal
-      // rows into fresh notices (the 2026-11-26 02:34 report).
+      // rows into fresh notices (the 2026-11-26 02:34 report). The floor
+      // pins the window's start to the process launch, so a widened overview
+      // arriving after the gate opened cannot replay pre-launch history.
       lastActivityAt: {
         for (final row in rows.values) row.sessionId: row.lastActivityAt,
       },
       nowMs: clock.now().millisecondsSinceEpoch,
+      catchUpFloorMs: _processStartedAtMs,
+      // A closed cold-start gate also mutes the error→completedSuccess
+      // correction edge: those boot-baselined rows are history.
+      suppressCorrections: !gateOpen,
       sessions: [
         for (final row in rows.values)
           (
@@ -480,13 +535,20 @@ class NotificationHub {
     // history. Diff and disk copy both read the effective view, so a bridge
     // blip neither doubles a notice nor lands on disk.
     _snapshotPhases(session, phases);
+    // The startup gate opens AFTER this frame's diff: the settling frame's
+    // rows land in the baseline with the correction edge still muted, and
+    // only the next frame's corrections are news.
+    if (session.startupSyncSettled) _openStartupGate(session.deviceId);
     // The diff just consumed the baseline's first sight of this device:
     // every later unseen row is runtime-new, not history. Priming waits for
     // the relay overview leg because it is the whole-table authority — a
     // live-index frame answers first on a cold start (subscribe before the
     // channel pull), and priming off that partial table would replay every
-    // historical overview row that lands next.
-    if (session.relayTasks.isNotEmpty) {
+    // historical overview row that lands next. It also waits for the
+    // startup gate: on a cold start the overview may land long before the
+    // wider project scopes and the sidecar layers.
+    if (session.relayTasks.isNotEmpty &&
+        _startupGateOpened.contains(session.deviceId)) {
       _newcomerPrimed.add(session.deviceId);
     }
     if (!_master || !ui.notifyTasksEnabled) return;
@@ -494,6 +556,26 @@ class NotificationHub {
       _scheduleTaskNotice(session, e);
     }
   }
+
+  /// Opens the startup gate for [deviceId] (the settled signal or the
+  /// fallback timeout) and disarms its timer. Idempotent; an untrack
+  /// happening first wins (the timer is cancelled with the track).
+  void _openStartupGate(String deviceId) {
+    _startupGateTimers.remove(deviceId)?.cancel();
+    if (_disposed || !_tracked.containsKey(deviceId)) return;
+    _startupGateOpened.add(deviceId);
+  }
+
+  /// Test seam: whether [deviceId] still has an armed startup-gate fallback
+  /// (untrack and dispose must clear it).
+  @visibleForTesting
+  bool debugStartupGateArmed(String deviceId) =>
+      _startupGateTimers.containsKey(deviceId);
+
+  /// Test seam: whether [deviceId]'s startup gate is open.
+  @visibleForTesting
+  bool debugStartupGateOpen(String deviceId) =>
+      _startupGateOpened.contains(deviceId);
 
   /// Delays a completion notice by a phase-dependent confirm window and
   /// re-checks the live phase before showing. Sending a message briefly
@@ -605,7 +687,9 @@ class NotificationHub {
 
   Future<void> _pollOffPeak(NotifiableSession session) async {
     try {
-      final tasks = await session.offPeak.list();
+      // Passive: a poll timeout must void only this round (the next tick
+      // retries); it must never feed the link supervisor's rebuild ledger.
+      final tasks = await session.offPeak.list(passive: true);
       if (_disposed) return;
       final prev = _offPeakStatuses.putIfAbsent(session.deviceId, () => {});
       final coldStart = prev.isEmpty && tasks.isNotEmpty;
@@ -650,7 +734,8 @@ class NotificationHub {
 
   Future<void> _pollAutomations(NotifiableSession session) async {
     try {
-      final items = await session.automation.list();
+      // Passive like the off-peak poll: a timeout voids only this round.
+      final items = await session.automation.list(passive: true);
       if (_disposed) return;
       final prev = _autoLastRunAt.putIfAbsent(session.deviceId, () => {});
       final events = automationRunEvents(
@@ -698,6 +783,11 @@ class NotificationHub {
     _taskPhases.clear();
     _newcomerPrimed.clear();
     _restoring.clear();
+    _startupGateOpened.clear();
+    for (final t in _startupGateTimers.values) {
+      t.cancel();
+    }
+    _startupGateTimers.clear();
     _runningSince.clear();
     for (final t in _runningTimers.values) {
       t.cancel();

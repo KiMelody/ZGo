@@ -1,12 +1,16 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:zgo/protocol/channel_client.dart';
 import 'package:zgo/protocol/connection_params.dart';
+import 'package:zgo/protocol/conversation.dart';
 import 'package:zgo/protocol/project_resolver.dart';
 import 'package:zgo/protocol/remote_client.dart';
 import 'package:zgo/state/device_session.dart';
+import 'package:zgo/state/sidecar_index_manager.dart';
 import 'package:zgo/state/task_directory.dart';
 
 import '../helpers/fake_device_session.dart';
@@ -151,6 +155,76 @@ class _DeferredResolver extends ProjectResolver {
       );
 }
 
+/// A resolver whose mapping read fails deterministically: the startup sync
+/// must treat the project step as answered (never as pending forever).
+class _ThrowingResolver extends ProjectResolver {
+  _ThrowingResolver()
+      : super(
+          workspaces: () => const [],
+          readRange: (path, offset, length) async => Uint8List(0),
+        );
+
+  @override
+  Future<ProjectMapping?> mapping() async =>
+      throw StateError('project index unreadable');
+}
+
+/// A DeviceSession whose sidecar manager is driven by the test: the
+/// subscribe closure parks on [sidecarGate], so `hasPendingWork` stays true
+/// and the startup sync cannot settle until the test answers.
+class _SettlingSession extends DeviceSession {
+  _SettlingSession({
+    required super.deviceId,
+    required super.params,
+    super.timings,
+    super.clientFactory,
+    super.projectResolverFactory,
+    super.overviewRefreshThrottle,
+  });
+
+  final List<(String, Map<String, dynamic>)> sidecarSubscribes = [];
+  final Map<String, SessionsIndexState> sidecarStates = {};
+  Completer<void>? sidecarGate;
+  bool sidecarColdRuntime = false;
+
+  @override
+  SidecarIndexManager createSidecarManager() => SidecarIndexManager(
+        subscribe: (key, scope, onSubscribeFailure) async {
+          sidecarSubscribes.add((key, scope));
+          final gate = sidecarGate;
+          if (gate != null) await gate.future;
+          if (sidecarColdRuntime) {
+            throw ChannelRpcError(
+              'ZCode Agent runtime is not running for workspace '
+              '${scope['workspacePath']}',
+              null,
+            );
+          }
+          return sidecarStates[key] ??= SessionsIndexState();
+        },
+        dispose: (key) async => sidecarStates.remove(key),
+        available: () => true,
+        probeDeleted: (scope) async => null,
+        relayRows: () => relayTasks,
+        activeKey: () {
+          final active = activeWorkspace;
+          return active == null ? null : workspaceKeyOf(active);
+        },
+        normalizeKey: (raw) => raw,
+        onColdRefusal: (key) {},
+        onChanged: notifyMergedChanged,
+        // Mirrors the production wiring: the manager clears `_starting` in
+        // its finally, after the last onChanged, so the settle check runs
+        // on the next microtask.
+        onPendingCleared: notifyMergedChanged,
+        isDisposed: () => debugDisposed,
+        log: (line) {},
+        limit: DeviceSession.sidecarWorkspaceLimit,
+        cooldown: sidecarCooldown,
+        clock: clock.now,
+      );
+}
+
 RemoteConnectionParams _params(String appVersion) =>
     RemoteConnectionParams.parse(
       'https://zcode.z.ai/remote/v4?sid=s&hash=h&t=1&mid=m'
@@ -188,6 +262,32 @@ Future<void> _settle() async {
   for (var i = 0; i < 10; i++) {
     await Future<void>.delayed(Duration.zero);
   }
+}
+
+/// [_connected] over [_SettlingSession]: attaches the gate before connect
+/// (so the bootstrap-triggered completion rides it) and arms the optional
+/// parked sidecar subscribe first.
+Future<_SettlingSession> _connectedSettling(
+  _StubClient stub, {
+  ProjectResolver Function(List<Map<String, dynamic>> Function())?
+  resolverFactory,
+  WorkspaceGate? gate,
+  Completer<void>? sidecarGate,
+  bool sidecarColdRuntime = false,
+}) async {
+  final session = _SettlingSession(
+    deviceId: 'd1',
+    params: _params(stub.params.appVersion ?? '3.16.2'),
+    timings: _fastTimings,
+    clientFactory: () => stub,
+    projectResolverFactory: resolverFactory,
+    overviewRefreshThrottle: Duration.zero,
+  );
+  session.sidecarGate = sidecarGate;
+  session.sidecarColdRuntime = sidecarColdRuntime;
+  if (gate != null) session.debugAttachGateForTest(gate);
+  await session.connect();
+  return session;
 }
 
 Map<String, dynamic> _legResponse({
@@ -881,6 +981,293 @@ void main() {
         '/home/me/chat',
         '/home/me/.zcode/workspace/default',
       ], reason: 'the synthesized default is a task scope like any other');
+    });
+  });
+
+  group('startup sync settle', () {
+    test('settles only after the merged round applies and the sidecar '
+        'layers clear', () async {
+      final stub = _StubClient(_params('3.16.2'));
+      final resolver = _StubResolver(
+        const ProjectMapping(
+          byRootPath: {},
+          roots: [
+            ProjectRoot(projectId: 'p1', name: 'chat', rootPath: r'F:\chat'),
+          ],
+        ),
+      );
+      final rounds = <List<String>>[];
+      final gate = _FakeGate()
+        ..handler = (method, args) async {
+          if (method == 'listPinnedTaskIds') return <String>[];
+          final arg = (args.single as Map).cast<String, dynamic>();
+          final paths = ((arg['workspaceScopes'] as List).cast<Map>())
+              .map((s) => s['workspacePath'] as String)
+              .toList();
+          rounds.add(paths);
+          return arg['kind'] == 'timeline'
+              ? _legResponse(taskId: 'tl-1', workspacePath: r'F:\chat')
+              : _emptyLeg();
+        };
+      final sidecarGate = Completer<void>();
+      final session = await _connectedSettling(
+        stub,
+        gate: gate,
+        resolverFactory: (_) => resolver,
+        sidecarGate: sidecarGate,
+      );
+      addTearDown(session.dispose);
+      expect(session.startupSyncSettled, isFalse);
+
+      await session.refreshTaskOverview();
+      await _settle();
+
+      expect(session.workspaces.map((w) => w['workspacePath']), [
+        '/home/.zcode/workspace/default',
+        r'F:\chat',
+      ], reason: 'the widened list fed the second scope round');
+      expect(rounds.any((r) => r.length == 2), isTrue,
+          reason: 'the merged round was re-dialed');
+      expect(session.sidecarSubscribes, isNotEmpty,
+          reason: 'the applied rows start a sidecar subscribe');
+      expect(session.startupSyncSettled, isFalse,
+          reason: 'an in-flight sidecar subscribe still holds the settle');
+
+      sidecarGate.complete();
+      await _settle();
+      expect(session.startupSyncSettled, isTrue);
+    });
+
+    test('a list that does not grow settles without a second round', () async {
+      final stub = _StubClient(_params('3.16.2'));
+      stub.bootstrapResult = {
+        'workspaces': [
+          {'workspacePath': '/home/.zcode/workspace/default'},
+          {'workspacePath': r'F:\chat'},
+        ],
+      };
+      final resolver = _StubResolver(
+        const ProjectMapping(
+          byRootPath: {},
+          roots: [
+            ProjectRoot(projectId: 'p1', name: 'chat', rootPath: r'F:\chat'),
+          ],
+        ),
+      );
+      final rounds = <List<String>>[];
+      final gate = _FakeGate()
+        ..handler = (method, args) async {
+          if (method == 'listPinnedTaskIds') return <String>[];
+          final arg = (args.single as Map).cast<String, dynamic>();
+          rounds.add(((arg['workspaceScopes'] as List).cast<Map>())
+              .map((s) => s['workspacePath'] as String)
+              .toList());
+          return _emptyLeg();
+        };
+      final session = await _connectedSettling(
+        stub,
+        gate: gate,
+        resolverFactory: (_) => resolver,
+      );
+      addTearDown(session.dispose);
+
+      await _settle();
+      expect(rounds, hasLength(3),
+          reason: 'one round only: the no-growth completion re-dialed '
+              'nothing, and the bootstrap pull was the whole table');
+      expect(session.startupSyncSettled, isTrue);
+    });
+
+    test('the project layer being off settles the startup sync', () async {
+      final stub = _StubClient(_params('3.15.0'));
+      final gate = _FakeGate()
+        ..handler = (method, args) async {
+          if (method == 'listPinnedTaskIds') return <String>[];
+          return _emptyLeg();
+        };
+      final session = await _connectedSettling(stub, gate: gate);
+      addTearDown(session.dispose);
+      expect(session.startupSyncSettled, isFalse);
+
+      await session.refreshTaskOverview();
+      await _settle();
+      expect(session.startupSyncSettled, isTrue);
+    });
+
+    test('a failing project mapping still settles the startup sync', () async {
+      final stub = _StubClient(_params('3.16.2'));
+      final gate = _FakeGate()
+        ..handler = (method, args) async {
+          if (method == 'listPinnedTaskIds') return <String>[];
+          return _emptyLeg();
+        };
+      final session = await _connectedSettling(
+        stub,
+        gate: gate,
+        resolverFactory: (_) => _ThrowingResolver(),
+      );
+      addTearDown(session.dispose);
+
+      await session.refreshTaskOverview();
+      await _settle();
+      expect(session.startupSyncSettled, isTrue,
+          reason: 'an unreadable mapping cannot produce a merged round');
+    });
+
+    test('a cold-refused sidecar subscribe still settles once it clears',
+        () async {
+      final stub = _StubClient(_params('3.16.2'));
+      final resolver = _StubResolver(
+        const ProjectMapping(byRootPath: {}, roots: []),
+      );
+      final gate = _FakeGate()
+        ..handler = (method, args) async {
+          if (method == 'listPinnedTaskIds') return <String>[];
+          final kind = (args.single as Map)['kind'];
+          return kind == 'timeline'
+              ? _legResponse(taskId: 'tl-1', workspacePath: '/repo/beta')
+              : _emptyLeg();
+        };
+      // The refusal is armed BEFORE connect: the bootstrap-triggered pull
+      // (the only round here) is what starts the subscribe, and nothing
+      // else notifies afterwards — only the manager's cleared callback can
+      // drive the settle evaluation.
+      // The subscribe parks, then refuses: every other settle check has
+      // already run and failed on the pending set, so only the manager's
+      // cleared callback can drive the evaluation.
+      final sidecarGate = Completer<void>();
+      final session = await _connectedSettling(
+        stub,
+        gate: gate,
+        resolverFactory: (_) => resolver,
+        sidecarGate: sidecarGate,
+        sidecarColdRuntime: true,
+      );
+      addTearDown(session.dispose);
+
+      await _settle();
+      expect(session.sidecarSubscribes, isNotEmpty);
+      expect(session.startupSyncSettled, isFalse,
+          reason: 'the subscribe is still in flight');
+
+      sidecarGate.complete();
+      await _settle();
+      expect(session.startupSyncSettled, isTrue,
+          reason: 'the refused subscribe cleared the in-flight set and the '
+              'microtask evaluation settled');
+    });
+
+    test('a failed merged round keeps the sync unsettled through a later '
+        'no-growth completion', () async {
+      final stub = _StubClient(_params('3.16.2'));
+      final resolver = _DeferredResolver(const [
+        ProjectRoot(projectId: 'p1', name: 'chat', rootPath: r'F:\chat'),
+      ]);
+      final legGate = Completer<void>();
+      final gate = _FakeGate()
+        ..handler = (method, args) async {
+          if (method == 'listPinnedTaskIds') return <String>[];
+          final arg = (args.single as Map).cast<String, dynamic>();
+          final scopes = (arg['workspaceScopes'] as List).cast<Object?>();
+          if (scopes.length > 1) await legGate.future;
+          // The merged round fails: no `items` on the answer.
+          if (scopes.length > 1) return <String, dynamic>{'total': 0};
+          return arg['kind'] == 'timeline'
+              ? _legResponse(taskId: 'tl-1', workspacePath: '/repo/beta')
+              : _emptyLeg();
+        };
+      final session = await _connectedSettling(
+        stub,
+        gate: gate,
+        resolverFactory: (_) => resolver,
+      );
+      addTearDown(session.dispose);
+
+      // The raw-scope round lands while the mapping is still parked.
+      await session.refreshTaskOverview();
+      await _settle();
+      expect(session.startupSyncSettled, isFalse);
+
+      // The mapping answers: the merged round starts and fails its legs
+      // (the 200ms rpcTimeout expires while the leg is parked).
+      resolver.answer();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await _settle();
+      expect(session.startupSyncSettled, isFalse,
+          reason: 'a failed merged round is not a settled startup');
+
+      // A second completion sees no further growth (the list is already
+      // complete), but the failed round's rows never applied: the no-growth
+      // branch must not launder that failure into a settled startup. The
+      // hub's fallback owns this device in production.
+      await session.debugRefreshProjectWorkspacesForTest();
+      await _settle();
+      expect(session.startupSyncSettled, isFalse,
+          reason: 'the failed merged round still owns the startup sync');
+    });
+
+    test('a create-session completion joins the in-flight merged round '
+        'without settling early', () async {
+      final stub = _StubClient(_params('3.16.2'));
+      final resolver = _DeferredResolver(const [
+        ProjectRoot(projectId: 'p1', name: 'chat', rootPath: r'F:\chat'),
+      ]);
+      final legGate = Completer<void>();
+      final gate = _FakeGate()
+        ..handler = (method, args) async {
+          if (method == 'listPinnedTaskIds') return <String>[];
+          final arg = (args.single as Map).cast<String, dynamic>();
+          final scopes = (arg['workspaceScopes'] as List).cast<Object?>();
+          if (scopes.length > 1) await legGate.future;
+          return arg['kind'] == 'timeline'
+              ? _legResponse(taskId: 'tl-1', workspacePath: r'F:\chat')
+              : _emptyLeg();
+        };
+      final session = await _connectedSettling(
+        stub,
+        gate: gate,
+        resolverFactory: (_) => resolver,
+      );
+      addTearDown(session.dispose);
+
+      await session.refreshTaskOverview();
+      await _settle();
+      expect(session.startupSyncSettled, isFalse);
+
+      resolver.answer();
+      await _settle();
+      // The merged round is now parked inside its first leg.
+      expect(session.workspaces.map((w) => w['workspacePath']), [
+        '/home/.zcode/workspace/default',
+        r'F:\chat',
+      ]);
+
+      // A concurrent create asks for the completion too; it must join the
+      // in-flight round instead of running the no-growth early return.
+      await session.debugProjectIdForCreate(r'F:\chat');
+      await _settle();
+      expect(session.startupSyncSettled, isFalse,
+          reason: 'the merged round is still in flight; the serialized '
+              'completion must not mark the scope step done early');
+
+      legGate.complete();
+      await _settle();
+      expect(session.startupSyncSettled, isTrue);
+    });
+
+    test('a project round without a live client never settles', () async {
+      final session = _SettlingSession(
+        deviceId: 'd1',
+        params: _params('3.16.2'),
+        timings: _fastTimings,
+        overviewRefreshThrottle: Duration.zero,
+      );
+      addTearDown(session.dispose);
+
+      await session.debugRefreshProjectWorkspacesForTest();
+      await _settle();
+      expect(session.startupSyncSettled, isFalse,
+          reason: 'no live link, no overview, nothing to settle');
     });
   });
 }

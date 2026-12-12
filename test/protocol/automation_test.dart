@@ -96,6 +96,96 @@ void main() {
     });
   });
 
+  group('AutomationPort passive list', () {
+    test('normal and passive lists use their own bindings', () async {
+      var plain = 0;
+      var quiet = 0;
+      final port = AutomationPort(
+        (m, _) async {
+          plain++;
+          return [
+            {'automationId': 'plain', 'title': 'p', 'prompt': 'p'},
+          ];
+        },
+        newWire: false,
+        passiveCall: (m, _) async {
+          quiet++;
+          return [
+            {'automationId': 'quiet', 'title': 'q', 'prompt': 'q'},
+          ];
+        },
+      );
+
+      final normal = await port.list();
+      final background = await port.list(passive: true);
+
+      expect(normal.single.id, 'plain');
+      expect(background.single.id, 'quiet');
+      expect(plain, 1);
+      expect(quiet, 1);
+    });
+
+    test('the passive probe keeps its own resolved method', () async {
+      final plainMethods = <String>[];
+      final quietMethods = <String>[];
+      final port = AutomationPort(
+        (m, _) async {
+          plainMethods.add(m);
+          return const [];
+        },
+        newWire: false,
+        passiveCall: (m, _) async {
+          quietMethods.add(m);
+          if (m == 'listAllAutomations') throw missing(m);
+          return const [];
+        },
+      );
+
+      await port.list(passive: true);
+      await port.list();
+
+      expect(quietMethods, ['listAllAutomations', 'listAutomations'],
+          reason: 'the passive probe walks its own candidate ladder');
+      expect(plainMethods, ['listAllAutomations'],
+          reason: 'the normal probe must not adopt the passive winner');
+    });
+
+    test('a passive failure never falls back to the normal binding',
+        () async {
+      var plain = 0;
+      final port = AutomationPort(
+        (m, _) async {
+          plain++;
+          return const [];
+        },
+        newWire: false,
+        passiveCall: (m, _) async => throw StateError('quiet binding failed'),
+      );
+
+      await expectLater(port.list(passive: true), throwsA(isA<StateError>()));
+      expect(plain, 0);
+    });
+  });
+
+    test('omitting passiveCall routes passive lists through the normal binding',
+        () async {
+      var plain = 0;
+      final port = AutomationPort(
+        (m, _) async {
+          plain++;
+          return [
+            {'automationId': 'plain', 'title': 'p', 'prompt': 'p'},
+          ];
+        },
+        newWire: false,
+      );
+
+      final items = await port.list(passive: true);
+
+      expect(items.single.id, 'plain');
+      expect(plain, 1);
+    });
+
   group('AutomationPort.create wire shapes', () {
     test('cron trigger', () async {
       final fake = FakeChannel((m, _) => {'automationId': 'new'});
