@@ -144,8 +144,11 @@ void main() {
       expect(meta['version'], '3.16.2');
       expect(meta['name'], 'zgo');
       expect(authInit['client_ts'], isA<int>());
-      expect(authInit['role'], isNull,
-          reason: 'V2 auth_init carries no V1 role/proof fields');
+      expect(authInit['client_ts'], greaterThan(1000000000000),
+          reason: 'client_ts is milliseconds since epoch, as the web client');
+      expect(authInit['role'], 'terminal',
+          reason: 'the relay authenticates the terminal role only when '
+              'auth_init claims it, as the official web client does');
 
       await transport.dispose();
     });

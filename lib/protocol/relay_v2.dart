@@ -174,8 +174,9 @@ class RelayV2ErrorActions implements RelayErrorActions {
 }
 
 /// V2 wire: JWT → 60s terminal token on every (re)connect, `auth_init` with
-/// seconds `client_ts`, data frames without `client_ts`. Bearer credentials
-/// must never reach logs or failure text.
+/// `role: terminal` and milliseconds `client_ts` as the official web client
+/// sends, data frames without `client_ts`. Bearer credentials must never
+/// reach logs or failure text.
 class _RelayV2Wire implements RelayWire {
   final RemoteConnectionParams _params;
   final Future<String?> Function()? _jwtProvider;
@@ -256,14 +257,17 @@ class _RelayV2Wire implements RelayWire {
     _socket = socket;
     _send({
       'type': 'auth_init',
+      // The official web client claims the terminal role explicitly; without
+      // it the relay validates this connection as a device (AUTH_FAILED).
+      'role': 'terminal',
       'device_sid': _params.deviceSid,
       'meta': {
         'platform': remotePlatformName(),
         'version': _params.appVersion ?? 'web',
         'name': remoteAppName,
       },
-      // Live probe used seconds on this wire.
-      'client_ts': _now().millisecondsSinceEpoch ~/ 1000,
+      // The official web client sends milliseconds here.
+      'client_ts': _now().millisecondsSinceEpoch,
     });
   }
 
