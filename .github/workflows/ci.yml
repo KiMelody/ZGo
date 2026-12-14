@@ -12,9 +12,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Pinned to the release toolchain: newer stable marks material.dart
+      # deprecated, which turns analyze info diagnostics into a failure.
+      # Raise together with release.yml after a material_ui migration.
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.47.9'
           cache: true
 
       - name: Pub get
