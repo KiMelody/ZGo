@@ -357,9 +357,9 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     widget.host.workspacePath ?? '',
   );
 
-  /// Visibility and destroy window of the status strip's activity pill,
-  /// owned by the page: the strip's two mount points swap on IME open/close,
-  /// which rebuilds the pills row's State and would restart the window
+  /// Visibility and destroy window of the activity pill, owned by the page:
+  /// the pills row is lazy list content, rebuilt whenever it leaves and
+  /// re-enters the list's layout cache, which would restart the window
   /// (design §3 and §5).
   late final BackgroundActivityGate _activityGate =
       BackgroundActivityGate(window: widget.turnFooterConfirmWindow);
@@ -593,6 +593,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     currentSessionId: () => _sessionId,
     isStickToBottom: () => _stickToBottom,
     listBottomPadding: _listPadding.bottom,
+    trailingExtent: _pillTailExtent,
     onToast: _onHistoryToast,
     // Every old post-frame callback started with `if (!mounted) return` —
     // the seam carries that guard so the viewport's frame callbacks keep
@@ -696,6 +697,14 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   /// mounted by [TranscriptVeil].
   final GlobalKey _freezeKey = GlobalKey();
 
+  /// Handle on the transcript's pill tail item — the layout-measured height
+  /// behind [_pillTailExtent].
+  final GlobalKey _pillTailKey = GlobalKey(debugLabel: 'pill-tail');
+
+  /// Pill-tail height seen by the last metrics pass — primer for the
+  /// tail-growth follow in [_onListMetrics].
+  double _lastTailExtent = 0;
+
   /// Temporary oversize cacheExtent for the turn-navigator jump (task
   /// 10-14; null = platform default). The target turn may sit outside the
   /// ~250px layout cache, so the cache widens for a frame, the landing is
@@ -712,6 +721,10 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   /// accepted race, see design D1.
   int _jumpQueryIndex = 0;
   double _jumpOriginPixels = 0;
+
+  /// Pinned state when the navigator jump started: a give-up undoes the
+  /// jump, the pin it detached included.
+  bool _jumpOriginStick = false;
   bool _showSlash = false;
 
   /// @-mention picker state (see _maybeOpenMentionPicker).
@@ -1226,7 +1239,9 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
   /// a frame later. Keyboard-down recovery needs nothing: the offset is
   /// clamped back and the pixels >= max - 40 stick test above keeps holding.
   /// Content growth is not this listener's business — the viewport dimension
-  /// doesn't shrink then, and [_scrollToBottom] owns the follow. The
+  /// doesn't shrink then, and [_scrollToBottom] owns the follow — with one
+  /// exception: the pill tail growing at the very end, which no state
+  /// notification follows. The
   /// notification's metrics is a detached copy, so routing happens by
   /// position identity: only the main list's scrollable drives the jump (the
   /// floating status strip's own scrollable — a sibling Stack branch — cannot
@@ -1245,7 +1260,16 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     final shrunk = previous != null && previous - dim > 0.5;
     final catchUp = _pinCatchUpPending;
     _pinCatchUpPending = shrunk;
-    if (_stickToBottom && (shrunk || catchUp)) {
+    // The pill tail growing is content growth that no state notification
+    // follows: the change pill arrives with the repository summary, and the
+    // keyboard hands the row back at inset zero. A pinned, idle list lands
+    // on the new end itself; under a finger or our own glide the offset stays
+    // and the ordinary follow owns the landing.
+    final tail = _pillTailExtent();
+    final tailGrew = tail > _lastTailExtent + 0.5 &&
+        !_scrollController.position.isScrollingNotifier.value;
+    _lastTailExtent = tail;
+    if (_stickToBottom && (shrunk || catchUp || tailGrew)) {
       debugPrint('[anchor] shrink-follow jump max='
           '${_scrollController.position.maxScrollExtent.toStringAsFixed(1)}');
       _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
@@ -1956,6 +1980,7 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     if (!_viewport.canJumpToQuery) return;
     _jumpQueryIndex = queryIndex;
     _jumpOriginPixels = _scrollController.position.pixels;
+    _jumpOriginStick = _stickToBottom;
     if (_stickToBottom && mounted) setState(() => _stickToBottom = false);
     _landOnQuery(rowId, hop: 0);
   }
@@ -2055,6 +2080,9 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     debugPrint('[nav] give-up rowId=$rowId '
         'back=${_jumpOriginPixels.toStringAsFixed(1)}');
     _scrollController.jumpTo(origin);
+    // The scroll sample that jump delivers may still read a max-extent
+    // ESTIMATE far past the real end, so the pin is not left to it.
+    if (_jumpOriginStick && mounted) setState(() => _stickToBottom = true);
     _settleJump();
   }
 
@@ -3976,6 +4004,8 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
             state.pendingInteractions,
           );
           final itemCount = groups.length + (state.canLoadOlder ? 1 : 0);
+          // The pill tail closes the list after the newest group.
+          final pillTailIndex = itemCount;
 
           // One shared agent-subagent table per build pass (R5/D4): every
           // visible Agent group gets the SAME map instance (the page-level
@@ -3987,9 +4017,18 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
             // (design 09-25 D1/D2). The gate reads the task displayStatus
             // view, which refreshes on the gateway's notifier, not on
             // [state] — hence the double-listen (Listenable.merge).
-            return AnimatedBuilder(
-              animation: Listenable.merge([state, widget.host]),
-              builder: (context, _) => _emptyOrStartFailed(context, state),
+            return Column(
+              children: [
+                Expanded(
+                  child: AnimatedBuilder(
+                    animation: Listenable.merge([state, widget.host]),
+                    builder: (context, _) => _emptyOrStartFailed(context, state),
+                  ),
+                ),
+                // No list tail here to carry them: the pills ride under the
+                // empty view instead.
+                Builder(builder: (context) => _statusPills(context, state)),
+              ],
             );
           }
           return _contentCol(
@@ -4025,8 +4064,14 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
                           ? const TopRubberBandPhysics()
                           : null,
                       padding: _listPadding,
-                      itemCount: itemCount,
+                      itemCount: pillTailIndex + 1,
                       itemBuilder: (context, index) {
+                        if (index == pillTailIndex) {
+                          return Builder(
+                            key: _pillTailKey,
+                            builder: (context) => _statusPills(context, state),
+                          );
+                        }
                         if (state.canLoadOlder && index == 0) {
                           return Center(
                             child: TextButton.icon(
@@ -4228,55 +4273,21 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
     );
   }
 
-  /// Status strip (goal/works/queue/interactions). Keyboard-open callers
-  /// wrap it in a bottom-aligned positioned slot inside the message Stack,
-  /// where the scroll view shrink-wraps to min(intrinsic, stack height) and
-  /// scrolls when the banners overflow. The no-keyboard slot caps it the
-  /// same way (min(intrinsic, region height minus the list reserve)), so the
+  /// Status strip (queue/interactions). Keyboard-open callers wrap it in a
+  /// bottom-aligned positioned slot inside the message Stack, where the
+  /// scroll view shrink-wraps to min(intrinsic, stack height) and scrolls
+  /// when the banners overflow. The no-keyboard slot caps it the same way
+  /// (min(intrinsic, region height minus the list reserve)), so the
   /// self-capping lives in the slot — this builder only stacks the content.
+  /// The status pills left it for the transcript's tail ([_statusPills]).
   Widget _statusStrip(BuildContext context, ConversationState state) {
     return SingleChildScrollView(
+      // Test handle: the page mounts other SingleChildScrollViews, and only
+      // one strip slot is visible per keyboard state.
+      key: const ValueKey('chat-status-strip'),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Goal / todo / change / background-activity pills (design §3):
-          // the change pill self-hides on a non-repository workspace and the
-          // activity pill follows the running background tasks. The page's
-          // shared preview rides along (S7/R8b): review-panel file rows
-          // dispatch through the same vector as the chat rows.
-          ChatStatusPills(
-            state: state,
-            conversation: widget.host,
-            feed: _feed,
-            git: _git,
-            preview: _preview,
-            actions: _actions,
-            activity: _activityGate,
-            runningWorkCounts: () => _runningWorkCounts(
-              state,
-              subagentsRunningView(state, _feed),
-            ),
-            // Completed-but-unseen background activities (R4): the pill
-            // carries the count until the user opens the management sheet.
-            unreadCompletedCount: _unreadCompletedCount(state),
-            // Unseen ended failures and stops (activity-ended-rows R1):
-            // same "seen on sheet open" rule, per-item through the page's
-            // local memory.
-            unreadEnded: _endedMemory.unread(state),
-            onOpenBackgroundWorks: _showBackgroundWorksSheet,
-            // Side chats keep the goal pill visible but inert (design §8).
-            sideChat: widget.chromeless,
-            // Route the panel's entries through the page runner: its catch
-            // turns a suspension into the pending notice (task 11-13).
-            onPauseGoal: (sid) => _run(
-              tr(context, 'chat.goal.pauseFailed'),
-              () => widget.host.conversationCommands.pauseGoal(sid),
-            ),
-            onResumeGoal: (sid) => _run(
-              tr(context, 'chat.goal.resumeFailed'),
-              () => widget.host.conversationCommands.resumeGoal(sid),
-            ),
-          ),
           _QueueBar(state: state, conversation: widget.host),
           _PendingInteractions(
             state: state,
@@ -4286,6 +4297,62 @@ class _ChatPageState extends State<ChatPage> with RouteAware {
         ],
       ),
     );
+  }
+
+  /// Status pills (goal/todo/change/background activity), the transcript's
+  /// tail item: list content, so a drag carries them off the bottom edge with
+  /// the messages instead of leaving a band over them (2026-12-13 遮挡报告 —
+  /// as a strip row they spent list height on a reader away from the newest
+  /// end, and floated over the list under the keyboard). The change pill
+  /// self-hides on a non-repository workspace and the activity pill follows
+  /// the running background tasks. The page's shared preview rides along
+  /// (S7/R8b): review-panel file rows dispatch through the same vector as
+  /// the chat rows. Under the keyboard the row renders no height: content
+  /// that rides the list would otherwise spend the shrunk viewport.
+  Widget _statusPills(BuildContext context, ConversationState state) {
+    return ChatStatusPills(
+      state: state,
+      conversation: widget.host,
+      feed: _feed,
+      git: _git,
+      preview: _preview,
+      actions: _actions,
+      activity: _activityGate,
+      runningWorkCounts: () => _runningWorkCounts(
+        state,
+        subagentsRunningView(state, _feed),
+      ),
+      // Completed-but-unseen background activities (R4): the pill carries
+      // the count until the user opens the management sheet.
+      unreadCompletedCount: _unreadCompletedCount(state),
+      // Unseen ended failures and stops (activity-ended-rows R1): same "seen
+      // on sheet open" rule, per-item through the page's local memory.
+      unreadEnded: _endedMemory.unread(state),
+      onOpenBackgroundWorks: _showBackgroundWorksSheet,
+      // Side chats keep the goal pill visible but inert (design §8).
+      sideChat: widget.chromeless,
+      suppressed: _KeyboardScope.of(context),
+      // Route the panel's entries through the page runner: its catch turns a
+      // suspension into the pending notice (task 11-13).
+      onPauseGoal: (sid) => _run(
+        tr(context, 'chat.goal.pauseFailed'),
+        () => widget.host.conversationCommands.pauseGoal(sid),
+      ),
+      onResumeGoal: (sid) => _run(
+        tr(context, 'chat.goal.resumeFailed'),
+        () => widget.host.conversationCommands.resumeGoal(sid),
+      ),
+    );
+  }
+
+  /// Laid-out height of the pill tail, read by the pinned landing's content
+  /// end ([TranscriptViewport.trailingExtent]) and by the tail-growth follow
+  /// in [_onListMetrics]. Zero while it is not built (lazy content off the
+  /// end) or takes no height under the keyboard.
+  double _pillTailExtent() {
+    final box = _pillTailKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return 0;
+    return box.size.height;
   }
 
   /// Bridge degradation flag of the live transport (`session.degraded`,

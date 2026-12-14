@@ -165,6 +165,9 @@ void main() {
             // guaranteed false — the fold asserted below can only come
             // from the keyboard signal.
             expect(secondHeader, findsOneWidget);
+            if (pill) {
+              expect(find.byIcon(ZSymbols.smart_toy), findsOneWidget);
+            }
 
             await raiseKeyboard(tester);
 
@@ -185,7 +188,9 @@ void main() {
               expect(find.byIcon(ZSymbols.arrow_upward), findsNothing);
             }
             if (pill) {
-              expect(find.byIcon(ZSymbols.smart_toy), findsOneWidget);
+              // The transcript tail renders no pills under the keyboard: the
+              // one that was up before is gone while the IME is showing.
+              expect(find.byIcon(ZSymbols.smart_toy), findsNothing);
             }
           },
         );

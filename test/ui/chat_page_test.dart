@@ -1785,18 +1785,14 @@ void main() {
     return gw;
   }
 
-  /// The status strip's own scroll view, located through the pills row it
-  /// wraps: the page mounts other SingleChildScrollViews, and only one
-  /// strip slot is visible per keyboard state (the two slots are mutually
-  /// exclusive).
-  Finder statusStripScroll() => find.ancestor(
-    of: find.byType(ChatStatusPills),
-    matching: find.byType(SingleChildScrollView),
-  );
+  /// The status strip's own scroll view, by the key the page gives it: the
+  /// page mounts other SingleChildScrollViews, and only one strip slot is
+  /// visible per keyboard state (the two slots are mutually exclusive).
+  Finder statusStripScroll() =>
+      find.byKey(const ValueKey('chat-status-strip'));
 
-  /// Vertical scroll position of the status strip. The pills row inside
-  /// wraps its own HORIZONTAL scroll view, so the predicate pins the
-  /// strip's vertical one instead of trusting finder order.
+  /// Vertical scroll position of the status strip. The predicate pins the
+  /// strip's vertical scrollable instead of trusting finder order.
   ScrollPosition statusStripPosition(WidgetTester tester) => tester
       .state<ScrollableState>(
         find.descendant(
@@ -5578,7 +5574,7 @@ void main() {
     final gateway = _gatewayWithSubagentWork();
     await _pumpWithRunningSubagent(tester, gateway);
 
-    // One activity pill in the status strip above the composer: two live
+    // One activity pill above the composer: two live
     // kinds (bash + subagent) → the official mixed tooltip; the badge is the
     // three-kind total.
     expect(find.byTooltip('打开运行中的终端与智能体'), findsOneWidget);
@@ -5839,7 +5835,7 @@ void main() {
     }, onGap: () => fail('unexpected gap'));
   }
 
-  /// Opens the management sheet from the status strip's activity pill
+  /// Opens the management sheet from the activity pill above the composer
   /// (finite pumps: the sheet's spinners never let pumpAndSettle settle).
   /// The pill's tooltip varies with the live kind mix (terminal/agent/
   /// workflow/mixed), so match the official aria Semantics label instead.
@@ -6357,10 +6353,11 @@ void main() {
     expect(find.byTooltip('打开运行中的智能体'), findsOneWidget);
 
     // The status strip moves to its floating slot and back: each slot builds
-    // a fresh pills State, the destroy window belongs to the page.
+    // a fresh pills State, the destroy window belongs to the page. The
+    // floating slot paints no pills, so the tooltip is gone while it is up.
     tester.view.viewInsets = const FakeViewPadding(bottom: 280);
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.byTooltip('打开运行中的智能体'), findsOneWidget);
+    expect(find.byTooltip('打开运行中的智能体'), findsNothing);
 
     tester.view.viewInsets = FakeViewPadding.zero;
     await tester.pump(const Duration(milliseconds: 100));
@@ -6370,6 +6367,194 @@ void main() {
     await tester.pump(const Duration(milliseconds: 150));
     expect(find.byTooltip('打开运行中的智能体'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('under the keyboard the pills stay mounted but take no height',
+      (tester) async {
+    addTearDown(tester.view.reset);
+    final gateway = _gatewayWithSubagentOnlyWork();
+    await tester.pumpWidget(
+      wrap(ChatPage(
+        host: gateway,
+        sessionId: 's1',
+        title: 't',
+      )),
+    );
+    gateway.feedSnapshot([subagentRow(rowId: 3, status: 'running')]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byTooltip('打开运行中的智能体'), findsOneWidget);
+    expect(tester.getSize(find.byType(StatusPillRow)).height,
+        zTouchHeight + 8);
+
+    // Keyboard up: the tail item renders no height, so the row spends none
+    // of the shrunk viewport; closing brings it back.
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(ChatStatusPills), findsOneWidget);
+    expect(tester.getSize(find.byType(StatusPillRow)).height, 0);
+    expect(find.byTooltip('打开运行中的智能体'), findsNothing);
+
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byTooltip('打开运行中的智能体'), findsOneWidget);
+    expect(tester.getSize(find.byType(StatusPillRow)).height,
+        zTouchHeight + 8);
+  });
+
+  testWidgets('an empty conversation keeps its pills above the composer',
+      (tester) async {
+    // No rows, so there is no list tail to carry them: the pills must not
+    // vanish with the move out of the status strip.
+    final gateway = _gatewayWithSubagentOnlyWork();
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('暂无消息'), findsOneWidget);
+    expect(find.byTooltip('打开运行中的智能体').hitTestable(), findsOneWidget);
+    expect(
+      tester.getBottomLeft(find.byType(StatusPillRow)).dy,
+      lessThanOrEqualTo(tester.getTopLeft(find.byType(TextField).first).dy),
+    );
+  });
+
+  /// A 24-turn history that ends on a running subagent row: enough to read
+  /// away from the newest end, with an activity pill at the transcript's
+  /// tail. Returns the list's scroll controller. Finite pumps only — the
+  /// running row keeps animating, so `pumpAndSettle` would never settle.
+  Future<ScrollController> longChatWithPill(WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    final gateway = _gatewayWithSubagentOnlyWork();
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    gateway.feedSnapshot([
+      for (var i = 1; i <= 24; i++) ...[
+        {
+          'rowId': i * 2 - 1,
+          'kind': 'userInput',
+          'text': '提问 $i',
+          'state': 'done',
+        },
+        {
+          'rowId': i * 2,
+          'kind': 'assistantText',
+          'text': '回答 $i',
+          'state': 'done',
+        },
+      ],
+      subagentRow(rowId: 49, status: 'running'),
+    ]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final controller =
+        tester.widget<ListView>(messageList()).controller!;
+    // Rest exactly on the newest end: the lazy list's open follow can park a
+    // few px short on an extent estimate.
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    return controller;
+  }
+
+  testWidgets('the pills ride the transcript: they leave with the content, '
+      'and the list never gives up height', (tester) async {
+    final controller = await longChatWithPill(tester);
+    final pillTooltip = find.byTooltip('打开运行中的智能体');
+    final row = find.byType(StatusPillRow);
+    // The row's bottom edge, measured up from the list's bottom edge.
+    double rowAboveEnd() =>
+        tester.getRect(messageList()).bottom - tester.getBottomLeft(row).dy;
+    final listRect = tester.getRect(messageList());
+
+    // Resting on the newest end the row closes the transcript, one list
+    // gutter above the list's bottom edge.
+    expect(pillTooltip.hitTestable(), findsOneWidget);
+    final resting = rowAboveEnd();
+    expect(resting, closeTo(8, 0.5));
+    // The row's own gutter sits above the pills, clear of the newest group;
+    // below them the list's bottom padding closes the band.
+    final rowRect = tester.getRect(row);
+    final chipRect = tester.getRect(pillTooltip);
+    expect(
+      (chipRect.top - rowRect.top) - (rowRect.bottom - chipRect.bottom),
+      8,
+    );
+
+    // Up the transcript the row moves with the content — exactly the scroll
+    // distance, down past the fold — while the list keeps its size and
+    // place: no band stays behind over the reading area.
+    controller.jumpTo(controller.position.maxScrollExtent - 60);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(rowAboveEnd(), closeTo(resting - 60, 0.5));
+    expect(tester.getRect(messageList()), listRect);
+
+    // Far enough up, the row has scrolled out of the viewport with the
+    // messages: nothing of the pills is left in view.
+    controller.jumpTo(controller.position.maxScrollExtent - 400);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.getRect(messageList()), listRect);
+    expect(row.hitTestable(), findsNothing);
+    expect(pillTooltip.hitTestable(), findsNothing);
+  });
+
+  testWidgets('a keyboard cycle on the newest end lands back with the pills '
+      'in view', (tester) async {
+    final controller = await longChatWithPill(tester);
+    final pillTooltip = find.byTooltip('打开运行中的智能体');
+    double distanceToEnd() =>
+        controller.position.maxScrollExtent - controller.position.pixels;
+    expect(pillTooltip.hitTestable(), findsOneWidget);
+
+    // Keyboard up: the tail renders no height and the list stays pinned. The
+    // shrunken viewport is measured after the frame; the follow lands on the
+    // next one.
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.getSize(find.byType(StatusPillRow)).height, 0);
+    expect(pillTooltip, findsNothing);
+    expect(distanceToEnd(), lessThan(0.5));
+
+    // Keyboard down: the row grew back at the very end. Nothing shrinks the
+    // viewport along with it, so the list has to land on that end itself —
+    // otherwise it rests a row short with the pills below the fold.
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.getSize(find.byType(StatusPillRow)).height,
+        zTouchHeight + 8);
+    expect(pillTooltip.hitTestable(), findsOneWidget);
+    expect(distanceToEnd(), lessThan(0.5));
+  });
+
+  testWidgets(
+      'the jump-to-bottom glide lands with the pills in view after the tail '
+      'left the layout cache', (tester) async {
+    final controller = await longChatWithPill(tester);
+    final pillTooltip = find.byTooltip('打开运行中的智能体');
+
+    // Far enough up that the tail is not built any more.
+    controller.jumpTo(controller.position.maxScrollExtent - 1500);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byType(StatusPillRow, skipOffstage: false), findsNothing);
+
+    await tester.tap(find.byTooltip('回到底部'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(controller.position.maxScrollExtent - controller.position.pixels,
+        lessThan(0.5));
+    expect(pillTooltip.hitTestable(), findsOneWidget);
   });
 
   testWidgets('activity pill opens the management sheet on a side tab too',
@@ -10248,6 +10433,38 @@ void main() {
     final lastBottom = tester.getBottomRight(find.text('历史消息 111')).dy;
     expect(lastBottom, lessThanOrEqualTo(viewportBottom));
     expect(lastBottom, greaterThanOrEqualTo(viewportTop));
+  });
+
+  testWidgets('history: open auto-load with a pill at the transcript tail '
+      'lands pinned on the end that includes it', (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    // A running background work puts the activity pill after the newest
+    // group. The pinned landing has to count that row, or the list rests a
+    // row short of its own end with the jump button up.
+    final gateway = FakeChatGateway()
+      ..snapshotExtra = {
+        'backgroundWorks': [
+          {
+            'workId': 'bash_1',
+            'kind': 'bash',
+            'title': 'Download Flutter SDK',
+            'status': 'running',
+            'cancellable': true,
+          },
+        ],
+      };
+    gateway.rowsRangeResults.addAll([tallHeadPage(20, 59, hasMore: false)]);
+    gateway.feedSnapshot(historyRows(100, 111), firstRowId: 1, totalCount: 111);
+    await tester.pumpWidget(
+      wrap(ChatPage(host: gateway, sessionId: 's1', title: 't')),
+    );
+    await tester.pumpAndSettle();
+
+    final controller = historyController(tester);
+    expect(controller.offset, closeTo(controller.position.maxScrollExtent, 0.5));
+    expect(find.byType(StatusPillRow).hitTestable(), findsOneWidget);
   });
 
   testWidgets('history: the open auto-load stays pinned through its own '

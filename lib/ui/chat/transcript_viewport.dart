@@ -127,6 +127,7 @@ class TranscriptViewport extends ChangeNotifier {
     required this.currentSessionId,
     required this.isStickToBottom,
     required this.listBottomPadding,
+    this.trailingExtent,
     required this.onToast,
     required this.postFrame,
     TranscriptMeasurePort? measure,
@@ -156,6 +157,12 @@ class TranscriptViewport extends ChangeNotifier {
   /// The host ListView's bottom padding — the pinned landing's content-end
   /// formula. The viewport never guesses ListView padding.
   final double listBottomPadding;
+
+  /// Height of the content between the newest group and the ListView's
+  /// bottom padding — the chat page's pill tail. Lazy list content, so it is
+  /// read when a pinned landing measures instead of being fixed here.
+  /// Absent (the detail page) or zero means the groups end at the padding.
+  final double Function()? trailingExtent;
 
   /// Toast sink for [HistoryToastStep] outcomes (host handles i18n/UX).
   final void Function(HistoryToastStep step) onToast;
@@ -932,7 +939,8 @@ class TranscriptViewport extends ChangeNotifier {
         s: sample,
         boxBottom: top + box.height,
         viewportBottom: viewportBottom,
-        listBottomPadding: listBottomPadding,
+        listBottomPadding:
+            listBottomPadding + (trailingExtent?.call() ?? 0),
       );
     } else {
       target = readingLanding(sample);

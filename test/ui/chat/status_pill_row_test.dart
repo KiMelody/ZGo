@@ -191,6 +191,7 @@ Widget _pillsApp(
   ChatPageActions? actions,
   UiSettings? settings,
   bool sideChat = false,
+  bool suppressed = false,
   BackgroundActivityGate? activity,
   ({int bash, int workflow, int subagent}) Function()? runningWorkCounts,
   int unreadCompletedCount = 0,
@@ -226,6 +227,7 @@ Widget _pillsApp(
             unreadEnded: unreadEnded,
             onOpenBackgroundWorks: onOpenBackgroundWorks,
             sideChat: sideChat,
+            suppressed: suppressed,
             onPauseGoal: onPauseGoal ?? (_) async {},
             onResumeGoal: onResumeGoal ?? (_) async {},
           ),
@@ -1528,6 +1530,60 @@ void main() {
 
       await tester.pump(const Duration(milliseconds: 101));
       expect(find.text('活跃中'), findsNothing);
+    });
+
+    testWidgets('a suppressed row paints nothing and still reconciles the gate',
+        (tester) async {
+      var counts = (bash: 1, workflow: 0, subagent: 0);
+      final gate = BackgroundActivityGate(
+        window: const Duration(milliseconds: 100),
+      );
+      addTearDown(gate.dispose);
+      final state = _stateWith(plan([
+        {'id': 'a', 'content': '第一步', 'status': 'pending'},
+      ]));
+
+      Widget app(bool suppressed) => _pillsApp(
+            state,
+            git: _gitController(_FakeGit(_cleanRepoHandler)),
+            settings: _ui(gitEnabled: false),
+            activity: gate,
+            runningWorkCounts: () => counts,
+            suppressed: suppressed,
+          );
+
+      await tester.pumpWidget(app(false));
+      await tester.pump();
+      expect(find.text('待处理'), findsOneWidget);
+      expect(find.byIcon(ZSymbols.smart_toy), findsOneWidget);
+
+      // The keyboard-open mount: every pill is gone and the row takes no
+      // height, but the widget itself stays in the tree.
+      await tester.pumpWidget(app(true));
+      await tester.pump();
+      expect(find.byType(ChatStatusPills), findsOneWidget);
+      expect(tester.getSize(find.byType(StatusPillRow)).height, 0);
+      expect(find.text('待处理'), findsNothing);
+      expect(find.byIcon(ZSymbols.smart_toy), findsNothing);
+
+      // Work ends while nothing is painted: the destroy window still starts.
+      counts = (bash: 0, workflow: 0, subagent: 0);
+      _pushSnapshot(state, plan([
+        {'id': 'a', 'content': '第一步', 'status': 'pending'},
+      ]));
+      await tester.pump();
+      expect(gate.visible, isTrue);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(gate.visible, isTrue);
+
+      // Back on the keyboard-closed mount mid-window: the pill returns and
+      // the window was not restarted by it.
+      await tester.pumpWidget(app(false));
+      await tester.pump();
+      expect(find.byIcon(ZSymbols.smart_toy), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.byIcon(ZSymbols.smart_toy), findsNothing);
+      expect(gate.visible, isFalse);
     });
 
     testWidgets('the activity tooltip and aria keep the four-kind wording',

@@ -284,8 +284,11 @@ class StatusPillRow extends StatelessWidget {
           ));
         }
 
+        // The row rides the transcript as its tail item: its gutter sits on
+        // top, under the newest group, and the list's own bottom padding
+        // closes the band.
         return Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
           child: SizedBox(
             height: zTouchHeight,
             child: SingleChildScrollView(
@@ -531,6 +534,12 @@ class ChatStatusPills extends StatefulWidget {
   /// Side conversations keep the goal pill visible but inert (design §8).
   final bool sideChat;
 
+  /// Under the keyboard the row renders no height: as transcript content it
+  /// would otherwise spend the shrunk viewport. The widget stays mounted and
+  /// keeps reconciling [activity], so the destroy window keeps its timing
+  /// while nothing is painted.
+  final bool suppressed;
+
   /// Page-owned wrappers: a suspended command becomes a notice there.
   final Future<void> Function(String sessionId)? onPauseGoal;
   final Future<void> Function(String sessionId)? onResumeGoal;
@@ -549,6 +558,7 @@ class ChatStatusPills extends StatefulWidget {
     this.unreadEnded = (failed: 0, stopped: 0),
     this.onOpenBackgroundWorks,
     this.sideChat = false,
+    this.suppressed = false,
     this.onPauseGoal,
     this.onResumeGoal,
   });
@@ -607,7 +617,12 @@ class _ChatStatusPillsState extends State<ChatStatusPills> {
       animation: Listenable.merge(
         [widget.state, widget.feed, widget.git, widget.activity],
       ),
-      builder: (context, _) => StatusPillRow(pills: _pills(context, gitEnabled)),
+      // `_pills` runs before the suppression check: it is what reconciles
+      // the activity gate.
+      builder: (context, _) {
+        final pills = _pills(context, gitEnabled);
+        return StatusPillRow(pills: widget.suppressed ? const [] : pills);
+      },
     );
   }
 

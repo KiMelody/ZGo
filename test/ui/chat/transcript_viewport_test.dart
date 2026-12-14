@@ -51,6 +51,11 @@ class _Harness {
   ConversationState? current;
   String? sessionId = 's1';
   bool stickToBottom = false;
+
+  /// Height of the content past the newest group (the pill tail); absent =
+  /// the groups end on the bottom padding. A constructor argument: the
+  /// viewport is built in this harness's constructor.
+  final double Function()? trailingExtent;
   int captures = 0;
 
   /// Runs inside the capture seam (the async GPU read-back window) — lets a
@@ -68,6 +73,7 @@ class _Harness {
     currentSessionId: () => sessionId,
     isStickToBottom: () => stickToBottom,
     listBottomPadding: 8,
+    trailingExtent: trailingExtent,
     onToast: (step) {
       toasts.add(step);
       events.add('toast:${step.runtimeType}');
@@ -83,7 +89,7 @@ class _Harness {
         landings.add((target: target, duration: duration)),
   );
 
-  _Harness() {
+  _Harness({this.trailingExtent}) {
     viewport.addListener(() {
       events.add('gate:${viewport.loadingOlder ? 'up' : 'down'}');
     });
@@ -692,6 +698,37 @@ void main() {
       expect(h.landings.single.target, 608,
           reason: 'pixels + (boxBottom - viewportBottom) + paddingBottom '
               '= 500 + (600 - 500) + 8');
+      expect(h.landings.single.duration, isNull,
+          reason: 'pinned landings snap');
+    });
+
+    test('a pinned prepend counts the transcript tail in the landing target',
+        () async {
+      final h = _Harness(trailingExtent: () => 56)
+        ..current = stateWithRows([100, 111])
+        ..responses.add(olderPage(40, 99, hasMore: true))
+        ..stickToBottom = true;
+      addTearDown(h.dispose);
+      h.current!.rows = [row(100, kind: 'userInput'), row(111)];
+      h.measure.groups = [measuredGroup(100, top: 100)];
+      h.measure.scroll =
+          (pixels: 500, maxScrollExtent: 10000, viewportDimension: 500);
+      await h.viewport.loadOlder();
+      await h.pumpOne();
+      await h.pumpOne();
+
+      h.measure.groups = [
+        measuredGroup(40, top: 0),
+        measuredGroup(111, top: 520, height: 80),
+      ];
+      h.measure.scroll =
+          (pixels: 500, maxScrollExtent: 10600, viewportDimension: 500);
+      await h.pumpOne();
+
+      expect(h.landings, hasLength(1));
+      expect(h.landings.single.target, 664,
+          reason: '500 + (600 - 500) + 8 + 56: the tail is content past the '
+              'newest group, so the true end leaves it in view');
       expect(h.landings.single.duration, isNull,
           reason: 'pinned landings snap');
     });

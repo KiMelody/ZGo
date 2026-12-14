@@ -23,6 +23,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:zgo/ui/chat/chat_page.dart';
+import 'package:zgo/ui/chat/status_pill_row.dart';
 import 'package:zgo/ui/chat/turn_navigator.dart';
 import 'package:zgo/ui/theme.dart';
 import 'package:zgo/ui/ui_settings.dart';
@@ -237,6 +238,33 @@ void expectLandedOnTop(
   );
 }
 
+/// A running background work in the snapshot puts the activity pill at the
+/// transcript tail (the last list item). No stream row for it, so nothing in
+/// the list keeps animating and the pumpChat settle still settles.
+FakeChatGateway _gatewayWithPill() => FakeChatGateway()
+  ..snapshotExtra = {
+    'backgroundWorks': [
+      {
+        'workId': 'bash_1',
+        'kind': 'bash',
+        'title': 'Download Flutter SDK',
+        'status': 'running',
+        'cancellable': true,
+      },
+    ],
+  };
+
+/// Target opacity of the jump-to-bottom control: it stays mounted and
+/// cross-fades, so this is its visibility signal.
+double _jumpOpacity(WidgetTester tester) => tester
+    .widget<AnimatedOpacity>(find
+        .ancestor(
+          of: find.byIcon(ZSymbols.arrow_downward),
+          matching: find.byType(AnimatedOpacity),
+        )
+        .first)
+    .opacity;
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -308,6 +336,45 @@ void main() {
           '[e2e] give-up settled pixels=${controller.position.pixels} '
           'max=${controller.position.maxScrollExtent}',
         );
+      } finally {
+        debugJumpMaxCacheExtent = previousCeiling;
+        // WidgetTester verifies semantic handles were disposed BEFORE
+        // addTearDown runs; dispose in the body.
+        semantics.dispose();
+      }
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  testWidgets(
+    'give-up lands back on the pre-jump offset with a pill at the '
+    'transcript tail',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final previousCeiling = debugJumpMaxCacheExtent;
+      debugJumpMaxCacheExtent = 2000;
+      try {
+        final gateway = _gatewayWithPill();
+        final controller = await pumpChat(tester, gateway, skewedSession());
+        final origin = controller.position.pixels;
+        expect(
+          tester.getSize(find.byType(StatusPillRow)).height,
+          zTouchHeight + 8,
+          reason: 'pinned on the newest end the pill closes the transcript',
+        );
+
+        await tapQueryCell(tester, 5);
+
+        // Back on the pre-jump offset: the true newest end with the pill in
+        // view and the pin restored. A pin left off keeps the jump-to-bottom
+        // control up, right over the pill tail.
+        expect(controller.position.pixels, origin);
+        expect(
+          controller.position.maxScrollExtent - controller.position.pixels,
+          lessThan(0.5),
+        );
+        expect(find.byType(StatusPillRow).hitTestable(), findsOneWidget);
+        expect(_jumpOpacity(tester), 0);
       } finally {
         debugJumpMaxCacheExtent = previousCeiling;
         // WidgetTester verifies semantic handles were disposed BEFORE
